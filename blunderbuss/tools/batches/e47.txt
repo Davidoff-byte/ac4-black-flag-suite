@@ -1,0 +1,40 @@
+mark e47 start
+sleep 8000
+fckit 0 0
+fckit 1 86ec9bbf7
+sleep 6000
+fckit 0 0
+sleep 8000
+fckit 0 0
+sleep 10000
+fckit 0 0
+mark e47 push
+fckit 2 a58c76da9
+fckit 2 8c87b0afb
+fckit 2 8c87b10be
+fckit 2 c449c76f7
+fckit 0 0
+fcgive 93b4825aa 1
+sleep 1500
+equip 20
+sleep 1500
+frame e47_pre
+mark e47 aim
+lt -1
+sleep 300
+frame e47_a0
+sleep 500
+frame e47_a1
+sleep 800
+frame e47_a2
+rt 150
+sleep 150
+frame e47_f1
+sleep 500
+frame e47_f2
+sleep 900
+frame e47_f3
+lt 0
+sleep 1500
+frame e47_post
+mark done

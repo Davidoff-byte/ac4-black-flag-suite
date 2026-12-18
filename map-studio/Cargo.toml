@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = ["crates/ac4map", "crates/ac4map-cli", "crates/ac4map-studio"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+# The AC4 retail-install reader, owned by the BF-RW project (docs/DECISIONS.md D-013).
+#
+# Consumed as a PATH dependency: not forked, not vendored, so BF-RW's own work continues
+# independently. This is the ONLY fragile line in the project — if either tree moves, fix it here.
+# See docs/ARCHITECTURE.md and docs/DECISIONS.md D-013.
+#
+# `bf_assets` pulls in only `glam` (not Bevy), so building against it is cheap.
+bf_assets = { path = "C:/Users/Administrator/Documents/BF-RW/crates/bf_assets" }
+
+# Same glam major as bf_assets, so our vectors are its vectors.
+glam = "0.33"
+
+# Edit-list / report serialization.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+ac4map = { path = "crates/ac4map" }
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+opt-level = 3

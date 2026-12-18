@@ -1,0 +1,32 @@
+# build output
+target/
+target-pkg/
+out/
+build/
+bin/
+obj/
+*.asi
+*.dll
+*.exe
+*.pdb
+*.lib
+*.obj
+*.ilk
+*.exp
+__pycache__/
+
+# never commit game data, saves, IDA databases or dumps
+*.forge
+*.data
+*.pack
+*.save
+*.i64
+*.idb
+*.dds
+*.bik
+work/
+game/
+ida/
+decomp/
+ac4-decomp/
+!coop/

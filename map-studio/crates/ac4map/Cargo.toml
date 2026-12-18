@@ -1,0 +1,16 @@
+[package]
+name = "ac4map"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The retail-install forge/resource reader (D-013). We reuse this rather than reimplementing it.
+bf_assets = { workspace = true }
+
+# Kept in step with bf_assets so mesh/transform types do not need converting.
+glam = { workspace = true }
+
+# The edit-list format exchanged with the HTML editor, and for JSON reports.
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -1,0 +1,65 @@
+mark e41 start
+sleep 8000
+fcgive 93b4825aa 1
+sleep 1500
+equip 20
+sleep 1500
+equip 1
+sleep 1500
+mark e41 dir 0 1
+down LB
+sleep 700
+stick 0 1 700
+frame e41_0_1
+up LB
+sleep 1200
+mark e41 dir 0.7 0.7
+down LB
+sleep 700
+stick 0.7 0.7 700
+frame e41_0p7_0p7
+up LB
+sleep 1200
+mark e41 dir 1 0
+down LB
+sleep 700
+stick 1 0 700
+frame e41_1_0
+up LB
+sleep 1200
+mark e41 dir 0.7 -0.7
+down LB
+sleep 700
+stick 0.7 -0.7 700
+frame e41_0p7_m0p7
+up LB
+sleep 1200
+mark e41 dir 0 -1
+down LB
+sleep 700
+stick 0 -1 700
+frame e41_0_m1
+up LB
+sleep 1200
+mark e41 dir -0.7 -0.7
+down LB
+sleep 700
+stick -0.7 -0.7 700
+frame e41_m0p7_m0p7
+up LB
+sleep 1200
+mark e41 dir -1 0
+down LB
+sleep 700
+stick -1 0 700
+frame e41_m1_0
+up LB
+sleep 1200
+mark e41 dir -0.7 0.7
+down LB
+sleep 700
+stick -0.7 0.7 700
+frame e41_m0p7_0p7
+up LB
+sleep 1200
+mark done

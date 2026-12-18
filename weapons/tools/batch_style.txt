@@ -1,0 +1,60 @@
+mark batch start (style + tools)
+frame 00_world
+status
+mark ONESWORD
+style 1
+sleep 1500
+status
+pad X 120
+sleep 400
+frame 01_onesword_swing
+sleep 800
+pad X 120
+sleep 800
+pad X 120
+sleep 1500
+frame 02_onesword_after
+status
+mark MACHETE
+style 2
+sleep 9000
+status
+frame 03_machete_idle
+pad X 120
+sleep 400
+frame 04_machete_swing
+sleep 800
+pad X 120
+sleep 800
+pad X 120
+sleep 1500
+frame 05_machete_after
+status
+mark ROPEDART
+style 0
+sleep 1500
+equip 4
+sleep 800
+status
+pad RB 200
+sleep 1500
+frame 06_ropedart_rb
+pad Y 200
+sleep 1500
+frame 07_ropedart_y
+rt 300
+sleep 1500
+status
+mark KNIVES (tool 7 Throwing Knife, WeaponType 16)
+equip 7
+sleep 800
+status
+pad RB 200
+sleep 1200
+frame 09_knife
+mark DUAL
+sword
+sleep 3000
+status
+frame 08_dual
+mark done

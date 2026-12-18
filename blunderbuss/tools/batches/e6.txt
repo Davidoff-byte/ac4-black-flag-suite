@@ -1,0 +1,19 @@
+mark e6 start
+fcslot 2c52cbb0
+sleep 300
+fcgive 93b4825aa 1
+sleep 2500
+fcslot 0
+fcstatus
+equip 20
+sleep 1500
+frame e6_equip
+pad Y 150
+sleep 300
+frame e6_y1
+sleep 700
+frame e6_y2
+sleep 1500
+frame e6_y3
+fcinv 77
+mark done

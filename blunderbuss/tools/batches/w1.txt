@@ -1,0 +1,7 @@
+mark w start
+sleep 3000
+frame w_hud
+down LB
+sleep 1200
+frame w_open
+mark done

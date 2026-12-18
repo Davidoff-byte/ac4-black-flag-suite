@@ -1,0 +1,37 @@
+mark e31 start
+sleep 6000
+fcgive 93b4825aa 1
+sleep 1500
+mark e31 pistol
+equip 1
+sleep 1200
+pad Y 150
+sleep 2500
+equip 1
+sleep 800
+lt -1
+sleep 1200
+pad Y 150
+sleep 1500
+rt 200
+sleep 1500
+lt 0
+sleep 1500
+mark e31 bb
+equip 20
+sleep 800
+fcdraw 36 1
+sleep 800
+frame e31_pre
+fcinv 77
+fcshot 33
+sleep 60
+frame e31_s1
+sleep 150
+frame e31_s2
+sleep 400
+frame e31_s3
+fcinv 77
+sleep 1500
+fcdraw 1 36
+mark done

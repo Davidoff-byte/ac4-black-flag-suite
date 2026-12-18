@@ -1,0 +1,24 @@
+mark r4 start
+sleep 4000
+frame r4_box
+lt -1
+sleep 1600
+rt 150
+sleep 1200
+lt 0
+sleep 6000
+mark second
+lt -1
+sleep 1600
+rt 150
+sleep 1200
+lt 0
+sleep 6000
+mark third
+lt -1
+sleep 1600
+rt 150
+sleep 1200
+lt 0
+sleep 6000
+mark done

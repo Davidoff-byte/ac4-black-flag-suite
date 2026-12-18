@@ -1,0 +1,19 @@
+mark e9 start
+sleep 6000
+fcgive 93b4825aa 1
+sleep 1500
+mark e9 smoke
+equip 5
+sleep 1200
+pad Y 150
+sleep 2500
+mark e9 aim20
+equip 20
+sleep 1500
+lt -1
+sleep 1500
+pad Y 150
+sleep 1000
+lt 0
+sleep 1000
+mark done

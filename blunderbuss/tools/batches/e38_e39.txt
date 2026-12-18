@@ -1,0 +1,19 @@
+mark e38 start
+addon 9e26d863f
+sleep 4000
+fcpeek 4E1CC54 1
+mark e39 start
+equip 20
+sleep 800
+fcdraw 36 1
+sleep 800
+fcshot 33 1
+frame e39_f0
+sleep 30
+frame e39_f1
+sleep 80
+frame e39_f2
+sleep 400
+frame e39_f3
+fcinv 77
+mark done

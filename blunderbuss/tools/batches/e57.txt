@@ -1,0 +1,15 @@
+mark e57 start
+sleep 8000
+fcgive 93b4825aa 1
+sleep 1500
+equip 20
+sleep 2500
+frame e57_hud0
+fcwheel 2 0
+sleep 1500
+equip 1
+sleep 1500
+equip 20
+sleep 2500
+frame e57_hud1
+mark done

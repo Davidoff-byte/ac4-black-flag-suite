@@ -1,0 +1,7 @@
+//! Records and file list of files by name. args: forge, name parts...
+use ac4map::{datafile::Datafile, query};
+fn main() { let a: Vec<String> = std::env::args().collect(); let f = std::path::Path::new(&a[1]); let l = query::load_entries(f).unwrap().entries;
+    for e in &l { if !a[2..].iter().any(|n| e.info.name.contains(n.as_str())) { continue } let d = Datafile::parse(&query::read_entry_bytes(f, e.offset, e.size_on_disk as u32).unwrap()).unwrap();
+        println!("== {:#x} {} {} records", e.file_id, e.info.name, d.records.len()); for r in &d.records { println!("  {:08X} {:#x} {} {} B", r.class, r.id, r.name, r.body.len()); }
+        for (id, fl) in ac4map::modmap::companion_flags(&d.prefetch).unwrap() { println!("  needs {id:#x} flag {fl} {}", l.iter().find(|e| e.file_id == id).map_or("-", |e| &e.info.name)); }
+        for r in d.records.iter().filter(|r| [0x85C817C3u32, 0xD70E6670].contains(&r.class)) { for o in 0..r.body.len().saturating_sub(7) { let v = u64::from_le_bytes(r.body[o..o + 8].try_into().unwrap()); if v >> 32 > 0 && v >> 32 < 64 && v != r.id { if let Some(x) = d.records.iter().find(|x| x.id == v) { println!("    {} -> {v:#x} {:08X} {}", r.name, x.class, x.name) } else if let Some(e) = l.iter().find(|e| e.file_id == v) { println!("    {} -> {v:#x} FILE {}", r.name, e.info.name) } else if v & 0xFF != 0 && v >> 32 < 16 && v as u32 > 0x100000 { println!("    {} -> {v:#x} ?", r.name) } } } } } }

@@ -1,0 +1,23 @@
+[package]
+name = "ac4outfit"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# BF-RW's retail forge reader (outfits, meshes, materials, textures, build tables).
+# Referenced through the C: path so it unifies with ac4map's own path dependency.
+bf_assets = { path = "C:/Users/Administrator/Documents/BF-RW/crates/bf_assets" }
+glam = "0.33"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tiny_http = "0.12"
+png = "0.18"
+texpresso = { version = "2", features = ["rayon"] }
+
+[profile.release]
+opt-level = 3
+debug = 1
+
+[profile.dev]
+opt-level = 2

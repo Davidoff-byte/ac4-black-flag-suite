@@ -1,0 +1,28 @@
+mark e42 start
+sleep 8000
+fcgive 93b4825aa 1
+sleep 1500
+equip 20
+sleep 1500
+fcinv 77
+lt -1
+sleep 1200
+frame e42_aim
+rt 150
+frame e42_f0
+sleep 60
+frame e42_f1
+sleep 400
+frame e42_f2
+sleep 400
+rt 150
+sleep 1800
+rt 150
+sleep 80
+frame e42_g1
+sleep 1000
+lt 0
+sleep 2500
+frame e42_hol
+fcinv 77
+mark done

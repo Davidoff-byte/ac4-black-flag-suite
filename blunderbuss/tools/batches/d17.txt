@@ -1,0 +1,37 @@
+mark d17 start
+sleep 2000
+lt -1
+sleep 1500
+rt 150
+sleep 1500
+lt 0
+sleep 21000
+mark q1
+hold Y 200
+sleep 300
+frame d17_q1a
+sleep 300
+frame d17_q1b
+sleep 400
+frame d17_q1c
+sleep 5000
+mark q2
+lt -1
+sleep 700
+rt 150
+sleep 250
+frame d17_q2a
+sleep 350
+frame d17_q2b
+sleep 500
+frame d17_q2c
+lt 0
+sleep 5000
+mark q3
+hold Y 200
+sleep 400
+frame d17_q3a
+sleep 500
+frame d17_q3b
+sleep 3000
+mark done

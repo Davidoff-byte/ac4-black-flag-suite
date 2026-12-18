@@ -1,0 +1,10 @@
+mark e49 start
+sleep 8000
+fcbone 0
+sleep 15000
+fcgive 93b4825aa 1
+sleep 1500
+equip 20
+sleep 1500
+frame e49_idle
+mark done

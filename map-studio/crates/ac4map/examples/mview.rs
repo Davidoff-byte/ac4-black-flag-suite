@@ -1,0 +1,10 @@
+//! One record, read loosely: classes and names found by their hash, ids with what they are. args: forge, file id hex, record name or id hex, [other forges for id names]
+use ac4map::{datafile::Datafile, hashes::Dictionary, paths, query}; use std::collections::*;
+fn main() { let a: Vec<String> = std::env::args().collect(); let dict = Dictionary::load(&paths::hashes_hl()).unwrap(); let f = std::path::PathBuf::from(&a[1]); let h = |s: &str| u64::from_str_radix(s, 16).unwrap_or(0);
+    let es = query::load_entries(&f).unwrap().entries; let e = es.iter().find(|e| e.file_id == h(&a[2])).unwrap(); let d = Datafile::parse(&query::read_entry_bytes(&f, e.offset, e.size_on_disk as u32).unwrap()).unwrap();
+    let mut names: HashMap<u64, String> = es.iter().map(|e| (e.file_id, format!("file {}", e.info.name))).collect(); for x in &a[4..] { for e in query::load_entries(std::path::Path::new(x)).unwrap().entries { names.entry(e.file_id).or_insert(format!("file {} in {}", e.info.name, x.rsplit('_').next().unwrap())); } } for r in &d.records { names.insert(r.id, format!("{} {}", dict.lookup(r.class).unwrap_or("?"), r.name)); }
+    let r = d.records.iter().find(|r| r.name == a[3] || r.id == h(&a[3])).unwrap(); println!("{} {:x} class {} {} B", r.name, r.id, dict.lookup(r.class).unwrap_or("?"), r.body.len());
+    let b = &r.body; let (mut o, mut run) = (0, 0); let flush = |from: usize, to: usize| if to > from { println!("{from:5}   {}", b[from..to].iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ")); };
+    while o < b.len() { if o + 8 <= b.len() { let x = u64::from_le_bytes(b[o..o + 8].try_into().unwrap()); if x > 0xFFFFFF && x < 1 << 40 { if let Some(n) = names.get(&x) { flush(run, o); println!("{o:5} @ {x:x} {n}"); o += 8; run = o; continue } } }
+        if o + 4 <= b.len() { let x = u32::from_le_bytes(b[o..o + 4].try_into().unwrap()); if x > 0xFFFFF && x & 0xFF != 0 && x.to_le_bytes() != [0x00, 0, 0x80, 0x3f] { if let Some(n) = dict.lookup(x) { if n.len() > 3 { flush(run, o); println!("{o:5} # {x:08x} {n}"); o += 4; run = o; continue } } } }
+        o += 1; } flush(run, b.len()); }

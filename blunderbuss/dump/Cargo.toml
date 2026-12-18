@@ -1,0 +1,11 @@
+[package]
+name = "bbdump"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+bf_assets = { path = "C:/Users/Administrator/Documents/BF-RW/crates/bf_assets" }
+
+[profile.release]
+opt-level = 2

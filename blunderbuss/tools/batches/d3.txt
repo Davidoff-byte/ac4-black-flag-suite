@@ -1,0 +1,20 @@
+mark d3 start
+sleep 3000
+frame d3_0
+lt -1
+sleep 1500
+frame d3_aim
+rt 150
+sleep 300
+frame d3_fire
+sleep 900
+frame d3_r1
+sleep 900
+frame d3_r2
+sleep 1500
+frame d3_r3
+lt 0
+sleep 3000
+frame d3_rel
+sleep 3000
+mark done

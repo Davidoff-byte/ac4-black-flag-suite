@@ -1,0 +1,3037 @@
+#include <array>
+// AC4MapCreator.asi - the map creator inside the game.
+//
+// The pause menu (menuPausePastRoot, patched by tools/packui.py) has a "map creator" entry built with
+// MenuBuilder.createSenderItem(name, "ac4map_open"): pressing it runs Scimitar.send -> fscommand2("Send", id).
+// The game hands such commands to the menu component's handler; the shared base is sub_803E50 (AC4BFSP.exe 1.08,
+// IDA 2026-12-17): thiscall(this, int* out, int, int count (low word), wchar_t** args, int), retn 14h; args[0] is the
+// command id, compared with wcscmp ("requestData", "TransitionSupport", "ExecuteMenuCommand" ...).
+// This plugin hooks it and takes the ids that start with "ac4map_".
+#include <windows.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+#include <math.h>
+#include <string>
+#include <vector>
+#include <map>
+#include <set>
+#include <algorithm>
+#define IM_COL32_(r, g, b) ((unsigned)(r) | (unsigned)(g) << 8 | (unsigned)(b) << 16)   // rgb, alpha added when drawn
+#include <tlhelp32.h>
+
+#include "editor_view.h"
+EditorView g_view{};
+void OverlayStart();
+void OverlayShot(const char* path);
+static CRITICAL_SECTION g_viewCs;
+static char g_log[MAX_PATH];
+static void Log(const char* fmt, ...) {
+    FILE* f = nullptr; if (fopen_s(&f, g_log, "a") || !f) return;
+    SYSTEMTIME t; GetLocalTime(&t);
+    fprintf(f, "[%02d:%02d:%02d.%03d] ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
+    va_list a; va_start(a, fmt); vfprintf(f, fmt, a); va_end(a);
+    fputc('\n', f); fclose(f);
+}
+void OverlayLog(const char* fmt, ...) { char b[512]; va_list ap; va_start(ap, fmt); vsprintf_s(b, fmt, ap); va_end(ap); Log("%s", b); }
+static bool BytesAre(uintptr_t a, const uint8_t* b, size_t n) { __try { return !memcmp((void*)a, b, n); } __except (1) { return false; } }
+
+constexpr uintptr_t kMenuCmd = 0x803E50;
+using MenuCmdFn = int*(__fastcall*)(void* self, void* edx, int* out, int a3, int count, wchar_t** args, int a6);
+static MenuCmdFn g_menuCmdOrig;
+static volatile LONG g_logAll = 0;
+static char g_work[MAX_PATH];
+// The two apps (2026-12-18): the Map Creator works on the own map (maps\creator\, mod MapCreatorMap, world = the own map);
+// the Map Editor works on the live world Edward is in (maps\editor\CaribbeanSea\, mod MapEditorWorld). Chosen when the
+// editor first opens in a session, by the world it opens in.
+static char g_proj[MAX_PATH], g_mod[64] = "MapCreatorMap"; static int g_app = -1;   // -1 not chosen, 0 editor, 1 creator
+static const uint64_t kOwnWorld = 0x2D20B3F001ull;
+static DWORD g_startTick = GetTickCount();   // <game>\MapCreator\ : the working files of the map being made
+
+// World::GetCurrentWorld 0x54D4D0 (cdecl, null while loading), World::GetPlayer 0x70E810 (thiscall world);
+// entity world matrix at +0x10, translation row at +0x40, forward row at +0x10 (AC4-SDK pilot.cpp / object-spawning.md).
+static bool PlayerPos(float p[4]) {
+    __try {
+        void* w = ((void*(__cdecl*)())0x54D4D0)();
+        if (!w) return false;
+        uint8_t* e = ((uint8_t*(__thiscall*)(void*))0x70E810)(w);
+        if (!e) return false;
+        const float* m = (const float*)(e + 0x10);
+        p[0] = m[12]; p[1] = m[13]; p[2] = m[14];
+        p[3] = atan2f(m[1], m[0]) * 57.29578f;
+        return true;
+    } __except (1) { return false; }
+}
+
+// While the pause menu is up GetPlayer returns null (in game 2026-12-17), so a worker keeps the last position seen.
+static float g_last[4]; static volatile LONG g_haveLast = 0;
+static DWORD WINAPI Watch(LPVOID) {
+    for (;;) { float p[4]; if (PlayerPos(p)) { memcpy(g_last, p, sizeof p); InterlockedExchange(&g_haveLast, 1); } Sleep(200); }
+}
+static bool LastPos(float p[4]) {
+    if (PlayerPos(p)) return true;
+    if (!g_haveLast) return false;
+    memcpy(p, g_last, sizeof g_last); return true;
+}
+
+struct Quat { float x, y, z, w; };
+static Quat QMul(const Quat& a, const Quat& b) {
+    return { a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+             a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z };
+}
+static void QRot(const Quat& q, const float v[3], float o[3]) {
+    const Quat p{ v[0], v[1], v[2], 0 }, c{ -q.x, -q.y, -q.z, q.w }, r = QMul(QMul(q, p), c);
+    o[0] = r.x; o[1] = r.y; o[2] = r.z;
+}
+static Quat QAxis(float ax, float ay, float az, float ang) { const float s = sinf(ang * 0.5f); return { ax * s, ay * s, az * s, cosf(ang * 0.5f) }; }
+
+struct EdCam { volatile LONG on; bool init; float pos[3]; Quat base; float yaw, pitch; int fwdAxis; float fwdSign; LARGE_INTEGER last; };
+static EdCam g_cam{};
+
+static void HookPad();
+static int g_undoN = 1, g_stroke = 0, g_sessionStroke = 0; static DWORD g_olderAsk; static bool g_sizing;
+// Anything that changes the map bumps g_editGen; a save remembers the value it wrote (g_savedGen), so the panel can say
+// "unsaved changes". Toasts: one short line on screen for 2.5 s after an action (game thread only).
+static volatile LONG g_editGen, g_savedGen, g_saveGen;
+static void Edited() { InterlockedIncrement(&g_editGen); }
+static char g_toast[120]; static DWORD g_toastAt; static bool g_toastBad;
+static void Toast(bool bad, const char* fmt, ...) { va_list a; va_start(a, fmt); vsprintf_s(g_toast, fmt, a); va_end(a); g_toastAt = GetTickCount(); g_toastBad = bad; Log("toast: %s", g_toast); }
+static float g_dt = 1.0f / 60; static volatile bool g_openFresh;   // set when the editor opens: buttons held then count once released   // seconds since the last editor frame (rates below are per second)
+static std::string J(const std::string& v) { std::string o; for (char c : v) { if (c == '"' || c == '\\') o += '\\'; if ((unsigned char)c >= 0x20) o += c; } return o; }
+// placed.txt loses its last k lines (an undo).
+static std::vector<std::string> g_trimmed;   // the lines the last TrimPlaced took off, oldest first (for redo)
+static void TrimPlaced(int k) {
+    g_trimmed.clear();
+    char list[MAX_PATH]; sprintf_s(list, "%splaced.txt", g_proj);
+    FILE* f = nullptr; std::string all;
+    if (!fopen_s(&f, list, "r") && f) { char line[4096]; while (fgets(line, sizeof line, f)) all += line; fclose(f); }
+    // only lines in the placement format count (name|id|x y z yaw|...); an old-format line on the way is dropped too
+    for (int u = 0; u < (k > 0 ? k : 1) && !all.empty();) {
+        size_t cut = all.size() > 1 ? all.rfind('\n', all.size() - 2) : std::string::npos;
+        const std::string last = cut == std::string::npos ? all : all.substr(cut + 1);
+        all = cut == std::string::npos ? std::string() : all.substr(0, cut + 1);
+        if (std::count(last.begin(), last.end(), '|') >= 3) { ++u; g_trimmed.insert(g_trimmed.begin(), last); }
+    }
+    if (!fopen_s(&f, list, "w") && f) { fputs(all.c_str(), f); fclose(f); }
+    Edited();
+}
+// placed.txt as lines; the n-th line in the placement format (3+ '|') belongs to g_ed.placed[n] (LoadPlaced reads them so)
+static std::vector<std::string> PlacedLines() {
+    std::vector<std::string> v; char list[MAX_PATH]; sprintf_s(list, "%splaced.txt", g_proj); FILE* f = nullptr;
+    if (!fopen_s(&f, list, "r") && f) { char line[4096]; while (fgets(line, sizeof line, f)) v.push_back(line); fclose(f); }
+    return v;
+}
+static void WritePlacedLines(const std::vector<std::string>& v) {
+    char list[MAX_PATH]; sprintf_s(list, "%splaced.txt", g_proj); FILE* f = nullptr;
+    if (!fopen_s(&f, list, "w") && f) { for (auto& l : v) fputs(l.c_str(), f); fclose(f); }
+    Edited();
+}
+static int PipeLine(const std::vector<std::string>& v, int idx) {
+    for (int i = 0, n = 0; i < (int)v.size(); ++i) if (std::count(v[i].begin(), v[i].end(), '|') >= 3) { if (n == idx) return i; ++n; }
+    return -1;
+}
+static void BumpPlacedSaved(int by) {   // a saved piece deleted (-1) or brought back (+1): placed_saved.txt counts what the installed map has in list order
+    char sf[MAX_PATH]; sprintf_s(sf, "%splaced_saved.txt", g_proj); FILE* sv = nullptr; int n = -1;
+    if (!fopen_s(&sv, sf, "r") && sv) { if (fscanf_s(sv, "%d", &n) != 1) n = -1; fclose(sv); }
+    if (n < 0) return; n += by; if (n < 0) n = 0;
+    if (!fopen_s(&sv, sf, "w") && sv) { fprintf(sv, "%d\n", n); fclose(sv); }
+}
+static volatile LONG g_gPressed, g_gReplay; static int g_gKind, g_gIndex; static bool g_gHeld;
+static DWORD g_exCode, g_exAt, g_exRead;
+static int ExAt(EXCEPTION_POINTERS* e) { g_exCode = e->ExceptionRecord->ExceptionCode; g_exAt = (DWORD)(uintptr_t)e->ExceptionRecord->ExceptionAddress; g_exRead = e->ExceptionRecord->NumberParameters > 1 ? (DWORD)e->ExceptionRecord->ExceptionInformation[1] : 0; return 1; }
+static uint64_t WorldId(void* w);
+// The two apps from the pause menu (2026-12-18). Map Editor: opens where Edward is. Map Creator: on the own map it opens
+// at once; anywhere else Edward fast-travels there first (FastTravelEntry::Travel 0x01A91BC0 on the manager's entry
+// whose target world is the own map, as AC4-SDK v2/engine/travel.cpp: manager *0x04E376F4, u16 count +0xE, handles
+// at *(+0x8); entry +0x8 name, +0xC target world handle, +0x10 reference handle; a handle's id at +0xC/+0x10), and
+// the editor opens once he has stood there for 15 s.
+static volatile LONG g_wantApp = -1; static DWORD g_wantAt; static bool g_openOnArrive; static DWORD g_arriveSince;
+static uint64_t HandleId(uint32_t h) { if (!h || h == 0x04DD5F8C) return 0; __try { return ((uint64_t)*(uint32_t*)(h + 0x10) << 32) | *(uint32_t*)(h + 0xC); } __except (1) { return 0; } }
+static void* HObj(uint32_t h) { if (!h || h == 0x04DD5F8C) return nullptr; __try { const int* hc = (const int*)(uintptr_t)h; return (void*)(uintptr_t)(hc[0] & (hc[2] >> 31)); } __except (1) { return nullptr; } }
+static void* FindOwnMapEntry() {
+    __try {
+        const uint32_t m = *(uint32_t*)0x04E376F4; if (!m) return nullptr;
+        const int n = *(uint16_t*)(m + 0xE); const uint32_t arr = *(uint32_t*)(m + 0x8); if (!arr) return nullptr;
+        for (int i = 0; i < n; ++i) {
+            const uint32_t e = (uint32_t)(uintptr_t)HObj(((uint32_t*)(uintptr_t)arr)[i]); if (!e || !*(uint32_t*)(e + 0x8)) continue;
+            if (HandleId(*(uint32_t*)(e + 0xC)) == kOwnWorld || HandleId(*(uint32_t*)(e + 0x10)) == kOwnWorld) return (void*)(uintptr_t)e;
+        }
+    } __except (1) {}
+    return nullptr;
+}
+static bool SafeTravel(void* e, void* w) { __try { ((int(__thiscall*)(void*, void*))0x01A91BC0)(e, w); return true; } __except (ExAt(GetExceptionInformation())) { return false; } }
+static void OpenEditor() { static bool once; if (!once) { once = true; g_view.tab = kTabObjects; } HookPad(); g_cam.init = false; g_openFresh = true; InterlockedExchange(&g_cam.on, 1); Log("editor camera on"); }
+static void Command(const wchar_t* id) {
+    char a[128]; WideCharToMultiByte(CP_UTF8, 0, id, -1, a, sizeof a, nullptr, nullptr);
+    // One press can arrive several times (menu key repeat, seen in game 2026-12-17): the same command within 400 ms is one.
+    static char lastCmd[128]; static DWORD lastAt;
+    const DWORD now = GetTickCount();
+    if (!strcmp(a, lastCmd) && now - lastAt < 400) { lastAt = now; return; }
+    strcpy_s(lastCmd, a); lastAt = now;
+    char list[MAX_PATH]; sprintf_s(list, "%splaced.txt", g_proj);
+    if (!strncmp(a, "ac4map_place_", 13)) {
+        Log("place %s: the old menu placement is not used any more (open the editor instead)", a + 13);
+    } else if (!strcmp(a, "ac4map_undo")) {
+        TrimPlaced(g_undoN); g_undoN = 1; Log("undo: from the menu");
+    } else if (!strcmp(a, "ac4map_editor") || !strcmp(a, "ac4map_creator")) {
+        g_wantAt = GetTickCount(); InterlockedExchange(&g_wantApp, a[7] == 'c' ? 1 : 0); Log("menu: %s chosen", a[7] == 'c' ? "Map Creator" : "Map Editor");
+    } else if (!strcmp(a, "ac4map_freecam") || !strcmp(a, "ac4map_open")) {
+        static bool once; if (!once) { once = true; g_view.tab = kTabObjects; }   // later opens keep the last tab
+        HookPad(); g_cam.init = false; g_openFresh = true; InterlockedExchange(&g_cam.on, g_cam.on ? 0 : 1);
+        Log("editor camera %s", g_cam.on ? "on" : "off");
+    } else {
+        Log("command %s", a);
+    }
+}
+
+static int* __fastcall MenuCmdHook(void* self, void* edx, int* out, int a3, int count, wchar_t** args, int a6) {
+    const wchar_t* id = nullptr;
+    __try { if ((uint16_t)count && args) id = args[0]; } __except (1) { id = nullptr; }
+    if (id) {
+        __try {
+            if (g_logAll) Log("menu command %ls (%u args) from %p", id, (unsigned)(uint16_t)count, self);
+            if (!wcsncmp(id, L"ac4map_", 7)) {
+                Command(id);
+                if (out) *out = 0;
+                return out;
+            }
+        } __except (1) {}
+    }
+    return g_menuCmdOrig(self, edx, out, a3, count, args, a6);
+}
+
+static bool Detour(uintptr_t at, const uint8_t* pro, size_t n, void* hook, void** orig) {
+    if (!BytesAre(at, pro, n)) return false;
+    uint8_t* tr = (uint8_t*)VirtualAlloc(nullptr, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!tr) return false;
+    memcpy(tr, pro, n);
+    tr[n] = 0xE9; *(int32_t*)(tr + n + 1) = (int32_t)(at + n - ((uintptr_t)tr + n + 5));
+    *orig = tr;
+    DWORD old;
+    if (!VirtualProtect((void*)at, n, PAGE_EXECUTE_READWRITE, &old)) return false;
+    uint8_t* p = (uint8_t*)at;
+    p[0] = 0xE9; *(int32_t*)(p + 1) = (int32_t)((uintptr_t)hook - (at + 5));
+    for (size_t i = 5; i < n; ++i) p[i] = 0x90;
+    VirtualProtect((void*)at, n, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), (void*)at, n);
+    return true;
+}
+
+// ---- editor camera ----------------------------------------------------------------------------------------------
+// The render camera (AC4BFSP.exe 1.08, IDA 2026-12-17): sub_413C00 (render frame, from sub_4EE150) blends the active
+// camera object (handle *(0x2ABE588+0x4C); object +0x10 position, +0x20 rotation quaternion x,y,z,w, +0x34 fov) with the
+// previous one (globals 0x2ABE530/0x2ABE540), then calls sub_40C1E0 (stdcall: position*, quaternion*, fov*; adds camera
+// shake) and builds the view from those two vectors (sub_5B9DB0). Found by a write watch on the AC2FreeRoamingCamera
+// object (writers sub_41A060 / sub_417650). The editor overrides the two vectors after sub_40C1E0, so only the view
+// moves; the game's own camera keeps running underneath.
+
+// The game's pad, through the exe's own XInputGetState import (the test pilot serves its virtual pad there).
+using XGetFn = DWORD(WINAPI*)(DWORD, void*);
+static XGetFn* g_xgetSlot;   // the IAT slot itself, read per call: the test pilot may patch it after we load
+static void FindXInput() {
+    uint8_t* b = (uint8_t*)GetModuleHandleA(nullptr);
+    auto nt = (IMAGE_NT_HEADERS*)(b + ((IMAGE_DOS_HEADER*)b)->e_lfanew);
+    auto& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    for (auto d = (IMAGE_IMPORT_DESCRIPTOR*)(b + dir.VirtualAddress); d->Name; ++d) {
+        if (_strnicmp((char*)(b + d->Name), "xinput", 6)) continue;
+        auto th = (IMAGE_THUNK_DATA*)(b + d->FirstThunk), on = (IMAGE_THUNK_DATA*)(b + d->OriginalFirstThunk);
+        for (; on->u1.AddressOfData; ++on, ++th) {
+            if (IMAGE_SNAP_BY_ORDINAL(on->u1.Ordinal)) { if (IMAGE_ORDINAL(on->u1.Ordinal) == 2) g_xgetSlot = (XGetFn*)&th->u1.Function; continue; }
+            if (!strcmp((char*)((IMAGE_IMPORT_BY_NAME*)(b + on->u1.AddressOfData))->Name, "XInputGetState")) g_xgetSlot = (XGetFn*)&th->u1.Function;
+        }
+    }
+    Log("pad: XInputGetState %s", g_xgetSlot ? "found" : "not imported");
+}
+struct Pad { uint16_t buttons; uint8_t lt, rt; int16_t lx, ly, rx, ry; };
+// While the editor camera is on, the game sees a neutral pad (Edward and his camera stand still) and the editor reads
+// the real one. The wrapper is chained over whatever sits in the IAT slot when the editor first opens (the test pilot
+// patches the same slot at its load; chaining keeps it working).
+static XGetFn g_realX;
+static volatile LONG g_swallow;   // buttons the game must not see until they are released (BACK after play-test)
+static DWORD WINAPI EditorXGet(DWORD user, void* state) {
+    const DWORD r = g_realX(user, state);
+    if (r == 0 && g_cam.on && state) memset((char*)state + 4, 0, sizeof(Pad));
+    else if (r == 0 && g_swallow && state) {
+        uint16_t& b = *(uint16_t*)((char*)state + 4);
+        g_swallow &= b; b &= ~(uint16_t)g_swallow;
+    }
+    return r;
+}
+static void HookPad() {
+    if (!g_xgetSlot || *g_xgetSlot == EditorXGet) return;
+    g_realX = *g_xgetSlot; DWORD old;
+    if (VirtualProtect(g_xgetSlot, 4, PAGE_READWRITE, &old)) { *g_xgetSlot = EditorXGet; VirtualProtect(g_xgetSlot, 4, old, &old); Log("pad: game input held while editing"); }
+}
+// The real pad (krys 2026-12-18): while a button was held, the editor saw a fresh press every ~0.2 s (one stroke,
+// placement or undo per 10-12 frames). So a button counts as released only after it has read up for 6 reads in a
+// row, and a failed read keeps the last good state for up to 30 reads. Dropouts and failures are counted and logged.
+static bool ReadPad(Pad& p) {
+    struct { DWORD pkt; Pad g; } st{};
+    static Pad last{}; static bool have; static int fails, upRun[16]; static uint16_t stable;
+    static unsigned nFail, nDrop; static DWORD logAt;
+    XGetFn f = g_realX ? g_realX : (g_xgetSlot ? *g_xgetSlot : nullptr);
+    const DWORD r = f ? f(0, &st) : ERROR_DEVICE_NOT_CONNECTED;
+    if (r != 0) { ++nFail; if (!have || ++fails > 30) return false; p = last; p.buttons = stable; return true; }
+    fails = 0; have = true;
+    for (int k = 0; k < 16; ++k) {
+        const uint16_t bit = (uint16_t)(1u << k);
+        if (st.g.buttons & bit) { if (upRun[k] > 0 && upRun[k] < 6 && (stable & bit)) ++nDrop; upRun[k] = 0; stable |= bit; }
+        else if ((stable & bit) && ++upRun[k] >= 6) stable &= ~bit;
+    }
+    last = st.g; p = st.g; p.buttons = stable;
+    if (GetTickCount() - logAt > 10000 && (nFail || nDrop)) { logAt = GetTickCount(); Log("pad: %u failed reads, %u short button drops smoothed", nFail, nDrop); nFail = nDrop = 0; }
+    return true;
+}
+static float Axis(int16_t v) { const float f = v / 32767.0f; return fabsf(f) < 0.2f ? 0.0f : (f - (f > 0 ? 0.2f : -0.2f)) / 0.8f; }
+
+// Ground cursor: the engine ray (AC4-SDK pilot_world.cpp recipe, live PASS 2026-11-15 on layer 11): RayCast ctor
+// sub_4C6380, filter sub_620E40(ray, layer, 0), cast sub_630600(ray, World*, from, to, 0, 0), hit array ray+8, count
+// ray+0xE, hit +0 position, +0x10 normal, +0x20 distance; dtor sub_4212A0.
+struct alignas(16) V4 { float x, y, z, w; };
+struct Cursor { volatile LONG ok; float p[3], n[3], dist; DWORD tid; };
+static Cursor g_cursor{};
+static float g_camFwd[3];
+static Quat g_camQ{ 0, 0, 0, 1 };
+static float g_camFov = 1.0f;
+static bool CastRay(const float a[3], const float b[3], Cursor& out) {
+    void* w = ((void*(__cdecl*)())0x54D4D0)();
+    if (!w) return false;
+    alignas(16) unsigned char ray[0xD0];
+    alignas(16) V4 from{ a[0], a[1], a[2], 0 }, to{ b[0], b[1], b[2], 0 };
+    ((void(__thiscall*)(void*))0x4C6380)(ray);
+    ((int(__thiscall*)(void*, int, int))0x620E40)(ray, 11, 0);
+    const bool hit = ((bool(__thiscall*)(void*, void*, const V4*, const V4*, bool, bool))0x630600)(ray, w, &from, &to, false, false);
+    const unsigned short n = *(unsigned short*)(ray + 0x0E);
+    if (hit && n) { const float* h = *(float* const*)(ray + 8); memcpy(out.p, h, 12); memcpy(out.n, h + 4, 12); out.dist = h[8]; }
+    ((void(__thiscall*)(void*))0x4212A0)(ray);
+    return hit && n;
+}
+
+// ---- live preview object (ghost) -------------------------------------------------------------------------------
+// Object recipe from the object-spawning track (D:\AC4-SPAWN objsdk.cpp, live 8/8 PASS): Instantiate sub_527BA0
+// thiscall(templ, &out), SetPosition sub_431490 thiscall(ent, float[4] aligned, w = ent+0x4C), World::AddEntity sub_70E860
+// thiscall(world, ent), RemoveEntity sub_70E880. World entity list: world+0x80 records, count +0x84, record +8 < 0 = valid,
+// object at +0. Runs from the render-camera hook, which is called from the frame function sub_46FDF0 after the worlds update.
+template <class T> static T Rd(uintptr_t a, T d = T()) { __try { return *(T*)a; } __except (1) { return d; } }
+static const char* ClassName(uintptr_t obj) {
+    const uint32_t vt = Rd<uint32_t>(obj); if (vt < 0x401000 || vt > 0x4F00000) return nullptr;
+    const uint32_t fn = Rd<uint32_t>(vt + 20); if (fn < 0x401000 || Rd<uint8_t>(fn + 5) != 0xC3) return nullptr;
+    const uint8_t op = Rd<uint8_t>(fn); const uint32_t imm = Rd<uint32_t>(fn + 1);
+    const uint32_t rec = op == 0xA1 ? Rd<uint32_t>(imm) : op == 0xB8 ? imm : 0; if (!rec) return nullptr;
+    const uint32_t nm = Rd<uint32_t>(rec + 0xC); return nm >= 0x401000 && Rd<char>(nm) ? (const char*)nm : nullptr;
+}
+// True when the entity's components are exactly `names` (any order). A loose physics prop at the fort (crate, barrel)
+// is {Visual, RigidBodyComponent, GuidanceSystem}: listed live 2026-12-17 (work/cam/ents.py).
+static bool HasComp(uintptr_t e, const char* const* names, int nn) {
+    const uint32_t arr = Rd<uint32_t>(e + 0x60); const uint16_t cnt = Rd<uint16_t>(e + 0x66);
+    if (!arr || cnt != nn) return false;
+    for (uint32_t i = 0; i < cnt; ++i) {
+        const char* cn = ClassName(Rd<uint32_t>(arr + 4 * i)); bool found = false;
+        for (int k = 0; cn && k < nn; ++k) if (!strcmp(cn, names[k])) found = true;
+        if (!found) return false;
+    }
+    return true;
+}
+static uintptr_t FindTemplate(void* w, const float at[3], const char* const* names, int nn) {
+    const uint32_t arr = Rd<uint32_t>((uintptr_t)w + 0x80), cnt = Rd<uint32_t>((uintptr_t)w + 0x84);
+    uintptr_t best = 0; float bd = 1e12f;
+    for (uint32_t i = 0; arr && i < cnt && i < 200000; ++i) {
+        const uint32_t rec = Rd<uint32_t>(arr + 4 * i); if (!rec || Rd<int32_t>(rec + 8) >= 0) continue;
+        const uint32_t e = Rd<uint32_t>(rec); if (!e) continue;
+        const float x = Rd<float>(e + 0x40) - at[0], y = Rd<float>(e + 0x44) - at[1], z = Rd<float>(e + 0x48) - at[2], d = x * x + y * y + z * z;
+        if (d < bd && HasComp(e, names, nn)) { bd = d; best = e; }
+    }
+    return best;
+}
+static void* Instantiate(uintptr_t t) { void* out = nullptr; ((int(__thiscall*)(void*, void**))0x527BA0)((void*)t, &out); return out; }
+static void SetPos(void* e, const float p[3]) { alignas(16) float v[4] = { p[0], p[1], p[2], Rd<float>((uintptr_t)e + 0x4C, 1.0f) }; ((int(__thiscall*)(void*, float*))0x431490)(e, v); }
+static void AddTo(void* w, void* e) { ((void(__thiscall*)(void*, void*))0x70E860)(w, e); }
+static void RemoveEnt(void* e) { void* w = (void*)Rd<uint32_t>((uintptr_t)e + 0x5C); if (w) ((void(__thiscall*)(void*, void*))0x70E880)(w, e); }
+
+
+// Names: MapCreator\names.txt, "hexid name" per line (tools/mknames.py from the world catalog). Entity id = the world
+// list record's u64 at +0xC (the record is the handle entry {obj, ?, flags, id}; read live 2026-12-17: record of
+// entity 34C860A0 held 0x092072C590 = CAR_F_Debris_SmallBrickPile_01A_009 in the CaribbeanSea catalog).
+#include <unordered_map>
+#include <unordered_set>
+struct NameRec { std::string datafile, name; };
+static std::unordered_map<uint64_t, NameRec> g_names;
+static std::unordered_set<std::string> g_cells;   // cell datafiles that exist (all that hold a named entity)
+struct Change { std::string datafile, name; float m[16]; bool hidden; int detail; };
+static std::map<uint64_t, Change> g_changes;
+static void LoadNames() {
+    char f[MAX_PATH]; sprintf_s(f, "%snames.txt", g_work); FILE* in = nullptr;
+    if (fopen_s(&in, f, "r") || !in) { Log("names: %s missing", f); return; }
+    char line[512];
+    while (fgets(line, sizeof line, in)) {
+        char* t1 = strchr(line, '\t'); if (!t1) continue; *t1 = 0;
+        char* t2 = strchr(t1 + 1, '\t'); if (!t2) continue; *t2 = 0;
+        char* nl = strpbrk(t2 + 1, "\r\n"); if (nl) *nl = 0;
+        g_names[_strtoui64(line, nullptr, 16)] = { t1 + 1, t2 + 1 }; g_cells.insert(t1 + 1);
+    }
+    fclose(in); Log("names: %u loaded", (unsigned)g_names.size());
+}
+// "CAR_F_Debris_SmallBrickPile_01A_009" -> "Debris SmallBrickPile 01A"
+static std::string Pretty(const std::string& n) {
+    std::string s = n;
+    size_t u = s.rfind('_'); if (u != std::string::npos && u + 1 < s.size() && isdigit((unsigned char)s[u + 1]) && s.size() - u <= 4) s.resize(u);
+    for (int k = 0; k < 2; ++k) { size_t q = s.find('_'); if (q != std::string::npos && q <= 3) s = s.substr(q + 1); }
+    for (auto& c : s) if (c == '_') c = ' ';
+    return s;
+}
+// Terrain and Paint on the Caribbean Sea: its islands are built from placed land pieces (the fort island: islets, cliffs,
+// coast and ground plates around (-4035, 4087), catalog CSV), not a height field; only 16 small islands have chunked ground
+// (examples/islandground.rs: 103 chunk shapes). So the Terrain tab offers the land pieces and the Paint tab the ground covers.
+static bool Has(const std::string& n, const char* const* k, size_t c) { for (size_t i = 0; i < c; ++i) if (n.find(k[i]) != std::string::npos) return true; return false; }
+static bool IsLand(const std::string& n) {
+    static const char* const k[] = { "Islet", "islet", "Cliff", "cliff", "Coast", "coast", "Beach", "Sandbank", "Mountain", "Hill", "Boulder", "_Rock_Big", "RockSand", "Rock_Flat", "BigRock", "Rock_Large", "Terrain" };
+    return Has(n, k, sizeof k / sizeof *k);
+}
+static bool IsCover(const std::string& n) {
+    static const char* const k[] = { "Ground", "ground", "Floor", "floor", "Sand", "Grass", "grass", "Dirt", "Mud", "Moss", "Gravel", "Pebble", "Seabed", "Floortiles", "Pavement", "Cobble" };
+    static const char* const no[] = { "Sack", "Bag", "sack", "GroundCnBall" };
+    return Has(n, k, sizeof k / sizeof *k) && !Has(n, no, sizeof no / sizeof *no);
+}
+static bool IsPlant(const std::string& n);
+static bool IsCave(const std::string& n) {
+    static const char* const k[] = { "Cave", "cave", "Cenote", "Tunnel", "Stalag", "Grotto" };
+    static const char* const no[] = { "Collectible" };
+    return Has(n, k, sizeof k / sizeof *k) && !Has(n, no, sizeof no / sizeof *no);
+}
+static int PropTab(const std::string& n0) {
+    std::string n = n0;   // words that only contain a kind's word (Plantation is not a plant, Street not a tree)
+    for (const char* w : { "Plantation", "plantation", "Street", "street", "Underground", "underground" }) for (size_t at; (at = n.find(w)) != std::string::npos;) n.erase(at, strlen(w));
+    if (n.rfind("Wildlife - ", 0) == 0) return kTabPeople;   // flocks of birds, crabs, fish, rats (tools/ambient-catalog.txt)
+    if (n.rfind("Sound - ", 0) == 0) return kTabObjects;     // place sounds: a tavern's noise, a creek, a warehouse
+    // Water surfaces (lakes, lagoons, canals, waterfalls) go with the land: a pond is a hollow (Ground: lower) and one of these.
+    // They are looks only: checked 2026-12-18, Edward walks under a placed lake's surface, he does not swim (no water volume).
+    if ((n.find("Water") != std::string::npos || n.find("Lagoon") != std::string::npos) && n.find("Underwater") == std::string::npos && n.find("Stairs") == std::string::npos) return kTabTerrain;
+    return IsCave(n) ? kTabCaves : IsLand(n) ? kTabTerrain : IsCover(n) ? kTabPaint : IsPlant(n) ? kTabPlants : kTabObjects;
+}
+static bool IsPlant(const std::string& n) {
+    static const char* const k[] = { "Palm", "palm", "Tree", "tree", "Bush", "bush", "Plant", "plant", "Fern", "Grass", "Flower", "Vine", "Leaf", "Banana", "Coconut", "Mangrove" };
+    for (auto w : k) if (n.find(w) != std::string::npos) return true;
+    return false;
+}
+
+struct LibItem { uintptr_t templ; uint64_t id; float rows[12]; std::string name, datafile, kind, ship, look, from; float src[3]; };   // from: the source's map when not the Caribbean Sea
+struct PlacedRec { void* ent; float p[3]; std::string label; uint64_t id = 0; float yaw = 0; int stroke = 0; int sock = 0; bool baked = false; unsigned serial = 0; std::string route; bool tilted = false; float rot[9] = {}; };   // rot: its rows when tilted (a marker's silhouette)   // serial: stable identity for undo (indices shift on delete)   // baked: from an earlier session, already in the saved map
+struct Editor { void* ghost; int ghostItem; bool ghostLive; PlacedRec placed[4096]; int nPlaced; uint16_t prevButtons; int detail; float yaw, lift;
+                std::vector<LibItem> lib[kTabs]; bool libBuilt; DWORD lastScan; bool hudHidden; int tourTab, tourItem, tourFrames, stable; bool touring; };
+static Editor g_ed{};
+
+// The library: every loaded static prop near the camera, one per distinct name, nearest first. A prop is an entity
+// whose components are only Visual / RigidBodyComponent / GuidanceSystem / InertComponent / VisualProxyComponent.
+enum { kLocalItems = 48 };   // live copies from around the camera (each gets an in-game picture on the first open)
+static void BuildLibrary(void* w) {
+    static const char* const ok[] = { "Visual", "RigidBodyComponent", "GuidanceSystem", "InertComponent", "VisualProxyComponent" };
+    struct C { float d; uintptr_t e; uint64_t id; std::string n, df; };
+    std::vector<C> found;
+    const uint32_t arr = Rd<uint32_t>((uintptr_t)w + 0x80), cnt = Rd<uint32_t>((uintptr_t)w + 0x84);
+    for (uint32_t i = 0; arr && i < cnt && i < 200000; ++i) {
+        const uint32_t rec = Rd<uint32_t>(arr + 4 * i); if (!rec || Rd<int32_t>(rec + 8) >= 0) continue;
+        const uint32_t e = Rd<uint32_t>(rec); if (!e) continue;
+        const uint64_t id = Rd<uint64_t>(rec + 0xC);
+        auto it = g_names.find(id); if (it == g_names.end()) continue;
+        const uint32_t ca = Rd<uint32_t>(e + 0x60); const uint16_t cc = Rd<uint16_t>(e + 0x66);
+        if (!ca || !cc || cc > 6) continue;
+        bool good = true, vis = false;
+        for (uint32_t k = 0; k < cc && good; ++k) {
+            const char* cn = ClassName(Rd<uint32_t>(ca + 4 * k)); if (!cn) { good = false; break; }
+            bool any = false; for (auto o : ok) if (!strcmp(cn, o)) any = true;
+            if (!strcmp(cn, "Visual")) vis = true;
+            good = any;
+        }
+        if (!good || !vis) continue;
+        const float x = Rd<float>(e + 0x40) - g_cam.pos[0], y = Rd<float>(e + 0x44) - g_cam.pos[1];
+        found.push_back({ x * x + y * y, e, id, it->second.name, it->second.datafile });
+    }
+    std::sort(found.begin(), found.end(), [](const C& a, const C& b) { return a.d < b.d; });
+    for (auto& v : g_ed.lib) v.clear();
+    std::unordered_map<std::string, int> seen;
+    for (auto& c : found) {
+        std::string pn = Pretty(c.n); if (pn.empty() || seen.count(pn)) continue; seen[pn] = 1;
+        static const char* const skip[] = { "Corpse", "DeadBody", "Body", "Fire", "Flame", "GFX", "Decal", "Blood", "Smoke", "Light", "Sound", "Trigger", "Volume" };
+        bool junk = false; for (auto k : skip) if (c.n.find(k) != std::string::npos) junk = true;
+        if (junk) continue;
+        const int tab = PropTab(c.n);
+        if (g_ed.lib[tab].size() >= kLocalItems) continue;
+        LibItem li; li.templ = c.e; li.id = c.id; li.name = pn; li.datafile = c.df; for (int r = 0; r < 12; ++r) li.rows[r] = Rd<float>(c.e + 0x10 + 4 * (r / 3 * 4 + r % 3));
+        g_ed.lib[tab].push_back(li);
+    }
+    Log("library: %u candidates, %u objects, %u plants", (unsigned)found.size(), (unsigned)g_ed.lib[kTabObjects].size(), (unsigned)g_ed.lib[kTabPlants].size());
+    g_ed.libBuilt = true;
+}
+
+// People / Ships / Quests: MapCreator\life.txt (examples/lifelist.rs): "kind\tcell\thexid\tname\tx y z". These are the
+// invisible spawner objects the Map Studio copies (guards with their post, townspeople groups, animals, birds, kegs,
+// pickups; a ship spawner launched with a chosen model). Nothing is spawned while editing: a placement is a marker on the
+// screen and a line in placed.txt; the saved map brings them to life (the build-mod path proven in Map Studio, 2026-12-16).
+static std::string ShipLabel(const std::string& m) {   // NAV_<kind>_<B|S>Fleet_Rank01
+    const char* k = m.find("_GUN_") != std::string::npos ? "gunboat" : m.find("_SCH_") != std::string::npos ? "schooner" : m.find("_BRG_") != std::string::npos ? "brig"
+        : m.find("_FRG_") != std::string::npos ? "frigate" : m.find("_MOW_") != std::string::npos ? "man o' war" : "ship";
+    return std::string(m.find("_BFleet") != std::string::npos ? "British " : m.find("_SFleet") != std::string::npos ? "Spanish " : "") + k;
+}
+static std::string LifeLabel(const std::string& kind, const std::string& n) {
+    auto has = [&](const char* w) { return n.find(w) != std::string::npos; };
+    std::string side = has("Spanish") ? "Spanish " : has("British") ? "British " : has("Pirate") ? "Pirate " : "";
+    std::string tail = Pretty(n); if (tail.size() > 26) tail.resize(26);
+    if (kind == "guard") return side + (has("Patrol") ? "patrol" : has("GuardPost") ? "guard post" : "soldiers") + " - " + tail;
+    if (kind == "people") return "Townsfolk - " + tail;
+    if (kind == "animal") return "Animal - " + tail;
+    if (kind == "birds") return "Birds - " + tail;
+    if (kind == "thing") return "Powder keg - " + tail;
+    if (kind == "pickup") return "Pickup - " + tail;
+    return kind + " - " + tail;
+}
+// Weather tab: time of day. The game hour is the float at 0x27485B8: TimeOfDayManager (world+0x8F0, live 2026-12-17) copies
+// *(mgr+0xB4) = 0x27485B8 into mgr+0x18C every frame (sub_414B30, writer found with the DR watch); writing 22.0 there turned the
+// fort to night at once and the clock ran on from it (22.02, 22.04, ...).
+static float* const kGameHour = (float*)0x27485B8;
+static volatile LONG g_holdHour = -1;   // hour x 100 to keep every frame, or -1 to let the clock run
+// Weather presets (RE 2026-12-17): the world's TimeOfDayManager (world+0x91C, as read by sub_6C3370) holds a handle at +0x28 to the
+// Season object; Season+0x3C / u16 +0x42 lists its WeatherPreset handles (5 on the Caribbean Sea, live), Season+0x44 the current one.
+// Season::SetPreset = sub_6C3370 thiscall(season, preset, float blend); the game itself calls it with 1.0 (sub_6C49E0).
+static uintptr_t HandleObj(uintptr_t rec) { return rec && (int)Rd<uint32_t>(rec + 8) < 0 ? Rd<uint32_t>(rec) : 0; }
+static uintptr_t SeasonOf(void* w) {
+    const uintptr_t tod = Rd<uint32_t>((uintptr_t)w + 0x91C); if (!tod) return 0;
+    const uintptr_t s = HandleObj(Rd<uint32_t>(tod + 0x28)); const char* cn = s ? ClassName(s) : nullptr;
+    return cn && !strcmp(cn, "Season") ? s : 0;
+}
+static volatile LONG g_wantPreset = -1;
+// Fog (RE 2026-12-18, AC4BFSP sub_914010 -> sub_932B30): the fog the renderer uses each frame is a WorldFog object inside
+// *(world+0x5C) at +0x8A0 (sub_914010: v3 = *(*(this+136)+0x5C), WorldFog = v3+192+2016); sub_932B30 reads near +0x58, far +0x5C,
+// distance multiplier +0x60, split height +0x64, falloff +0x68, mist +0x70. UNVERIFIED live: that *(this+136) is the World.
+static float g_fogMul = 0;   // 0: the game's own
+static uintptr_t FogOf(void* w) { __try { const uintptr_t a = Rd<uint32_t>((uintptr_t)w + 0x5C); return a ? a + 0x8A0 : 0; } __except (1) { return 0; } }
+static float g_fogPoke[64]; static bool g_fogPokeOn[64];   // test aid: WorldFog floats held each frame ("fogset OFF VAL", OFF hex)
+static void FogPokes() { void* wd = ((void*(__cdecl*)())0x54D4D0)(); const uintptr_t fo = wd ? FogOf(wd) : 0; if (!fo) return; __try { for (int i = 0; i < 64; ++i) if (g_fogPokeOn[i]) *(float*)(fo + 4 * i) = g_fogPoke[i]; } __except (1) {} }
+static void FogDump() { void* wd = ((void*(__cdecl*)())0x54D4D0)(); const uintptr_t fo = wd ? FogOf(wd) : 0; if (!fo) return; char b[2048]; int n = 0;
+    __try { for (int i = 0x10; i < 64; ++i) n += sprintf_s(b + n, sizeof b - n, "%s%02X=%.3g", i % 8 ? " " : "\n  ", 4 * i, *(float*)(fo + 4 * i)); } __except (1) {} Log("fogdump:%s", b); }
+// The haze colour: WorldFog +0xAC..+0xB8 and +0xBC..+0xC8 (two rgba colours, sub_932B30 copies them to the frame's fog constants;
+// the game's at noon (0.66,0.81,0.92) and (0.75,0.81,0.86)). Live 2026-12-18: writing them turns the haze that colour.
+static LONG g_air = -1, g_airWas = -1;
+static void AirApply() {
+    void* wd = ((void*(__cdecl*)())0x54D4D0)(); const uintptr_t fo = wd ? FogOf(wd) : 0; if (!fo) return;
+    static float keep[8]; static bool kept;
+    __try {
+        if (g_air >= 0) {
+            if (!kept) { memcpy(keep, (void*)(fo + 0xAC), sizeof keep); kept = true; }
+            const float c[3] = { ((g_air >> 16) & 255) / 255.0f, ((g_air >> 8) & 255) / 255.0f, (g_air & 255) / 255.0f };
+            for (int k = 0; k < 3; ++k) { *(float*)(fo + 0xAC + 4 * k) = c[k]; *(float*)(fo + 0xBC + 4 * k) = c[k]; }
+        } else if (kept) { memcpy((void*)(fo + 0xAC), keep, sizeof keep); kept = false; }   // back to the game's
+    } __except (1) { kept = false; }
+}
+static void FogApply() { void* wd = ((void*(__cdecl*)())0x54D4D0)(); const uintptr_t fo = wd ? FogOf(wd) : 0; if (fo) __try { *(float*)(fo + 0x60) = g_fogMul; } __except (1) { g_fogMul = 0; } }
+static void FogReset() { void* wd = ((void*(__cdecl*)())0x54D4D0)(); const uintptr_t fo = wd ? FogOf(wd) : 0; if (fo) __try { *(float*)(fo + 0x60) = 1.0f; } __except (1) {} }
+static void FogLog(void* w) {
+    const uintptr_t f = FogOf(w); if (!f) { Log("fog: none"); return; }
+    __try { Log("fog: %08X class %s | near %.1f far %.1f mul %.3f split %.1f falloff %.3f sun %.2f mist %.3f dens %.3f scal %.3f", (unsigned)f, ClassName(f) ? ClassName(f) : "?",
+        Rd<float>(f + 0x58), Rd<float>(f + 0x5C), Rd<float>(f + 0x60), Rd<float>(f + 0x64), Rd<float>(f + 0x68), Rd<float>(f + 0x6C), Rd<float>(f + 0x70), Rd<float>(f + 0x8C), Rd<float>(f + 0x90)); }
+    __except (1) { Log("fog: unreadable at %08X", (unsigned)f); }
+}
+// The map's own time and weather: chosen on the Weather tab, kept in MapCreator\settings.txt, written beside the saved map as
+// Mods\MapCreatorMap\mapsettings.txt ("hour H hold 0|1 weather N", H x100 or -1, N -1 = the game's) and applied by this plug-in
+// about 10 s after a world with a player is up. Needs the plug-in: no data-only way to fix the clock or weather was found.
+struct MapSettings { LONG hour = -1, hold = 0, weather = -1, fog = -1, air = -1; };   // air: the haze colour 0xRRGGBB, -1 = the game's   // fog: the fog distance multiplier x1000, -1 = the game's
+static MapSettings g_set, g_loaded; static bool g_loadedApplied;
+static void WriteSettings(const char* path, const MapSettings& m) { FILE* o = nullptr; if (!fopen_s(&o, path, "w") && o) { fprintf(o, "hour %ld hold %ld weather %ld fog %ld air %ld\n", m.hour, m.hold, m.weather, m.fog, m.air); fclose(o); } }
+static bool ReadSettings(const char* path, MapSettings& m) { FILE* in = nullptr; if (fopen_s(&in, path, "r") || !in) return false; const bool ok = fscanf_s(in, "hour %ld hold %ld weather %ld", &m.hour, &m.hold, &m.weather) == 3; if (ok && fscanf_s(in, " fog %ld", &m.fog) != 1) m.fog = -1; if (ok && fscanf_s(in, " air %ld", &m.air) != 1) m.air = -1; fclose(in); return ok; }
+static void KeepSettings() { Edited(); char f[MAX_PATH]; sprintf_s(f, "%ssettings.txt", g_proj); WriteSettings(f, g_set); }
+// The play area's edge (Terrain tab, "Play area edge"): corners laid with A, closed by A at the first corner. Kept in
+// MapCreator\edge.txt ("closed 0|1", then "x y" lines); a save writes Mods\MapCreatorMap\edge.txt with the world's id
+// (u64 at world+0x20: 0x2D20B3F001 on the own map, read live 2026-12-18) so it only counts in that world. In play, outside
+// it a banner counts 10 s down, then Edward goes back to the last place inside.
+static std::vector<std::array<float, 3>> g_edge; static bool g_edgeClosed; static volatile bool g_edgeOn;
+static std::vector<std::array<float, 2>> g_playEdge; static unsigned long long g_playWorld;
+static uint64_t WorldId(void* w) { __try { return *(uint64_t*)((uintptr_t)w + 0x20); } __except (1) { return 0; } }
+static void KeepEdge() {
+    char f[MAX_PATH]; sprintf_s(f, "%sedge.txt", g_proj); FILE* o = nullptr; if (fopen_s(&o, f, "w") || !o) return;
+    fprintf(o, "closed %d\n", g_edgeClosed ? 1 : 0); for (auto& c : g_edge) fprintf(o, "%.2f %.2f %.2f\n", c[0], c[1], c[2]); fclose(o); Edited();
+}
+static void LoadEdge() {
+    char f[MAX_PATH]; sprintf_s(f, "%sedge.txt", g_proj); FILE* in = nullptr; if (fopen_s(&in, f, "r") || !in) return;
+    int cl = 0; if (fscanf_s(in, "closed %d", &cl) == 1) { g_edgeClosed = cl != 0; std::array<float, 3> c{}; while (fscanf_s(in, "%f %f %f", &c[0], &c[1], &c[2]) == 3) g_edge.push_back(c); }
+    fclose(in); Log("edge: %u corners, closed %d", (unsigned)g_edge.size(), g_edgeClosed ? 1 : 0);
+}
+static bool InsideEdge(float x, float y) {   // even-odd rule
+    bool in = false; const size_t n = g_playEdge.size();
+    for (size_t i = 0, j = n - 1; i < n; j = i++) {
+        const auto& a = g_playEdge[i]; const auto& b = g_playEdge[j];
+        if ((a[1] > y) != (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) in = !in;
+    }
+    return in;
+}
+static void ApplyWeather(void* w) {
+    const LONG k = InterlockedExchange(&g_wantPreset, -1); if (k < 0) return;
+    const uintptr_t s = SeasonOf(w); if (!s) { Log("weather: no Season"); return; }
+    const uint16_t n = Rd<uint16_t>(s + 0x42); if (k >= n) { Log("weather: preset %ld of %u", k, n); return; }
+    const uintptr_t p = HandleObj(Rd<uint32_t>(Rd<uint32_t>(s + 0x3C) + 4 * k));
+    const char* cn = p ? ClassName(p) : nullptr;
+    if (!cn || strcmp(cn, "WeatherPreset")) { Log("weather: entry %ld is %s", k, cn ? cn : "null"); return; }
+    ((int(__thiscall*)(uintptr_t, uintptr_t, float))0x6C3370)(s, p, 1.0f);
+    Log("weather: preset %ld (%08X) set", k, (unsigned)p);
+}
+// The map's name on the map screen (build-mod own.title): the Weather tab's "Map name" item; A starts typing on the
+// keyboard (letters, digits, space, backspace), Enter or A ends it. Kept in MapCreator\title.txt.
+static std::string g_title; static bool g_naming; static char g_typed[64]; static CRITICAL_SECTION g_typeCs; static bool g_typeCsOk;
+static void TypeIn(const char* t) { if (!g_typeCsOk) return; EnterCriticalSection(&g_typeCs); strncat_s(g_typed, t, _TRUNCATE); LeaveCriticalSection(&g_typeCs); }
+static std::string NameLabel() { return "Map name: " + (g_title.empty() ? std::string("(not set)") : g_title) + (g_naming ? "_" : ""); }
+static void KeepTitle() { Edited(); char f[MAX_PATH]; sprintf_s(f, "%stitle.txt", g_proj); FILE* o = nullptr; if (!fopen_s(&o, f, "w") && o) { fputs(g_title.c_str(), o); fclose(o); } }
+static void LoadTitle() { char f[MAX_PATH]; sprintf_s(f, "%stitle.txt", g_proj); FILE* in = nullptr; char t[64] = ""; if (!fopen_s(&in, f, "r") && in) { if (fgets(t, sizeof t, in)) { char* nl = strpbrk(t, "\r\n"); if (nl) *nl = 0; } fclose(in); } g_title = t; }
+// Keys pressed since the last frame, as text ('\b' backspace, '\n' enter).
+static void PollKeys() {
+    static bool was[256]; char t[8] = ""; int n = 0;
+    DWORD fgPid = 0; GetWindowThreadProcessId(GetForegroundWindow(), &fgPid); if (fgPid != GetCurrentProcessId()) return;   // another window has the keyboard
+    const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+    auto hit = [&](int vk) { const bool d = (GetAsyncKeyState(vk) & 0x8000) != 0; const bool h = d && !was[vk]; was[vk] = d; return h; };
+    for (int vk = 'A'; vk <= 'Z' && n < 6; ++vk) if (hit(vk)) t[n++] = (char)(shift ? vk : vk + 32);
+    for (int vk = '0'; vk <= '9' && n < 6; ++vk) if (hit(vk)) t[n++] = (char)vk;
+    if (hit(VK_SPACE) && n < 6) t[n++] = ' ';
+    if (hit(VK_BACK) && n < 6) t[n++] = '\b';
+    if ((hit(VK_RETURN) || hit(VK_ESCAPE)) && n < 6) t[n++] = '\n';
+    t[n] = 0; if (n) TypeIn(t);
+}
+// Where Edward arrives on an own map: "start" and "turn" of the own object (own.txt line 3), changed in the editor with the
+// "Edward arrives here" item on the Weather tab, kept in MapCreator\start.txt ("x y z turn-degrees") and written into the
+// own object on save (newmap.rs moves the map's start point there; the Jackdaw moors at the nearest open water).
+static bool g_startOk; static float g_start[3], g_startYaw;
+struct SUndo { bool ok; float p[3], yaw; int stroke; };
+static std::vector<SUndo> g_sundo;
+static bool OwnMap() { char f[MAX_PATH]; sprintf_s(f, "%sown.txt", g_proj); return GetFileAttributesA(f) != INVALID_FILE_ATTRIBUTES; }
+static void LoadStart() {
+    char f[MAX_PATH]; sprintf_s(f, "%sstart.txt", g_proj); FILE* i = nullptr; float d = 0;
+    if (!fopen_s(&i, f, "r") && i) { g_startOk = fscanf_s(i, "%f %f %f %f", &g_start[0], &g_start[1], &g_start[2], &d) == 4; fclose(i); g_startYaw = d * 0.0174533f; if (g_startOk) return; }
+    sprintf_s(f, "%sown.txt", g_proj); char t[4096] = ""; if (fopen_s(&i, f, "rb") || !i) return; const size_t n = fread(t, 1, sizeof t - 1, i); t[n] = 0; fclose(i);
+    if (const char* q = strstr(t, "\"start\":[")) g_startOk = sscanf_s(q + 9, "%f,%f,%f", &g_start[0], &g_start[1], &g_start[2]) == 3;
+    if (const char* q = strstr(t, "\"turn\":")) g_startYaw = (float)atof(q + 7) * 0.0174533f;
+}
+static void KeepStart() {
+    Edited(); char f[MAX_PATH]; sprintf_s(f, "%sstart.txt", g_proj); FILE* o = nullptr;
+    if (!fopen_s(&o, f, "w") && o) { fprintf(o, "%.3f %.3f %.3f %.1f\n", g_start[0], g_start[1], g_start[2], g_startYaw * 57.2958f); fclose(o); }
+}
+// own.txt's object with the start and turn put in (save thread; values copied at save time).
+static std::string WithStart(std::string oj, bool ok, const float* p, float yawDeg) {
+    if (!ok) return oj;
+    char t[96]; sprintf_s(t, "\"start\":[%.3f,%.3f,%.3f]", p[0], p[1], p[2]);
+    size_t a = oj.find("\"start\":["); if (a != std::string::npos) { const size_t b = oj.find(']', a); if (b != std::string::npos) oj.replace(a, b + 1 - a, t); }
+    else if (oj.size() > 1 && oj.back() == '}') oj.insert(oj.size() - 1, std::string(oj.size() > 2 ? "," : "") + t);
+    sprintf_s(t, "\"turn\":%.1f", yawDeg);
+    a = oj.find("\"turn\":"); if (a != std::string::npos) { size_t b = a + 7; while (b < oj.size() && (isdigit((unsigned char)oj[b]) || oj[b] == '-' || oj[b] == '.' || oj[b] == 'e')) ++b; oj.replace(a, b - a, t); }
+    else if (oj.size() > 1 && oj.back() == '}') oj.insert(oj.size() - 1, std::string(",") + t);
+    return oj;
+}
+// The map's quest (mission.rs Mission, uid 0): steps added on the Quests tab, kept in MapCreator\quest.txt
+// ("reward N", then "go x y z r" / "collect" / "kill" / "wait s" per step), written as "missions" on save.
+// Missions from Map Studio played from start to finish in game (HANDOFF-2026-12-16: go, collect, kill two, wait, +500).
+struct QStep { int kind; float p[3], r; };   // kind 1 go (p, r radius), 2 collect every quest item, 3 defeat every placed soldier, 4 wait r seconds
+static std::vector<QStep> g_qsteps; static int g_qReward = 500, g_qUid = -1;   // uid: a save remembers a finished quest by it, so a quest started over gets a new one (1..13 here: 0 was used by the first test, mission.rs)
+struct QUndo { std::vector<QStep> steps; int reward, stroke, uid; };
+static std::vector<QUndo> g_qundo;
+static const char* const kQText[5] = { "", "Get to the marked place", "Find everything hidden here", "Defeat the soldiers", "Wait here" };
+static void LoadQuest() {
+    char f[MAX_PATH]; sprintf_s(f, "%squest.txt", g_proj); FILE* i = nullptr; if (fopen_s(&i, f, "r") || !i) return;
+    char w[16]; while (fscanf_s(i, "%15s", w, (unsigned)sizeof w) == 1) {
+        QStep q{};
+        if (!strcmp(w, "reward")) { if (fscanf_s(i, "%d", &g_qReward) != 1) break; }
+        else if (!strcmp(w, "uid")) { if (fscanf_s(i, "%d", &g_qUid) != 1) break; }
+        else if (!strcmp(w, "go") && fscanf_s(i, "%f %f %f %f", &q.p[0], &q.p[1], &q.p[2], &q.r) == 4) { q.kind = 1; g_qsteps.push_back(q); }
+        else if (!strcmp(w, "collect")) { q.kind = 2; g_qsteps.push_back(q); }
+        else if (!strcmp(w, "kill")) { q.kind = 3; g_qsteps.push_back(q); }
+        else if (!strcmp(w, "wait") && fscanf_s(i, "%f", &q.r) == 1) { q.kind = 4; g_qsteps.push_back(q); }
+    }
+    fclose(i); Log("quest: %u steps, reward %d", (unsigned)g_qsteps.size(), g_qReward);
+}
+static void KeepQuest() {
+    Edited(); char f[MAX_PATH]; sprintf_s(f, "%squest.txt", g_proj); FILE* o = nullptr; if (fopen_s(&o, f, "w") || !o) return;
+    fprintf(o, "uid %d\nreward %d\n", g_qUid, g_qReward);
+    for (auto& q : g_qsteps) { if (q.kind == 1) fprintf(o, "go %.2f %.2f %.2f %.1f\n", q.p[0], q.p[1], q.p[2], q.r); else if (q.kind == 4) fprintf(o, "wait %.0f\n", q.r); else fputs(q.kind == 2 ? "collect\n" : "kill\n", o); }
+    fclose(o);
+}
+// Sharing (Weather tab): "Share: save a copy" packs the map's own files into MapCreator\shared\<name>.ac4map (one text
+// file: "AC4MAP 1", then "@@ <file> <bytes>" and the bytes, per file). Every .ac4map there is offered as "Load: <name>";
+// A twice replaces this map with it (the old files go to MapCreator\backup\<time>\ first) and asks for a restart.
+static bool g_imported;   // another map was opened from a file: this session's map must not write over it (edits, save)
+static const char* const kShareFiles[] = { "own.txt", "placed.txt", "ground.txt", "settings.txt", "title.txt", "quest.txt", "start.txt", "edge.txt", "changes.txt" };
+static std::string ReadAll(const char* f) { std::string r; FILE* in = nullptr; if (fopen_s(&in, f, "rb") || !in) return r; char b[65536]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) r.append(b, n); fclose(in); return r; }
+static bool ShareExport(std::string& out) {
+    char d[MAX_PATH]; sprintf_s(d, "%sshared", g_work); CreateDirectoryA(d, nullptr);
+    std::string nm = g_title.empty() ? std::string("My map") : g_title; for (auto& c : nm) if (strchr("\\/:*?\"<>|", c)) c = '_';
+    SYSTEMTIME t; GetLocalTime(&t); char f[MAX_PATH]; sprintf_s(f, "%s\\%s %04d-%02d-%02d %02d%02d.ac4map", d, nm.c_str(), t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute);
+    std::string pack = "AC4MAP 1\n"; int n = 0;
+    for (auto fn : kShareFiles) { char src[MAX_PATH]; sprintf_s(src, "%s%s", g_proj, fn); if (GetFileAttributesA(src) == INVALID_FILE_ATTRIBUTES) continue; std::string b = ReadAll(src); char h[96]; sprintf_s(h, "@@ %s %u\n", fn, (unsigned)b.size()); pack += h; pack += b; pack += "\n"; ++n; }
+    FILE* o = nullptr; if (fopen_s(&o, f, "wb") || !o) return false; fwrite(pack.data(), 1, pack.size(), o); fclose(o);
+    out = f + strlen(g_work); Log("share: wrote %s, %d files, %u bytes", f, n, (unsigned)pack.size()); return true;
+}
+static bool ShareImport(const std::string& file) {
+    char f[MAX_PATH]; sprintf_s(f, "%sshared\\%s", g_work, file.c_str()); const std::string p = ReadAll(f);
+    if (p.compare(0, 9, "AC4MAP 1\n") != 0) { Log("share: %s is not a map file", f); return false; }
+    struct Part { std::string n, b; }; std::vector<Part> parts; size_t at = 9;
+    while (at < p.size()) {
+        if (p.compare(at, 3, "@@ ") != 0) return false;
+        const size_t e = p.find('\n', at); if (e == std::string::npos) return false;
+        char fn[64] = {}; unsigned len = 0; if (sscanf_s(p.substr(at, e - at).c_str(), "@@ %63s %u", fn, (unsigned)sizeof fn, &len) != 2 || e + 1 + len > p.size()) return false;
+        bool ok = false; for (auto k : kShareFiles) if (!strcmp(k, fn)) ok = true; if (!ok) return false;   // only the map's own files, never a path
+        parts.push_back({ fn, p.substr(e + 1, len) }); at = e + 1 + len + 1;
+    }
+    if (parts.empty()) return false;
+    SYSTEMTIME t; GetLocalTime(&t); char bk[MAX_PATH]; sprintf_s(bk, "%sbackup", g_work); CreateDirectoryA(bk, nullptr);
+    sprintf_s(bk, "%sbackup\\%04d-%02d-%02d %02d%02d%02d", g_work, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond); CreateDirectoryA(bk, nullptr);
+    for (auto fn : kShareFiles) { char src[MAX_PATH], dst[MAX_PATH]; sprintf_s(src, "%s%s", g_proj, fn); sprintf_s(dst, "%s\\%s", bk, fn); if (CopyFileA(src, dst, FALSE)) DeleteFileA(src); }
+    for (auto& q : parts) { char dst[MAX_PATH]; sprintf_s(dst, "%s%s", g_proj, q.n.c_str()); FILE* o = nullptr; if (!fopen_s(&o, dst, "wb") && o) { fwrite(q.b.data(), 1, q.b.size(), o); fclose(o); } }
+    for (auto fn : { "placed_saved.txt", "ground_saved.txt" }) { char dst[MAX_PATH]; sprintf_s(dst, "%s%s", g_work, fn); FILE* o = nullptr; if (!fopen_s(&o, dst, "w") && o) { fputs("0\n", o); fclose(o); } }   // none of it is in the installed map yet
+    Log("share: loaded %s (%u files), old map kept in %s", f, (unsigned)parts.size(), bk); return true;
+}
+static void AddShareItems() {
+    { LibItem li{}; li.kind = "share"; li.name = "Share: copy to send"; g_ed.lib[kTabWeather].push_back(li); }
+    char m[MAX_PATH]; sprintf_s(m, "%sshared\\*.ac4map", g_work); WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA(m, &fd); int n = 0;
+    if (h != INVALID_HANDLE_VALUE) { do { LibItem li{}; li.kind = "load"; li.look = fd.cFileName; std::string s = fd.cFileName; s.resize(s.size() - 7); li.name = "Load: " + s; g_ed.lib[kTabWeather].push_back(li); ++n; } while (n < 64 && FindNextFileA(h, &fd)); FindClose(h); }
+    Log("share: %d map files offered", n);
+}
+static void AddQuestItems() {
+    LoadQuest();
+    static const struct { const char* n; int k; } G[] = { { "Goal: Reach a spot", 1 }, { "Goal: Find items", 2 }, { "Goal: Defeat soldiers", 3 }, { "Goal: Wait 30 s", 4 }, { "Reward: reales", 5 }, { "Goal: Start over", 6 } };
+    int at = 0; for (auto& g : G) { LibItem li{}; li.kind = "goal"; li.name = g.n; li.src[0] = (float)g.k; g_ed.lib[kTabQuests].insert(g_ed.lib[kTabQuests].begin() + at++, li); }
+}
+static void AddTimeItems() {
+    // Names from how each preset looked at the fort (wx_p*, wx_q*, wx_s* pictures), not from game data.
+    static const char* const WN[5] = { "Sunny", "Fair", "Wet", "Storm", "Rain" };
+    for (int k = 0; k < 5; ++k) { LibItem li{}; li.kind = "weather"; li.name = std::string("Weather: ") + WN[k]; li.src[0] = (float)k; g_ed.lib[kTabWeather].push_back(li); }
+    static const struct { const char* n; float h; } T[] = { { "Dawn  6:00", 6 }, { "Morning  9:00", 9 }, { "Noon  12:00", 12 }, { "Afternoon  15:30", 15.5f },
+        { "Sunset  18:30", 18.5f }, { "Dusk  20:00", 20 }, { "Night  23:00", 23 }, { "Midnight  0:00", 0 }, { "Clock: keep this time", -2 }, { "Clock: let time run", -1 } };
+    for (auto& t : T) { LibItem li{}; li.kind = "time"; li.name = t.n; li.src[0] = t.h; g_ed.lib[kTabWeather].push_back(li); }
+    // Fog: the distance multiplier of the world's fog (WorldFog +0x60, 1 = the game's); smaller = the fog comes closer.
+    static const struct { const char* n; float m; } FG[] = { { "Fog: the game's own", -1 }, { "Fog: clear air", 3.0f }, { "Fog: light haze", 0.6f }, { "Fog: misty", 0.25f }, { "Fog: thick", 0.1f }, { "Fog: pea soup", 0.04f } };
+    for (auto& g : FG) { LibItem li{}; li.kind = "fog"; li.name = g.n; li.src[0] = g.m; g_ed.lib[kTabWeather].push_back(li); }
+    // The colour of the haze (with the fog above it decides how much of the land it covers).
+    static const struct { const char* n; LONG c; } AIR[] = { { "Air: the game's own", -1 }, { "Air: golden dusk", 0xFFC870 }, { "Air: swamp green", 0x7C9A5A },
+        { "Air: storm grey", 0x7A8088 }, { "Air: cold blue", 0x6E9EFF }, { "Air: blood red", 0xC8463C }, { "Air: night ink", 0x1E2638 } };
+    for (auto& a : AIR) { LibItem li{}; li.kind = "air"; li.name = a.n; li.src[0] = (float)a.c; g_ed.lib[kTabWeather].push_back(li); }
+    if (!g_typeCsOk) { InitializeCriticalSection(&g_typeCs); g_typeCsOk = true; }
+    LoadTitle(); { LibItem li{}; li.kind = "name"; li.name = NameLabel(); g_ed.lib[kTabWeather].insert(g_ed.lib[kTabWeather].begin(), li); }
+    AddQuestItems();
+    if (OwnMap()) { LoadStart(); LibItem li{}; li.kind = "start"; li.name = "Edward arrives here"; g_ed.lib[kTabWeather].insert(g_ed.lib[kTabWeather].begin() + 1, li); }
+    AddShareItems();
+}
+// Everything else in the game: MapCreator\catalog.txt (tools/mkcatalog.py, from Map Studio's lending list: the props, town people,
+// guards and animals of all six maps that pass the studio's copy checks): "kind\tfrom\tcell\thexid\tname". Not loaded here, so
+// no live preview: a placement is a marker, and the saved map copies the object from its own map (build-mod "from").
+// Pictures: MapCreator\pics\<HEXID>.png (tools/thumbs.js, rendered from the game's meshes and textures).
+// Sizes for the picture preview (tools/thumbs.js radii(): "HEXID r zmin zmax", object frame, Z up). The picture was rendered
+// with the bounding sphere filling it (fov 30, distance r / sin 15), so on screen it is 2r wide at the sphere's centre.
+struct Size3 { float r, zmin, zmax; };
+static std::unordered_map<uint64_t, Size3> g_sizes;
+static void LoadSizes() {
+    char f[MAX_PATH]; sprintf_s(f, "%sradii.txt", g_work); FILE* in = nullptr;
+    if (fopen_s(&in, f, "r") || !in) return;
+    char h[24]; Size3 z;
+    while (fscanf_s(in, "%23s %f %f %f", h, (unsigned)sizeof h, &z.r, &z.zmin, &z.zmax) == 4) g_sizes[_strtoui64(h, nullptr, 16)] = z;
+    fclose(in); Log("sizes: %u", (unsigned)g_sizes.size());
+}
+// Gray silhouettes (tools/thumbs.js sils(): MapCreator\sil\<HEXID>.bin, u32 n + n triangles of 9 f32, object frame).
+static std::unordered_map<uint64_t, std::vector<float>> g_sils;
+static const std::vector<float>* Silhouette(uint64_t id) {
+    auto it = g_sils.find(id);
+    if (it == g_sils.end()) {
+        std::vector<float> v; char f[MAX_PATH]; sprintf_s(f, "%ssil\\%llX.bin", g_work, (unsigned long long)id); FILE* in = nullptr;
+        if (!fopen_s(&in, f, "rb") && in) { uint32_t n = 0; if (fread(&n, 4, 1, in) == 1 && n <= 4000) { v.resize(n * 9); if (fread(v.data(), 36, n, in) != n) v.clear(); } fclose(in); }
+        it = g_sils.emplace(id, std::move(v)).first;
+    }
+    return it->second.empty() ? nullptr : &it->second;
+}
+// Every catalog row by id (brush pieces are placed from it whatever the library shows), and each object's colour
+// (MapCreator\colors.txt, the mean of its picture: tints its silhouette once placed).
+struct CatRow { std::string name, cell, from; bool prop = false; };
+static std::unordered_map<uint64_t, CatRow> g_catById;
+static std::unordered_map<uint64_t, unsigned> g_colors;
+// Ground brushes (tools/mkbrushes.py -> MapCreator\brushes.txt "Name|scatter or tile|spacing|hexid,..."): on the Paint
+// tab; hold A to paint pieces onto the ground inside the circle, triggers size the circle.
+struct Brush { std::string name; bool tile; float spacing; std::vector<uint64_t> ids; };
+static std::vector<Brush> g_brushes;
+static float g_brushR = 4.0f;
+// The cave tool: tunnel pieces with an entry and an exit (measured from each piece's shape, MapCreator\sil, 2026-12-17:
+// the tunnel is 6.2 m wide; the 9 m piece runs y 0..9, the turn opens at x -9.1 (y 0) and y 9.05 (x 0), the climb
+// rises 9 m over 18 m, the crossing opens 9.5 m out on each side). A piece laid on the Caves tab starts where the
+// last one ended (RB + Y: chain on / off), so tunnels join end to end.
+struct Socket { const char* label; const char* piece; float in[3], hin, out[3], hout; };   // headings in degrees, 0 = local +y
+static const Socket kSockets[] = {
+    { "Tunnel: straight 9 m",   "CAR_C_Cave_Tunnel_9m_01A",          { 0, 0, 0 },     0, { 0, 9, 0 },     0 },
+    { "Tunnel: turn right",     "CAR_C_Cave_Tunnel_90Turn_01A",      { -9.1f, 0, 0 }, 0, { 0, 9.05f, 0 }, -90 },
+    { "Tunnel: turn left",      "CAR_C_Cave_Tunnel_90Turn_01A",      { 0, 9.05f, 0 }, 90, { -9.1f, 0, 0 }, 180 },
+    { "Tunnel: climb 9 m",      "CAR_C_Cave_Tunnel_Elevation9m_01",  { 0, 0, 0 },     0, { 0, 18, 9 },    0 },
+    { "Tunnel: drop 9 m",       "CAR_C_Cave_Tunnel_Elevation9m_01",  { 0, 18, 9 },  180, { 0, 0, 0 },   180 },
+    { "Tunnel: crossing",       "CAR_C_Cave_Tunnel_JunctionX_01A",   { 0, -9.5f, 0 }, 0, { 0, 9.4f, 0 },  0 },
+};
+struct Chain { bool ok; float p[3], yaw; };   // where the next tunnel piece starts, and its heading (radians)
+static Chain g_chain{}; static bool g_chainOn = true;
+static void LoadCaveKit(); static void AddGroundItems(); static void LoadGround(); static void ReplayGround(); static void LoadPlaced(); static void CheckUnsaved(); static void LoadSets();
+struct Socket; struct Chain; static void SocketPose(const Socket&, const Chain&, float*, float&, Chain&);
+static void LoadBrushes() {
+    char f[MAX_PATH]; sprintf_s(f, "%scolors.txt", g_work); FILE* in = nullptr;
+    if (!fopen_s(&in, f, "r") && in) { char h[24]; int r, g, b; while (fscanf_s(in, "%23s %d %d %d", h, (unsigned)sizeof h, &r, &g, &b) == 4) g_colors[_strtoui64(h, nullptr, 16)] = IM_COL32_(r, g, b); fclose(in); }
+    sprintf_s(f, "%scatalog.txt", g_work);
+    if (!fopen_s(&in, f, "r") && in) {
+        char line[512];
+        while (fgets(line, sizeof line, in)) {
+            char* c[5] = {}; int k = 0; c[k++] = line;
+            for (char* q = line; *q && k < 5; ++q) if (*q == '\t') { *q = 0; c[k++] = q + 1; }
+            if (k < 5) continue; char* nl = strpbrk(c[4], "\r\n"); if (nl) *nl = 0;
+            g_catById.emplace(_strtoui64(c[3], nullptr, 16), CatRow{ c[4], c[2], c[1], !strcmp(c[0], "prop") });
+        }
+        fclose(in);
+    }
+    sprintf_s(f, "%sbrushes.txt", g_work);
+    if (fopen_s(&in, f, "r") || !in) { Log("brushes: none"); return; }
+    char line[2048]; std::vector<LibItem> items;
+    while (fgets(line, sizeof line, in)) {
+        char* c[4] = {}; int k = 0; c[k++] = line;
+        for (char* q = line; *q && k < 4; ++q) if (*q == '|') { *q = 0; c[k++] = q + 1; }
+        if (k < 4) continue;
+        Brush b{ c[0], !strcmp(c[1], "tile"), (float)atof(c[2]) };
+        for (char* t = strtok(c[3], ",\r\n"); t; t = strtok(nullptr, ",\r\n")) { const uint64_t id = _strtoui64(t, nullptr, 16); if (g_catById.count(id)) b.ids.push_back(id); }
+        if (b.ids.empty()) continue;
+        LibItem li{}; li.kind = "brush"; li.name = "Brush: " + b.name; li.src[0] = (float)g_brushes.size(); li.id = b.ids[0];   // id: its first piece, for the picture
+        static const float I[12] = { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 }; memcpy(li.rows, I, sizeof I);
+        g_brushes.push_back(b); items.push_back(li);
+    }
+    fclose(in);
+    g_ed.lib[kTabPaint].insert(g_ed.lib[kTabPaint].begin(), items.begin(), items.end());
+    Log("brushes: %u, colours %u", (unsigned)g_brushes.size(), (unsigned)g_colors.size());
+    LoadCaveKit(); LoadSets(); AddGroundItems(); LoadGround(); InterlockedExchange(&g_gReplay, 1); LoadPlaced(); CheckUnsaved();
+    g_sessionStroke = g_stroke;   // what is older than this came from the saved map: undo stops there
+}
+
+// Ground brushes (Terrain tab): shape the map's own ground and choose what it is made of. Saved as build-mod
+// "ground": {"sculpt": [...], "paint": [...]} (crates/ac4map ground.rs Stroke, paint.rs Dab) - the game's terrain
+// itself is rewritten (heights, collision, walkable ground, surface layers), so it needs an own island map
+// (MapCreator\own.txt). Every touch goes to MapCreator\ground.txt. The live view: the new shape as a mesh of lines,
+// worked out here the way ground.rs does it, from the ground's height under each 2 m point.
+struct GLine { std::string op; float x, y, r, s, level; int stroke; bool paint; };
+static std::vector<GLine> g_ground;
+static std::map<std::pair<int, int>, float> g_tunnelMouths;
+static std::vector<std::pair<float, float>> g_mouthDabs;   // the middle of each tunnel mouth: painted rock   // squares in front of open tunnel ends: floor
+static std::map<std::pair<int, int>, std::pair<float, float>> g_tunnelHoles;   // squares under tunnel pieces: floor, roof (worked out when saving)
+// Touches already in the installed map (MapCreator\ground_saved.txt, written by a save): the game shows them, so the
+// live view draws only the touches after them (it starts from the ground as the game has it).
+static size_t g_baked, g_savedN;
+static std::map<std::pair<int, int>, float> g_gbase, g_gz;
+static std::map<std::pair<int, int>, int> g_gpaint;   // 2 m points a surface brush covered (fully), and which surface
+static const char* const kGroundOps[] = { "land", "raise", "lower", "flatten", "smooth", "rough", "hills", "crags", "erode" };
+static const char* const kGroundNames[] = { "Ground: create land", "Ground: raise", "Ground: lower", "Ground: flatten", "Ground: smooth", "Ground: rough up",
+    "Ground: rolling hills", "Ground: rocky crags", "Ground: weather it (erode)" };
+enum { kGroundN = 9 };
+struct Surface { const char* name; const char* kind; unsigned rgb; };
+static const Surface kSurfaces[] = {
+    { "Surface: grass and moss", "moss", IM_COL32_(120, 190, 90) }, { "Surface: dirt path", "dirt", IM_COL32_(190, 150, 100) },
+    { "Surface: stone", "rock", IM_COL32_(185, 185, 180) },         { "Surface: sand", "sand", IM_COL32_(235, 215, 160) },
+    { "Surface: rough sand", "roughsand", IM_COL32_(210, 190, 140) }, { "Surface: wet sand", "wetsand", IM_COL32_(170, 150, 110) },
+    { "Surface: mud", "mud", IM_COL32_(130, 100, 70) },              { "Surface: dead leaves", "leaves", IM_COL32_(170, 120, 60) },
+};
+static float g_strokeLevel, g_ringC[3]; static bool g_ringOk;
+// Rolling noise 0..1, as crates/ac4map ground.rs noise(): hills come out uneven like the island's own.
+static float Lattice(int i, int j) { const uint32_t h = ((uint32_t)i * 73856093u ^ (uint32_t)j * 19349663u) * 2654435761u; return (float)(h >> 8) / 16777216.0f; }
+static float Value2(float x, float y) {
+    const float fx = floorf(x), fy = floorf(y); const int i = (int)fx, j = (int)fy; float u = x - fx, v = y - fy;
+    u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
+    const float a = Lattice(i, j) + (Lattice(i + 1, j) - Lattice(i, j)) * u, b = Lattice(i, j + 1) + (Lattice(i + 1, j + 1) - Lattice(i, j + 1)) * u;
+    return a + (b - a) * v;
+}
+static float Noise2(float x, float y) { return 0.65f * Value2(x / 24.0f, y / 24.0f) + 0.35f * Value2(x / 9.0f + 17.0f, y / 9.0f - 5.0f); }
+static float GroundFalloff(float d, float r) { float t = 1.0f - d / (r > 0.01f ? r : 0.01f); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); }
+static float g_flood = NAN;   // the own map's blank sea floor, if it has one
+static float BaseZ(int gx, int gy) {
+    auto it = g_gbase.find({ gx, gy }); if (it != g_gbase.end()) return it->second;
+    const float a[3] = { gx * 2.0f, gy * 2.0f, 400.0f }, b[3] = { gx * 2.0f, gy * 2.0f, -60.0f }; Cursor hit{};
+    float z = CastRay(a, b, hit) ? hit.p[2] : NAN;
+    if (z != z && g_flood == g_flood) z = g_flood;   // missed: deep floor is not solid
+    g_gbase[{ gx, gy }] = z; return z;
+}
+// Drawing runs on the pad thread: it reads only heights found already (rays are cast on the camera thread).
+static float SeenZ(int gx, int gy) { auto it = g_gz.find({ gx, gy }); if (it != g_gz.end()) return it->second; auto jt = g_gbase.find({ gx, gy }); return jt != g_gbase.end() ? jt->second : NAN; }
+static float CurZ(int gx, int gy) { auto it = g_gz.find({ gx, gy }); return it != g_gz.end() ? it->second : BaseZ(gx, gy); }
+static void ApplyGround(const GLine& k) {
+    if (k.paint) {   // paint.rs: full strength inside half the radius, fading out to the rim
+        int kind = 0; for (int i = 0; i < (int)(sizeof kSurfaces / sizeof *kSurfaces); ++i) if (k.op == kSurfaces[i].kind) kind = i;
+        const int r = (int)ceilf(k.r / 2), cx = (int)floorf(k.x / 2 + 0.5f), cy = (int)floorf(k.y / 2 + 0.5f);
+        for (int x = cx - r; x <= cx + r; ++x) for (int y = cy - r; y <= cy + r; ++y) if (hypotf(x * 2.0f - k.x, y * 2.0f - k.y) < k.r * 0.6f) { g_gpaint[{ x, y }] = kind; BaseZ(x, y); }
+        return;
+    }
+    const int r = (int)ceilf(k.r / 2), cx = (int)floorf(k.x / 2 + 0.5f), cy = (int)floorf(k.y / 2 + 0.5f);
+    std::vector<std::pair<std::pair<int, int>, float>> nw;
+    for (int x = cx - r; x <= cx + r; ++x) for (int y = cy - r; y <= cy + r; ++y) {
+        const float rr = k.op == "land" ? k.r * (0.7f + 0.5f * Noise2(x * 2.0f * 1.7f + 31.0f, y * 2.0f * 1.7f - 11.0f)) : k.r;   // ground.rs: a ragged coast
+        const float f = GroundFalloff(hypotf(x * 2.0f - k.x, y * 2.0f - k.y), rr); if (f <= 0) continue;
+        const float z = CurZ(x, y); float v;
+        if (k.op == "land") v = isnan(z) ? k.level - (1 - f) * 4 : (std::max)(z, z + (k.level - z) * f);
+        else if (isnan(z)) continue;
+        else if (k.op == "raise") v = z + k.s * f * (0.3f + 1.4f * Noise2(x * 2.0f, y * 2.0f));
+        else if (k.op == "lower") v = z - k.s * f * (0.3f + 1.4f * Noise2(x * 2.0f, y * 2.0f));
+        else if (k.op == "rough") v = z + k.s * f * (Noise2(x * 2.0f, y * 2.0f) - 0.5f) * 2.0f;
+        else if (k.op == "flatten") v = z + (k.level - z) * (std::min)(1.0f, f * k.s);
+        // ground.rs, the same numbers: hills = broad noise, crags = ridged noise (sharp tops), erode = slopes over 0.8 m a step slide down
+        else if (k.op == "hills") v = z + k.s * f * 2.0f * Noise2(x * 2.0f, y * 2.0f);
+        else if (k.op == "crags") { const float n = 1.0f - fabsf(2.0f * Noise2(x * 4.0f + 7.0f, y * 4.0f - 3.0f) - 1.0f); v = z + k.s * f * 3.0f * n * n; }
+        else if (k.op == "erode") {
+            float lo = z; const int d[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+            for (auto& q : d) { const float w = CurZ(x + q[0], y + q[1]); if (!isnan(w) && w < lo) lo = w; }
+            v = z - (std::max)(0.0f, z - lo - 0.8f) * 0.5f * (std::min)(1.0f, f * k.s * 2.0f);
+        }
+        else if (k.op == "smooth") {
+            float sum = 0; int n = 0; const int d[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+            for (auto& q : d) { const float w = CurZ(x + q[0], y + q[1]); if (!isnan(w)) { sum += w; ++n; } }
+            if (!n) continue; v = z + (sum / n - z) * (std::min)(1.0f, f * k.s);
+        } else continue;
+        nw.push_back({ { x, y }, v < -60 ? -60 : v > 300 ? 300 : v });
+    }
+    for (auto& p : nw) g_gz[p.first] = p.second;
+}
+static void SaveGround() {
+    Edited();
+    char f[MAX_PATH]; sprintf_s(f, "%sground.txt", g_proj); FILE* o = nullptr;
+    if (fopen_s(&o, f, "w") || !o) return;
+    for (auto& k : g_ground) fprintf(o, "%s %s %.2f %.2f %.2f %.3f %.2f %d\n", k.paint ? "P" : "S", k.op.c_str(), k.x, k.y, k.r, k.s, k.level, k.stroke);
+    fclose(o);
+}
+static void LoadGround() {
+    char f[MAX_PATH]; sprintf_s(f, "%sground.txt", g_proj); FILE* in = nullptr;
+    if (fopen_s(&in, f, "r") || !in) return;
+    char t[4], op[16]; GLine k{};
+    while (fscanf_s(in, "%3s %15s %f %f %f %f %f %d", t, (unsigned)sizeof t, op, (unsigned)sizeof op, &k.x, &k.y, &k.r, &k.s, &k.level, &k.stroke) == 8) {
+        k.op = op; k.paint = t[0] == 'P'; g_ground.push_back(k); if (k.stroke > g_stroke) g_stroke = k.stroke;
+    }
+    fclose(in);
+    sprintf_s(f, "%sground_saved.txt", g_proj); FILE* sv = nullptr; unsigned n = 0;
+    if (!fopen_s(&sv, f, "r") && sv) { if (fscanf_s(sv, "%u", &n) != 1) n = 0; fclose(sv); }
+    g_baked = n < g_ground.size() ? n : g_ground.size();
+    Log("ground: %u touches, %u of them in the installed map", (unsigned)g_ground.size(), (unsigned)g_baked);
+}
+static void ReplayGround() { g_gz.clear(); g_gpaint.clear(); if (g_baked > g_ground.size()) g_baked = g_ground.size(); for (size_t i = g_baked; i < g_ground.size(); ++i) ApplyGround(g_ground[i]); }
+static bool GroundPoint(float p[3]);
+// Roads (Far Cry's road tool): A at each point; from the last point to this one the ground is levelled from one point's
+// height to the other's and painted, as ground touches every metre (the same "flatten" and paint lines a brush makes,
+// so undo, save and the built map take them as they are). Made on the pad thread, applied here on the render thread.
+struct RoadLeg { float a[3], b[3]; int surface, stroke; };
+static SRWLOCK g_roadLock = SRWLOCK_INIT; static std::vector<RoadLeg> g_roadQ;
+// A leg of road follows the ground: its height every metre is the ground's own (as the brushes have left it), evened
+// over 9 m along the road so bumps and dips are smoothed away but hills are kept; then flattened to that and painted.
+static void LayRoad(const RoadLeg& g) {
+    const float len = hypotf(g.b[0] - g.a[0], g.b[1] - g.a[1]); const int n = (std::max)(1, (int)ceilf(len));
+    std::vector<float> zs(n + 1), xs(n + 1), ys(n + 1);
+    for (int i = 0; i <= n; ++i) {
+        const float f = (float)i / n; xs[i] = g.a[0] + (g.b[0] - g.a[0]) * f; ys[i] = g.a[1] + (g.b[1] - g.a[1]) * f;
+        float z = CurZ((int)floorf(xs[i] / 2 + 0.5f), (int)floorf(ys[i] / 2 + 0.5f)); if (z != z) z = g.a[2] + (g.b[2] - g.a[2]) * f; zs[i] = z;
+    }
+    for (int i = 0; i <= n; ++i) {
+        float sum = 0; int c = 0; for (int j = (std::max)(0, i - 4); j <= (std::min)(n, i + 4); ++j) { sum += zs[j]; ++c; }
+        const float lv = sum / c;
+        (void)lv;   // levelling as well (a "flatten" touch to lv, 3.5 m) draws as a ditch in the built map although the ground
+                    // underfoot is flat (probe and Edward walking, 2026-12-18): roads paint only until that is understood
+        GLine q{ kSurfaces[g.surface].kind, xs[i], ys[i], 2.6f, 1.0f, 0.0f, g.stroke, true }; g_ground.push_back(q); ApplyGround(q);
+    }
+    Log("road: laid %d m, height %.1f to %.1f", n, zs.front(), zs.back());
+}
+static bool g_roadOk; static float g_roadP[3]; static volatile bool g_roadOn;
+static void GroundTick() {
+    if (InterlockedExchange(&g_gReplay, 0)) ReplayGround();
+    { AcquireSRWLockExclusive(&g_roadLock); if (!g_roadQ.empty()) { for (auto& g : g_roadQ) LayRoad(g); g_roadQ.clear(); SaveGround(); } ReleaseSRWLockExclusive(&g_roadLock); }
+    if (!g_cam.on || !g_gKind) { g_ringOk = false; return; }
+    float gp[3]; g_ringOk = GroundPoint(gp); if (g_ringOk) memcpy(g_ringC, gp, 12);
+    static float last[2]; static int frames;
+    const bool pressed = InterlockedExchange(&g_gPressed, 0) != 0;
+    if (!g_ringOk || !(g_gHeld || pressed)) return;
+    const bool shape = g_gKind == 1; const int i = g_gIndex;
+    if (pressed) { ++g_stroke; g_strokeLevel = shape && i == 0 ? 2.0f + g_ed.lift : gp[2]; frames = 1000; Log("ground: %s stroke %d at %.1f %.1f %.1f level %.2f", shape ? kGroundNames[i] : kSurfaces[i].name, g_stroke, gp[0], gp[1], gp[2], g_strokeLevel); }
+    if (++frames >= 8 || hypotf(gp[0] - last[0], gp[1] - last[1]) > g_brushR * 0.3f) {
+        // Raise, lower and rough up build at a steady 1.5 m a second of holding (was 0.5 m a touch, so a held stick in
+        // one spot grew a needle 8 m tall in 2 s). The amount follows the time since the last touch, capped at 0.5 m.
+        static DWORD lastAt; const DWORD nowT = GetTickCount(); float sv = shape ? (i == 0 ? 1.0f : 0.5f) : 1.0f;
+        if (shape && (kGroundOps[i] == std::string("raise") || kGroundOps[i] == std::string("lower") || kGroundOps[i] == std::string("rough") || kGroundOps[i] == std::string("hills") || kGroundOps[i] == std::string("crags")))
+            sv = pressed ? 0.25f : (std::min)(0.5f, (std::max)(0.03f, (nowT - lastAt) * 0.0015f));
+        lastAt = nowT;
+        GLine k{ shape ? kGroundOps[i] : kSurfaces[i].kind, gp[0], gp[1], g_brushR, sv, g_strokeLevel, g_stroke, !shape };
+        g_ground.push_back(k); ApplyGround(k); SaveGround(); last[0] = gp[0]; last[1] = gp[1]; frames = 0;
+    }
+}
+static void AddGroundItems() {
+    std::vector<LibItem> items;
+    for (int i = 0; i < kGroundN; ++i) { LibItem li{}; li.kind = "ground"; li.name = kGroundNames[i]; li.src[0] = (float)i; items.push_back(li); }
+    for (int i = 0; i < (int)(sizeof kSurfaces / sizeof *kSurfaces); ++i) { LibItem li{}; li.kind = "surface"; li.name = kSurfaces[i].name; li.src[0] = (float)i; items.push_back(li); }
+    static const struct { const char* n; int s; } RD[] = { { "Road: dirt path", 1 }, { "Road: stone road", 2 }, { "Road: sand track", 3 } };
+    for (auto& r : RD) { LibItem li{}; li.kind = "road"; li.name = r.n; li.src[0] = (float)r.s; items.push_back(li); }
+    { LibItem li{}; li.kind = "edge"; li.name = "Play area edge"; items.push_back(li); }
+    g_ed.lib[kTabTerrain].insert(g_ed.lib[kTabTerrain].begin(), items.begin(), items.end());
+}
+// Where a ground brush works: the cursor, or out over the sea where the view meets the water.
+// The view's line walked 1 m at a time until it reaches the ground as the brushes have left it (or the sea), so a
+// brush works on land made a moment ago and out over the water alike.
+static bool GroundPoint(float p[3]) {
+    float prev = 0;
+    for (float t = 1; t < 700; t += 1.0f) {
+        const float x = g_cam.pos[0] + g_camFwd[0] * t, y = g_cam.pos[1] + g_camFwd[1] * t, z = g_cam.pos[2] + g_camFwd[2] * t;
+        const int gx = (int)floorf(x / 2 + 0.5f), gy = (int)floorf(y / 2 + 0.5f);
+        float g = z < 320 ? CurZ(gx, gy) : NAN; if (isnan(g) || g < 0) g = isnan(g) ? 0.0f : g < 0 ? (std::max)(g, 0.0f) : g;
+        if (z <= g) {   // between the last step and this one: the crossing
+            const float f = prev > 0 ? prev / (prev + (g - z)) : 0.0f;
+            p[0] = x - g_camFwd[0] * (1 - f); p[1] = y - g_camFwd[1] * (1 - f); p[2] = g; return true;
+        }
+        prev = z - g;
+    }
+    return false;
+}
+// What earlier sessions placed (placed.txt): known again, so undo, tunnel holes and the chain carry on after a restart.
+// They are in the saved map already, so they are not drawn.
+static unsigned g_maxQuid;
+static void CheckUnsaved() {
+    // work from an earlier session that was never saved still counts as unsaved
+        bool open = g_baked < g_ground.size();
+        for (int i = 0; i < g_ed.nPlaced && !open; ++i) if (!g_ed.placed[i].baked) open = true;
+        if (open) { Edited(); Log("unsaved: %u ground touches and some placements from an earlier session are not in the saved map yet", (unsigned)(g_ground.size() - g_baked)); }
+}
+static bool g_booted;   // the Map Editor's live-only pieces were loaded at the start of play (BootLive)
+static void LoadPlaced() {
+    // pieces already in the world from BootLive: the same lines load again below, and take their objects back
+    std::vector<PlacedRec> boot(g_ed.placed, g_ed.placed + g_ed.nPlaced); g_ed.nPlaced = 0;
+    char f[MAX_PATH]; sprintf_s(f, "%splaced.txt", g_proj); FILE* in = nullptr;
+    if (fopen_s(&in, f, "r") || !in) return;
+    char line[4096]; int n = 0;
+    // placed_saved.txt (a save): how many lines the installed map has; an older save without it: all of them
+    int saved = 1 << 30; { char sf[MAX_PATH]; sprintf_s(sf, "%splaced_saved.txt", g_proj); FILE* sv = nullptr; if (!fopen_s(&sv, sf, "r") && sv) { if (fscanf_s(sv, "%d", &saved) != 1) saved = 1 << 30; fclose(sv); } }
+    while (fgets(line, sizeof line, in) && g_ed.nPlaced < 4096) {
+        if (const char* q = strstr(line, "|q:")) { const unsigned u = (unsigned)atoi(q + 3); if (u > g_maxQuid) g_maxQuid = u; }
+        char* c[4] = {}; int k = 0; c[k++] = line;
+        for (char* q = line; *q && k < 4; ++q) if (*q == '|') { *q = 0; c[k++] = q + 1; }
+        if (k < 4) continue;
+        PlacedRec r{}; r.label = c[0]; r.id = _strtoui64(c[1], nullptr, 16); float yawDeg = 0;
+        if (sscanf_s(c[2], "%f %f %f %f", &r.p[0], &r.p[1], &r.p[2], &yawDeg) != 4) continue;
+        r.yaw = yawDeg / 57.2958f; r.baked = n < saved; r.stroke = ++g_stroke;
+        { float m[12]; if (sscanf_s(c[3], "%f %f %f %f %f %f %f %f %f %f %f %f", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5], &m[6], &m[7], &m[8], &m[9], &m[10], &m[11]) == 12 && (fabsf(m[2]) > 0.01f || fabsf(m[6]) > 0.01f)) {
+            r.tilted = true; for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) r.rot[i * 3 + j] = m[i * 4 + j]; } }
+        if (k == 4) { const char* q = strstr(c[3], "|r:"); if (q) { r.route = q + 3; const size_t e = r.route.find_first_of("|\r\n"); if (e != std::string::npos) r.route.resize(e); } }
+        for (int s = 0; s < (int)(sizeof kSockets / sizeof *kSockets); ++s) if (r.label == kSockets[s].label) r.sock = s + 1;
+        g_ed.placed[g_ed.nPlaced++] = r; ++n;
+    }
+    fclose(in);
+    for (auto& b : boot) if (b.ent) for (int i = 0; i < g_ed.nPlaced; ++i) { PlacedRec& r = g_ed.placed[i];
+        if (!r.ent && r.id == b.id && fabsf(r.p[0] - b.p[0]) < 0.01f && fabsf(r.p[1] - b.p[1]) < 0.01f && fabsf(r.p[2] - b.p[2]) < 0.01f) { r.ent = b.ent; break; } }
+    // the chain goes on from the last tunnel piece
+    for (int i = g_ed.nPlaced - 1; i >= 0; --i) if (g_ed.placed[i].sock) {
+        const PlacedRec& r = g_ed.placed[i]; const Socket& kk = kSockets[r.sock - 1]; const float cs = cosf(r.yaw), sn = sinf(r.yaw);
+        Chain st{ true, { r.p[0] + kk.in[0] * cs - kk.in[1] * sn, r.p[1] + kk.in[0] * sn + kk.in[1] * cs, r.p[2] + kk.in[2] }, r.yaw + kk.hin * 0.0174533f };
+        float o[3], y; SocketPose(kk, st, o, y, g_chain); break;
+    }
+    Log("placed: %d from earlier sessions", n);
+}
+static void LoadCaveKit() {
+    std::vector<LibItem> items;
+    for (int s = 0; s < (int)(sizeof kSockets / sizeof *kSockets); ++s) {
+        for (auto& kv : g_catById) if (kv.second.name == kSockets[s].piece) {
+            LibItem li{}; li.kind = "prop"; li.name = kSockets[s].label; li.id = kv.first; li.datafile = kv.second.cell; li.from = kv.second.from; li.src[1] = (float)(s + 1);
+            static const float I[12] = { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 }; memcpy(li.rows, I, sizeof I);
+            items.push_back(li); break;
+        }
+    }
+    g_ed.lib[kTabCaves].insert(g_ed.lib[kTabCaves].begin(), items.begin(), items.end());
+    Log("caves: %u tunnel pieces, %u in the tab", (unsigned)items.size(), (unsigned)g_ed.lib[kTabCaves].size());
+}
+// Where a socket piece goes so its entry meets the chain end, and where it leaves the chain.
+static void SocketPose(const Socket& k, const Chain& c, float origin[3], float& yaw, Chain& next) {
+    yaw = c.yaw - k.hin * 0.0174533f;
+    const float cs = cosf(yaw), sn = sinf(yaw);
+    origin[0] = c.p[0] - (k.in[0] * cs - k.in[1] * sn); origin[1] = c.p[1] - (k.in[0] * sn + k.in[1] * cs); origin[2] = c.p[2] - k.in[2];
+    next.ok = true; next.p[0] = origin[0] + k.out[0] * cs - k.out[1] * sn; next.p[1] = origin[1] + k.out[0] * sn + k.out[1] * cs; next.p[2] = origin[2] + k.out[2];
+    next.yaw = yaw + k.hout * 0.0174533f;
+}
+static void PlaceRow(uint64_t id, const float at[3], float yaw, int detail) {
+    auto it = g_catById.find(id); if (it == g_catById.end() || g_ed.nPlaced >= 4096) return;
+    const float c = cosf(yaw), sn = sinf(yaw);
+    const float m[16] = { c, sn, 0, 0, -sn, c, 0, 0, 0, 0, 1, 0, at[0], at[1], at[2], 1 };
+    g_ed.placed[g_ed.nPlaced++] = { nullptr, { at[0], at[1], at[2] }, Pretty(it->second.name.c_str()), id, yaw, g_stroke };
+    Edited(); char f[MAX_PATH]; sprintf_s(f, "%splaced.txt", g_proj); FILE* o = nullptr;
+    if (!fopen_s(&o, f, "a") && o) {
+        fprintf(o, "%s|%llX|%.3f %.3f %.3f %.1f|", Pretty(it->second.name.c_str()).c_str(), (unsigned long long)id, at[0], at[1], at[2], yaw * 57.2958f);
+        for (int k = 0; k < 16; ++k) fprintf(o, k ? " %.6g" : "%.6g", m[k]);
+        fprintf(o, "|%s||f:%s|l:%d\n", it->second.cell.c_str(), it->second.from.c_str(), detail); fclose(o);
+    }
+}
+// One frame of painting: a few pieces at free spots inside the circle, each on the ground under it.
+static void PaintTick(const Brush& b, float yaw, int detail) {
+    for (int tries = 0, made = 0; tries < 12 && made < 2; ++tries) {
+        float x, y, pyaw;
+        if (b.tile) {   // the grid cell (in the brush's turn) nearest a random spot of the circle
+            const float a = (rand() / (float)RAND_MAX) * 6.2832f, d = sqrtf(rand() / (float)RAND_MAX) * g_brushR;
+            const float rx = g_cursor.p[0] + d * cosf(a), ry = g_cursor.p[1] + d * sinf(a), c = cosf(yaw), sn = sinf(yaw);
+            float u = rx * c + ry * sn, v = -rx * sn + ry * c; u = floorf(u / b.spacing + 0.5f) * b.spacing; v = floorf(v / b.spacing + 0.5f) * b.spacing;
+            x = u * c - v * sn; y = u * sn + v * c; pyaw = yaw;
+        } else {
+            const float a = (rand() / (float)RAND_MAX) * 6.2832f, d = sqrtf(rand() / (float)RAND_MAX) * g_brushR;
+            x = g_cursor.p[0] + d * cosf(a); y = g_cursor.p[1] + d * sinf(a); pyaw = (rand() / (float)RAND_MAX) * 6.2832f;
+        }
+        if (hypotf(x - g_cursor.p[0], y - g_cursor.p[1]) > g_brushR + 0.01f) continue;
+        bool crowd = false; const float min = b.tile ? b.spacing * 0.5f : b.spacing;
+        for (int i = g_ed.nPlaced - 1; i >= 0 && i >= g_ed.nPlaced - 3000 && !crowd; --i)
+            if (fabsf(g_ed.placed[i].p[0] - x) < min && fabsf(g_ed.placed[i].p[1] - y) < min && hypotf(g_ed.placed[i].p[0] - x, g_ed.placed[i].p[1] - y) < min) crowd = true;
+        if (crowd) continue;
+        const float a3[3] = { x, y, g_cursor.p[2] + 3.0f }, b3[3] = { x, y, g_cursor.p[2] - 25.0f }; Cursor hit{};   // from just above the cursor: crowns and roofs overhead are skipped
+        if (!CastRay(a3, b3, hit)) continue;
+        const float at[3] = { x, y, hit.p[2] };
+        PlaceRow(b.ids[rand() % b.ids.size()], at, pyaw, detail); ++made;
+    }
+}
+// Pieces that a saved sea map cannot hold (seabad.txt: they need files of their own island). In the Map Editor they are
+// kept live instead: never written into the saved add-on, loaded from their island each time the editor's world starts
+// (LoadTick's live pieces), 2026-12-18.
+static std::unordered_set<uint64_t> g_liveOnly;
+static void LoadCatalog() {
+    char f[MAX_PATH]; sprintf_s(f, "%scatalog.txt", g_work); FILE* in = nullptr;
+    if (fopen_s(&in, f, "r") || !in) { Log("catalog: %s missing", f); return; }
+    std::unordered_map<std::string, int> have;
+    for (int t = 0; t < kTabs; ++t) for (auto& l : g_ed.lib[t]) have[l.name] = 1;
+    struct C { int tab; LibItem li; };
+    std::vector<C> all; char line[512]; int n = 0;
+    // On the sea map some items cannot be saved (D:\AC4-MAP\catcheck, 2026-12-17: 889 of 2006 - people of other maps,
+    // and parts that need files of their own map): MapCreator\seabad.txt lists them, and they stay out unless the map
+    // is an own map (own.txt), where everything can be copied.
+    std::unordered_map<uint64_t, int> bad; char ownf[MAX_PATH]; sprintf_s(ownf, "%sown.txt", g_proj);
+    if (GetFileAttributesA(ownf) == INVALID_FILE_ATTRIBUTES) {
+        char bf[MAX_PATH]; sprintf_s(bf, "%sseabad.txt", g_work); FILE* b = nullptr;
+        if (!fopen_s(&b, bf, "r") && b) { char h[32]; while (fscanf_s(b, "%31s", h, (unsigned)sizeof h) == 1) bad[_strtoui64(h, nullptr, 16)] = 1; fclose(b); }
+    } else {   // a blank sea floor ("flood" in own.txt): deep floor is not solid (ground.rs DEEP), so rays miss it there
+        FILE* o = nullptr; if (!fopen_s(&o, ownf, "r") && o) { char t[2048]; size_t n = fread(t, 1, sizeof t - 1, o); t[n] = 0; fclose(o); if (const char* f = strstr(t, "\"flood\":")) g_flood = (float)atof(f + 8); }
+        Log("own map: sea floor %.1f", g_flood);
+    }
+    int skipped = 0;
+    while (fgets(line, sizeof line, in)) {
+        char* c[5] = {}; int k = 0; c[k++] = line;
+        for (char* q = line; *q && k < 5; ++q) if (*q == '\t') { *q = 0; c[k++] = q + 1; }
+        if (k < 5) continue;
+        char* nl = strpbrk(c[4], "\r\n"); if (nl) *nl = 0;
+        LibItem li{}; li.kind = c[0]; li.from = c[1]; li.datafile = c[2]; li.id = _strtoui64(c[3], nullptr, 16);
+        if (bad.count(li.id)) { if (g_app == 0 && li.kind == "prop") g_liveOnly.insert(li.id); else { ++skipped; continue; } }
+        static const float I[12] = { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 }; memcpy(li.rows, I, sizeof I);
+        int tab;
+        if (li.kind == "prop") { li.name = Pretty(c[4]); tab = PropTab(c[4]); }
+        else { li.name = LifeLabel(li.kind, c[4]); tab = kTabPeople; }
+        if (!li.from.empty()) li.name += " (" + li.from + ")";
+        if (li.name.empty() || have.count(li.name)) continue;
+        have[li.name] = 1; all.push_back({ tab, li }); ++n;
+    }
+    fclose(in);
+    std::stable_sort(all.begin(), all.end(), [](const C& a, const C& b) { return _stricmp(a.li.name.c_str(), b.li.name.c_str()) < 0; });
+    for (auto& c : all) if (g_ed.lib[c.tab].size() < kMaxItems) g_ed.lib[c.tab].push_back(c.li);
+    if (skipped) Log("catalog: %d left out (they cannot be saved on the sea map)", skipped);
+    Log("catalog: %d more (objects %u, plants %u, people %u)", n, (unsigned)g_ed.lib[kTabObjects].size(), (unsigned)g_ed.lib[kTabPlants].size(), (unsigned)g_ed.lib[kTabPeople].size());
+}
+static void LoadLife() {
+    AddTimeItems();
+    char f[MAX_PATH]; sprintf_s(f, "%slife.txt", g_work); FILE* in = nullptr;
+    if (fopen_s(&in, f, "r") || !in) { Log("life: %s missing", f); return; }
+    char line[512]; int n = 0;
+    struct L { float d; LibItem li; int tab; };
+    std::vector<L> all;
+    while (fgets(line, sizeof line, in)) {
+        char* c[5] = {}; int k = 0; c[k++] = line;
+        for (char* q = line; *q && k < 5; ++q) if (*q == '\t') { *q = 0; c[k++] = q + 1; }
+        if (k < 5) continue;
+        LibItem li{}; li.templ = 0; li.kind = c[0]; li.datafile = c[1]; li.id = _strtoui64(c[2], nullptr, 16);
+        sscanf_s(c[4], "%f %f %f", &li.src[0], &li.src[1], &li.src[2]);
+        static const float I[12] = { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 }; memcpy(li.rows, I, sizeof I);
+        int tab = kTabPeople;
+        if (li.kind == "pickup") continue;   // plain collectibles: the Quests tab places quest items instead
+        if (li.kind == "ship") { tab = kTabShips; li.ship = c[3]; li.name = ShipLabel(c[3]); }
+        else if (li.kind == "quest") { tab = kTabQuests; li.look = c[4]; li.name = std::string("Quest item - ") + c[3]; li.src[0] = li.src[1] = li.src[2] = 0; }
+        else li.name = LifeLabel(li.kind, c[3]);
+        const float dx = li.src[0] - g_cam.pos[0], dy = li.src[1] - g_cam.pos[1];
+        all.push_back({ li.kind == "ship" ? 0.0f : dx * dx + dy * dy, li, tab }); ++n;
+    }
+    fclose(in);
+    std::stable_sort(all.begin(), all.end(), [](const L& a, const L& b) { return a.d < b.d; });   // sources nearest the camera first
+    for (auto& l : all) if (g_ed.lib[l.tab].size() < kMaxItems) g_ed.lib[l.tab].push_back(l.li);
+    Log("life: %d lines, %u people, %u ships, %u pickups", n, (unsigned)g_ed.lib[kTabPeople].size(), (unsigned)g_ed.lib[kTabShips].size(), (unsigned)g_ed.lib[kTabQuests].size());
+}
+
+// Rotation: rows +0x10/+0x20/+0x30 of the entity matrix (x, y, z axes), then SetPosition (sub_431490 writes +0x40 and
+// calls sub_637B40(this+0x10), the matrix-changed update). UNVERIFIED that physics bodies follow the new rows.
+// Free turn and tilt (LB + X / Y: 1 degree; LB + d-pad: tilt 5 degrees): a turn of angle a about the unit axis ax
+// (Rodrigues), used on the three rows of an object's matrix (each row is one of its axes in the world).
+static void RotAbout(float R[9], const float ax[3], float a) {
+    const float c = cosf(a), s = sinf(a), t = 1 - c, x = ax[0], y = ax[1], z = ax[2];
+    const float r[9] = { t * x * x + c, t * x * y - s * z, t * x * z + s * y, t * x * y + s * z, t * y * y + c, t * y * z - s * x, t * x * z - s * y, t * y * z + s * x, t * z * z + c };
+    memcpy(R, r, sizeof r);
+}
+static void RotRows(float* m, const float R[9]) {   // m: rows of 4 floats
+    for (int k = 0; k < 3; ++k) { float* row = m + 4 * k; const float v[3] = { row[0], row[1], row[2] };
+        for (int i = 0; i < 3; ++i) row[i] = R[i * 3] * v[0] + R[i * 3 + 1] * v[1] + R[i * 3 + 2] * v[2]; }
+}
+static float g_tiltP, g_tiltR;   // the hand's tilt, forward and sideways, in its own turn (radians)
+static void Pose(void* e, const LibItem& li, float yaw, const float p[3], bool tilt = true) {
+    const float c = cosf(yaw), s = sinf(yaw);
+    float* m = (float*)((uintptr_t)e + 0x10);
+    for (int r = 0; r < 3; ++r) { float* row = m + 4 * r; row[0] = li.rows[r * 3]; row[1] = li.rows[r * 3 + 1]; row[2] = li.rows[r * 3 + 2]; }
+    if (tilt && (g_tiltP != 0 || g_tiltR != 0)) { float R[9]; const float X[3] = { 1, 0, 0 }, Y[3] = { 0, 1, 0 }; RotAbout(R, Y, g_tiltR); RotRows(m, R); RotAbout(R, X, g_tiltP); RotRows(m, R); }
+    for (int r = 0; r < 3; ++r) { float* row = m + 4 * r; const float x = row[0], y = row[1]; row[0] = c * x - s * y; row[1] = s * x + c * y; }
+    SetPos(e, p);
+}
+// LB + d-pad on a selected piece or the hand: which tilt (axis 0: forward / back about its right side, 1: sideways), or -1.
+static int TiltPress(uint16_t b, uint16_t down, float& a) {
+    if (!(b & 0x0100)) return -1;
+    if (down & 0x0001) { a = -0.0873f; return 0; } if (down & 0x0002) { a = 0.0873f; return 0; }
+    if (down & 0x0004) { a = -0.0873f; return 1; } if (down & 0x0008) { a = 0.0873f; return 1; }
+    return -1;
+}
+
+// Save map (left stick click): placed.txt -> MapCreator\edits.json (build-mod "adds") -> MapCreator\ac4map.exe build-mod
+// in the background into MapCreator\build; the next start moves build\Mods\MapCreatorMap into the game's Mods folder
+// (DllMain, before Community Patches' ModPackages opens the mod forges).
+// The cell a copy goes into, as Map Studio's cellAt (app.js) for the Caribbean Sea (128 x 128 cells of 128 m; ships:
+// 16 x 16 long-range cells of 1024 m). Falls back to the source's cell when that cell has no file.
+static std::string CellAt(float x, float y, bool ship, const char* fallback) {
+    char n[64];
+    // Ships: a copy written into Cell00196_LongRange (the sea area of the fort where the test save starts) kept the game on the
+    // loading screen (3 runs); the same ship in Cell00162 or Cell00163 loaded (3 runs, also placed by the fort). Cause not
+    // known. Until it is, every ship goes into Cell00163_LongRange (positions are absolute, so it sails where placed).
+    if (ship) { (void)x; (void)y; return "Cell00163_LongRange_DataBlock"; }
+    else sprintf_s(n, "Cell%05d_DataBlock", ((int)floorf(y / 128) + 64) * 128 + (int)floorf(x / 128) + 64);
+    return g_cells.count(n) ? std::string(n) : std::string(fallback);
+}
+static std::string NearestCell(float x, float y) {
+    const int cx = (int)floorf(x / 128) + 64, cy = (int)floorf(y / 128) + 64; std::string best; int bd = INT_MAX;
+    for (auto& n : g_cells) {
+        int i = -1; if (sscanf_s(n.c_str(), "Cell%d_DataBlock", &i) != 1 || n.find("LongRange") != std::string::npos || i < 0 || i >= 128 * 128) continue;
+        const int d = (i % 128 - cx) * (i % 128 - cx) + (i / 128 - cy) * (i / 128 - cy); if (d < bd) { bd = d; best = n; }
+    }
+    return best;
+}
+// Search (LB + RS click, or F3 on the keyboard): type a word, every tab's items with it in their name are found, the
+// first one picked; d-pad left / right go to the next and the one before; Enter, A or B end it (the pick stays).
+static bool g_searching; static std::string g_query; static std::vector<std::pair<int, int>> g_hits; static int g_hitAt;
+static char g_find[64];   // test aid ("find TEXT" in watch.txt): the next frame picks the first item of the tab whose name has TEXT
+static volatile LONG g_saveState;   // 0 idle, 1 saving, 2 saved, 3 failed
+// What a save writes, copied on the game thread when the save starts (the game thread keeps editing meanwhile).
+struct SaveSnap { std::vector<GLine> ground; std::map<uint64_t, Change> changes; std::string title; std::map<std::pair<int, int>, std::pair<float, float>> holes;
+                  std::map<std::pair<int, int>, float> mouths; std::vector<std::pair<float, float>> dabs; int placed; bool startOk; float start[3], startYaw; std::vector<QStep> quest; int reward, uid; };
+static SaveSnap g_snap; static char g_saveWhy[160];
+static DWORD WINAPI SaveThread(LPVOID) {
+    char pl[MAX_PATH], js[MAX_PATH]; sprintf_s(pl, "%splaced.txt", g_proj); sprintf_s(js, "%sedits.json", g_proj);
+    FILE* in = nullptr; FILE* out = nullptr; int n = 0, nq = 0;
+    if (fopen_s(&in, pl, "r")) in = nullptr;   // nothing placed yet: only changes
+    if (fopen_s(&out, js, "w") || !out) { if (in) fclose(in); Log("save: cannot write edits.json"); strcpy_s(g_saveWhy, "could not write MapCreator\\edits.json"); g_saveState = 3; return 0; }
+    // An own map (MapCreator\own.txt: forge, then its top cell, then the "own" object) takes the ground brushes too.
+    char ownf[MAX_PATH]; sprintf_s(ownf, "%sown.txt", g_proj); FILE* ow = nullptr; char forge[128] = "DataPC_CaribbeanSea.forge", root[64] = "", ownj[1024] = "", extra[256] = "";   // extra: more of "ground" (line 4), e.g. "flood":-8
+    if (!fopen_s(&ow, ownf, "r") && ow) {
+        if (fgets(forge, sizeof forge, ow) && fgets(root, sizeof root, ow) && fgets(ownj, sizeof ownj, ow)) { if (!fgets(extra, sizeof extra, ow)) extra[0] = 0; for (char* s : { forge, root, ownj, extra }) { char* nl = strpbrk(s, "\r\n"); if (nl) *nl = 0; } }
+        else { forge[0] = 0; }
+        fclose(ow);
+    }
+    fputs("{\"adds\":[\n", out);
+    std::vector<int> marks; std::vector<unsigned> uids;
+    char line[4096];
+    while (in && fgets(line, sizeof line, in)) {
+        char* f[12] = {}; int k = 0; f[k++] = line;
+        for (char* q = line; *q && k < 12; ++q) if (*q == '|') { *q = 0; f[k++] = q + 1; }
+        if (k < 5) continue;
+        for (int j = 4; j < k; ++j) { char* nl = strpbrk(f[j], "\r\n"); if (nl) *nl = 0; }
+        if (g_liveOnly.count(_strtoui64(f[1], nullptr, 16))) continue;   // kept live, not saved into the add-on
+        const char* ship = k > 5 ? f[5] : "";
+        unsigned quid = 0; char look[32] = ""; const char* from = ""; int detail = 0; const char* route = "";
+        for (int j = 6; j < k; ++j) {
+            if (!strncmp(f[j], "r:", 2)) route = f[j] + 2;
+            if (!strncmp(f[j], "q:", 2)) sscanf_s(f[j] + 2, "%u:%31s", &quid, look, (unsigned)sizeof look);
+            else if (!strncmp(f[j], "f:", 2)) from = f[j] + 2;
+            else if (!strncmp(f[j], "l:", 2)) detail = atoi(f[j] + 2);
+        }
+        float m[16]; int got = 0; char* q = f[3];
+        for (; got < 16; ++got) { char* e; m[got] = strtof(q, &e); if (e == q) break; q = e; }
+        if (got != 16 || !f[4][0]) continue;
+        m[3] = m[7] = m[11] = 0; m[15] = 1;
+        // A copy from another map: its own cell name means nothing here, so the nearest sea-map cell with a file takes it.
+        // On an own map everything goes into its top cell; a soldier there walks (in game 2026-12-18) when he stands on the
+        // map's own ground, and did not come on ground raised in the editor (two runs, also in the grid cell he stood in).
+        const std::string into = root[0] && !ship[0] ? std::string(root) : CellAt(m[12], m[13], ship[0] != 0, from[0] ? NearestCell(m[12], m[13]).c_str() : f[4]);   // own map: all into its top cell
+        fprintf(out, "%s{\"datafile\":\"%s\",\"into\":\"%s\",\"source_id\":\"%s\",\"x\":%g,\"y\":%g,\"z\":%g,\"matrix\":[", n ? ",\n" : "", J(f[4]).c_str(), J(into).c_str(), J(f[1]).c_str(), m[12], m[13], m[14]);
+        for (int j = 0; j < 16; ++j) fprintf(out, j ? ",%g" : "%g", m[j]);
+        fputs("]", out);
+        if (ship[0]) fprintf(out, ",\"ship\":\"%s\"", J(ship).c_str());
+        // On an own map built from another map's forge, a sea-map item comes "from" CaribbeanSea, and one of the base
+        // map needs no "from" at all.
+        std::string fromS = from;
+        if (ownj[0]) { std::string base = forge; if (!base.compare(0, 7, "DataPC_")) base = base.substr(7); base = base.substr(0, base.find('.')); if (fromS.empty()) fromS = "CaribbeanSea"; if (fromS == base) fromS.clear(); }
+        if (!fromS.empty()) fprintf(out, ",\"from\":\"%s\"", J(fromS).c_str());
+        {   // a soldier a "defeat the soldiers" step can name
+            const uint64_t sid = _strtoui64(f[1], nullptr, 16); bool guard = false;
+            for (auto& l : g_ed.lib[kTabPeople]) if (l.id == sid) { guard = l.kind == "guard"; break; }
+            if (guard && !ship[0]) { const int mk = (int)marks.size() + 1; marks.push_back(mk); fprintf(out, ",\"mark\":%d", mk); }
+        }
+        if (route[0] && strchr(route, ';')) {   // a patrol soldier's own walk: "o|b;x,y,z,s;..." (o: round, b: back the way he came)
+            fputs(",\"route\":{\"points\":[", out); int np = 0;
+            for (const char* q = strchr(route, ';'); q; q = strchr(q + 1, ';')) { float a[4]; if (sscanf_s(q + 1, "%f,%f,%f,%f", &a[0], &a[1], &a[2], &a[3]) == 4) fprintf(out, "%s[%.3f,%.3f,%.3f,%.1f]", np++ ? "," : "", a[0], a[1], a[2], a[3]); }
+            fprintf(out, "],\"round\":%s}", route[0] == 'o' ? "true" : "false");
+        }
+        static const char* const lod[kDetails] = { "", "full", "low", "far2", "far4" };
+        if (detail > 0 && detail < kDetails && !ship[0] && !quid) fprintf(out, ",\"lod\":\"%s\"", lod[detail]);
+        // One goal per map for now (id 1, 500 reales when every quest item is owned); the message is "piece of art".
+        if (quid) uids.push_back(quid);
+        if (quid) { fprintf(out, ",\"quest\":{\"uid\":%u,\"name\":\"%s\",\"word\":\"piece of art\",\"goal\":1,\"look\":\"%s\",\"finish\":false}", quid, J(f[0]).c_str(), J(look).c_str()); ++nq; }
+        fputs("}", out); ++n;
+    }
+    // Changes to the map's own objects.
+    static const char* const lodw[kDetails] = { "", "full", "low", "far2", "far4" };
+    std::string mv, hd; int nm = 0, nh = 0;
+    for (auto& c : g_snap.changes) {
+        char id[24]; sprintf_s(id, "%llX", (unsigned long long)c.first);
+        if (c.second.datafile.empty()) continue;
+        std::string mat; for (int j = 0; j < 16; ++j) { char t[32]; sprintf_s(t, j ? ",%g" : "%g", j == 3 || j == 7 || j == 11 ? 0.0f : j == 15 ? 1.0f : c.second.m[j]); mat += t; }
+        if (c.second.hidden || c.second.detail > 0) { hd += std::string(nh++ ? ",\n" : "") + "{\"datafile\":\"" + c.second.datafile + "\",\"resource_id\":\"" + id + "\"}"; }
+        if (!c.second.hidden && c.second.detail > 0 && c.second.detail < kDetails) {
+            fprintf(out, "%s{\"datafile\":\"%s\",\"into\":\"%s\",\"source_id\":\"%s\",\"x\":%g,\"y\":%g,\"z\":%g,\"matrix\":[%s],\"lod\":\"%s\"}", n ? ",\n" : "",
+                c.second.datafile.c_str(), c.second.datafile.c_str(), id, c.second.m[12], c.second.m[13], c.second.m[14], mat.c_str(), lodw[c.second.detail]); ++n;
+        } else if (!c.second.hidden) {
+            char t[512]; sprintf_s(t, "%s{\"datafile\":\"%s\",\"resource_id\":\"%s\",\"x\":%g,\"y\":%g,\"z\":%g,\"matrix\":[", nm++ ? ",\n" : "", c.second.datafile.c_str(), id, c.second.m[12], c.second.m[13], c.second.m[14]);
+            mv += t; mv += mat; mv += "]}";
+        }
+    }
+    fprintf(out, "\n],\"moves\":[%s],\"hides\":[%s]", mv.c_str(), hd.c_str());
+    if (ownj[0]) {
+        std::string oj = WithStart(ownj, g_snap.startOk, g_snap.start, g_snap.startYaw * 57.2958f);   // the map's name and start go into "own"
+        if (!g_snap.title.empty() && oj.size() > 1 && oj.back() == '}' && oj.find("\"title\"") == std::string::npos) { std::string t; for (char c : g_snap.title) { if (c == '"' || c == '\\') t += '\\'; t += c; } oj.insert(oj.size() - 1, std::string(oj.size() > 2 ? "," : "") + "\"title\":\"" + t + "\""); }
+        fprintf(out, ",\"own\":%s,\"ground\":{%s%s\"sculpt\":[", oj.c_str(), extra, extra[0] ? "," : ""); int ns = 0, np = 0;
+        for (auto& k : g_snap.ground) if (!k.paint) fprintf(out, "%s{\"x\":%.2f,\"y\":%.2f,\"radius\":%.2f,\"strength\":%.3f,\"op\":\"%s\",\"level\":%.2f}", ns++ ? "," : "", k.x, k.y, k.r, k.s, k.op.c_str(), k.level);
+        fputs("],\"paint\":[", out);
+        for (auto& k : g_snap.ground) if (k.paint) fprintf(out, "%s{\"x\":%.2f,\"y\":%.2f,\"radius\":%.2f,\"strength\":%.3f,\"kind\":\"%s\"}", np++ ? "," : "", k.x, k.y, k.r, k.s, k.op.c_str());
+        for (auto& m : g_snap.dabs) for (int k = 0; k < 3; ++k) fprintf(out, "%s{\"x\":%.2f,\"y\":%.2f,\"radius\":9.00,\"strength\":1.000,\"kind\":\"rock\"}", np++ ? "," : "", m.first, m.second);
+        fputs("],\"tunnels\":[", out); int nh2 = 0;
+        for (auto& h : g_snap.holes) fprintf(out, "%s[%d,%d,%.2f,%.2f]", nh2++ ? "," : "", h.first.first, h.first.second, h.second.first, h.second.second);
+        fputs("],\"mouths\":[", out); int nm2 = 0;
+        for (auto& h : g_snap.mouths) fprintf(out, "%s[%d,%d,%.2f]", nm2++ ? "," : "", h.first.first, h.first.second, h.second);
+        fputs("]}", out); Log("save: own map (%s), ground %d shaping and %d surface touches, %d squares under tunnels, %d at tunnel mouths", forge, ns, np, nh2, nm2); g_savedN = g_snap.ground.size();
+    } else if (!g_snap.ground.empty()) Log("save: the ground brushes need an own map (MapCreator\\own.txt) - ground left out");
+    // The quest: its steps in order; a step with nobody / nothing to name is left out (and said so in the log).
+    bool collects = false; std::string ms; int nst = 0;
+    for (auto& q : g_snap.quest) {
+        char t[256]; std::string st;
+        if (q.kind == 1) { sprintf_s(t, "{\"text\":\"%s\",\"do\":\"go\",\"at\":[%.2f,%.2f,%.2f],\"radius\":%.1f}", kQText[1], q.p[0], q.p[1], q.p[2], q.r); st = t; }
+        else if (q.kind == 4) { sprintf_s(t, "{\"text\":\"%s\",\"do\":\"wait\",\"seconds\":%.0f}", kQText[4], q.r); st = t; }
+        else if (q.kind == 2) {
+            if (uids.empty()) { Log("save: quest step \"find\" left out - no quest items on the map"); continue; }
+            st = std::string("{\"text\":\"") + kQText[2] + "\",\"do\":\"collect\",\"items\":["; for (size_t i = 0; i < uids.size(); ++i) { sprintf_s(t, i ? ",%u" : "%u", uids[i]); st += t; } st += "]}"; collects = true;
+        } else if (q.kind == 3) {
+            if (marks.empty()) { Log("save: quest step \"defeat\" left out - no soldiers placed"); continue; }
+            st = std::string("{\"text\":\"") + kQText[3] + "\",\"do\":\"kill\",\"marks\":["; for (size_t i = 0; i < marks.size(); ++i) { sprintf_s(t, i ? ",%d" : "%d", marks[i]); st += t; } st += "],\"who\":\"\"}";
+        }
+        ms += (nst++ ? "," : "") + st;
+    }
+    if (nst) {
+        std::string nm = g_snap.title.empty() ? std::string("The map's quest") : g_snap.title, jn; for (char c : nm) { if (c == '"' || c == '\\') jn += '\\'; jn += c; }
+        fprintf(out, ",\"missions\":[{\"uid\":%d,\"name\":\"%s\",\"about\":\"\",\"reward\":%d,\"steps\":[%s]}]", g_snap.uid, jn.c_str(), g_snap.reward, ms.c_str());
+        Log("save: quest with %d steps, reward %d", nst, g_snap.reward);
+    }
+    // Quest items pay 500 when all are owned, unless the quest asks for them (then the quest pays).
+    fprintf(out, nq ? ",\"goals\":[{\"id\":1,\"reward\":%d}]}\n" : "}\n", collects ? 0 : 500); fclose(out); if (in) fclose(in);
+    Log("save: %d moves, %d hidden", nm, nh);
+    char game[MAX_PATH]; strcpy_s(game, g_work); game[strlen(game) - strlen("MapCreator\\")] = 0;
+    char cmd[2048]; sprintf_s(cmd, "\"%sac4map.exe\" build-mod \"%s%s\" \"%s\" %s \"%sbuild\"", g_work, game, forge, js, g_mod, g_proj);
+    char logf[MAX_PATH]; sprintf_s(logf, "%sbuild.log", g_proj);
+    SECURITY_ATTRIBUTES sa{ sizeof sa, nullptr, TRUE };
+    HANDLE lh = CreateFileA(logf, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, 0, nullptr);
+    STARTUPINFOA si{ sizeof si }; si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE; si.hStdOutput = si.hStdError = lh;
+    PROCESS_INFORMATION pi{};
+    // an older build waiting to be installed goes first: a failed or stopped build then installs nothing
+    { char old[MAX_PATH]; sprintf_s(old, "%sbuild\\Mods\\%s\\DataPC_%s.forge", g_proj, g_mod, g_mod); DeleteFileA(old); sprintf_s(old, "%sbuild\\Mods\\%s\\EMPTY", g_proj, g_mod); DeleteFileA(old); }
+    Log("save: %d placements -> %s", n, cmd);
+    if (!CreateProcessA(nullptr, cmd, nullptr, nullptr, TRUE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, g_work, &si, &pi)) {
+        Log("save: cannot start ac4map.exe (%lu)", GetLastError()); CloseHandle(lh); strcpy_s(g_saveWhy, "could not start the map builder (MapCreator\\ac4map.exe)"); g_saveState = 3; return 0;
+    }
+    DWORD code = 1;
+    if (WaitForSingleObject(pi.hProcess, 300000) == WAIT_TIMEOUT) { TerminateProcess(pi.hProcess, 2); WaitForSingleObject(pi.hProcess, 5000); Log("save: build-mod took over 5 minutes - stopped"); }
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess); CloseHandle(pi.hThread); CloseHandle(lh);
+    Log("save: build-mod exit %lu (log %s)", code, logf);
+    if (code != 0) {   // nothing for the add-on (only live pieces, or everything undone): a good save, and an empty add-on
+        FILE* lf = nullptr; bool none = false;
+        if (!fopen_s(&lf, logf, "r") && lf) { char ln[512]; while (fgets(ln, sizeof ln, lf)) if (strstr(ln, "nothing changed yet")) none = true; fclose(lf); }
+        if (none) { char d[MAX_PATH]; sprintf_s(d, "%sbuild", g_proj); CreateDirectoryA(d, nullptr); strcat_s(d, "\\Mods"); CreateDirectoryA(d, nullptr); sprintf_s(d, "%sbuild\\Mods\\%s", g_proj, g_mod); CreateDirectoryA(d, nullptr);
+            strcat_s(d, "\\EMPTY"); FILE* e = nullptr; if (!fopen_s(&e, d, "w") && e) fclose(e); code = 0; Log("save: nothing for the add-on - the pieces kept live are saved"); }
+    }
+    if (code == 0 && g_edgeClosed && g_edge.size() >= 3) {
+        char f[MAX_PATH]; sprintf_s(f, "%sbuild\\Mods\\%s\\edge.txt", g_proj, g_mod); FILE* o = nullptr; void* wd = ((void*(__cdecl*)())0x54D4D0)();
+        if (wd && !fopen_s(&o, f, "w") && o) { fprintf(o, "world %llX\n", (unsigned long long)WorldId(wd)); for (auto& c : g_edge) fprintf(o, "%.2f %.2f\n", c[0], c[1]); fclose(o); Log("save: play area, %u corners", (unsigned)g_edge.size()); }
+    }
+    if (code == 0 && (g_set.hour >= 0 || g_set.weather >= 0 || g_set.fog >= 0 || g_set.air >= 0)) { char f[MAX_PATH]; sprintf_s(f, "%sbuild\\Mods\\%s\\mapsettings.txt", g_proj, g_mod); WriteSettings(f, g_set); Log("save: time %ld hold %ld weather %ld", g_set.hour, g_set.hold, g_set.weather); }
+    if (code == 0 && ownj[0]) { char f[MAX_PATH]; sprintf_s(f, "%sground_saved.txt", g_proj); FILE* sv = nullptr; if (!fopen_s(&sv, f, "w") && sv) { fprintf(sv, "%u\n", (unsigned)g_savedN); fclose(sv); } }
+    if (code == 0) { char f[MAX_PATH]; sprintf_s(f, "%splaced_saved.txt", g_proj); FILE* sv = nullptr; if (!fopen_s(&sv, f, "w") && sv) { fprintf(sv, "%d\n", g_snap.placed); fclose(sv); } g_savedGen = g_saveGen; }
+    else {   // the builder's own words: the last line of its log
+        g_saveWhy[0] = 0; FILE* lf = nullptr;
+        if (!fopen_s(&lf, logf, "r") && lf) { char ln[512]; while (fgets(ln, sizeof ln, lf)) { char* e = strpbrk(ln, "\r\n"); if (e) *e = 0; if (ln[0]) strncpy_s(g_saveWhy, ln, _TRUNCATE); } fclose(lf); }
+        const char* tag = strstr(g_saveWhy, "build-mod: "); if (tag) memmove(g_saveWhy, tag + 11, strlen(tag + 11) + 1);
+        if (!g_saveWhy[0]) strcpy_s(g_saveWhy, code == 2 ? "the map builder took too long and was stopped" : "the map builder stopped with an error (MapCreator\\build.log)");
+    }
+    g_saveState = code == 0 ? 2 : 3;
+    return 0;
+}
+// In play: Edward outside the play area of this world -> banner and a 10 s count, then back to where he last was inside.
+static void PlayEdgeTick() {
+    static DWORD outSince; static float back[16]; static bool haveBack; static DWORD lastCheck;
+    auto banner = [](const char* t) { EnterCriticalSection(&g_viewCs); strcpy_s(g_view.banner, t); LeaveCriticalSection(&g_viewCs); };
+    if (g_playEdge.size() < 3 || g_cam.on) { if (outSince) { outSince = 0; banner(""); } return; }
+    const DWORD now = GetTickCount(); if (now - lastCheck < 100) return; lastCheck = now;
+    void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!w || WorldId(w) != g_playWorld) { if (outSince) { outSince = 0; banner(""); } return; }
+    void* pl = ((void*(__thiscall*)(void*))0x70E810)(w); if (!pl) return;
+    const float* m = (const float*)((uintptr_t)pl + 0x10);
+    if (InsideEdge(m[12], m[13])) { memcpy(back, m, 64); haveBack = true; if (outSince) { outSince = 0; banner(""); Log("play area: back inside"); } return; }
+    if (!outSince) { outSince = now ? now : 1; Log("play area: left at %.1f %.1f", m[12], m[13]); }
+    const int left = 10 - (int)((now - outSince) / 1000);
+    if (left > 0) { char t[96]; sprintf_s(t, "LEAVING THE PLAY AREA  -  TURN BACK  %d", left); banner(t); return; }
+    if (haveBack) { alignas(16) float mm[16]; memcpy(mm, back, 64); ((int(__thiscall*)(void*, float*, int))0x528200)(pl, mm, 1); Log("play area: Edward back to %.1f %.1f %.1f", mm[12], mm[13], mm[14]); }
+    outSince = 0; banner("");
+}
+static void InstallSavedMap(const char* proj, const char* mod) {
+    char src[MAX_PATH], dst[MAX_PATH], game[MAX_PATH]; strcpy_s(game, g_work); game[strlen(game) - strlen("MapCreator\\")] = 0;
+    sprintf_s(src, "%sbuild\\Mods\\%s", proj, mod); sprintf_s(dst, "%sMods\\%s", game, mod);
+    if (GetFileAttributesA(src) == INVALID_FILE_ATTRIBUTES) return;
+    char df[MAX_PATH], sf[MAX_PATH]; sprintf_s(df, "%s\\DataPC_%s.forge", dst, mod); sprintf_s(sf, "%s\\DataPC_%s.forge", src, mod);
+    { char em[MAX_PATH]; sprintf_s(em, "%s\\EMPTY", src);
+      if (GetFileAttributesA(em) != INVALID_FILE_ATTRIBUTES) { DeleteFileA(em); DeleteFileA(df); RemoveDirectoryA(src); Log("saved map: %s has nothing of its own now - its add-on removed", mod); return; } }
+    if (GetFileAttributesA(sf) == INVALID_FILE_ATTRIBUTES) return;
+    CreateDirectoryA(dst, nullptr);
+    { char se[MAX_PATH], de[MAX_PATH]; sprintf_s(se, "%s\\edge.txt", src); sprintf_s(de, "%s\\edge.txt", dst);
+      if (GetFileAttributesA(se) != INVALID_FILE_ATTRIBUTES) MoveFileExA(se, de, MOVEFILE_REPLACE_EXISTING); else DeleteFileA(de); }
+    char ss[MAX_PATH], ds[MAX_PATH]; sprintf_s(ss, "%s\\mapsettings.txt", src); sprintf_s(ds, "%s\\mapsettings.txt", dst);
+    if (GetFileAttributesA(ss) != INVALID_FILE_ATTRIBUTES) MoveFileExA(ss, ds, MOVEFILE_REPLACE_EXISTING); else DeleteFileA(ds);
+    if (MoveFileExA(sf, df, MOVEFILE_REPLACE_EXISTING)) { RemoveDirectoryA(src); Log("saved map installed: %s", df); }
+    else Log("saved map not installed (%lu)", GetLastError());
+}
+// First start after the split: the files in MapCreator\ are the own map's (Pirate Cove): moved to maps\creator\.
+static void MigrateProjects() {
+    char m[MAX_PATH], c[MAX_PATH], e[MAX_PATH]; sprintf_s(m, "%smaps", g_work); sprintf_s(c, "%smaps\\creator\\", g_work); sprintf_s(e, "%smaps\\editor", g_work);
+    const bool first = GetFileAttributesA(m) == INVALID_FILE_ATTRIBUTES;
+    CreateDirectoryA(m, nullptr); CreateDirectoryA(c, nullptr); CreateDirectoryA(e, nullptr); strcat_s(e, "\\CaribbeanSea"); CreateDirectoryA(e, nullptr);
+    if (!first) return;
+    static const char* const kMove[] = { "placed.txt", "placed_saved.txt", "own.txt", "title.txt", "start.txt", "settings.txt", "quest.txt", "ground.txt", "ground_saved.txt", "edge.txt", "changes.txt", "edits.json", "build.log", "build" };
+    int n = 0; for (auto f : kMove) { char a[MAX_PATH], b[MAX_PATH]; sprintf_s(a, "%s%s", g_work, f); sprintf_s(b, "%s%s", c, f); if (MoveFileExA(a, b, 0)) ++n; }
+    Log("projects: moved %d of the own map's files to maps\\creator", n);
+}
+static void UseApp(int app) {
+    g_app = app;
+    if (app == 1) { sprintf_s(g_proj, "%smaps\\creator\\", g_work); strcpy_s(g_mod, "MapCreatorMap"); }
+    else { sprintf_s(g_proj, "%smaps\\editor\\CaribbeanSea\\", g_work); strcpy_s(g_mod, "MapEditorWorld"); }
+    Log("app: %s (%s)", app == 1 ? "Map Creator" : "Map Editor", g_proj);
+}
+static void LoadMapSettings() {
+    char game[MAX_PATH], f[MAX_PATH]; strcpy_s(game, g_work); game[strlen(game) - strlen("MapCreator\\")] = 0;
+    sprintf_s(f, "%sMods\\MapCreatorMap\\mapsettings.txt", game);
+    if (ReadSettings(f, g_loaded)) Log("map settings: hour %ld hold %ld weather %ld", g_loaded.hour, g_loaded.hold, g_loaded.weather);
+    else g_loadedApplied = true;
+    sprintf_s(f, "%ssettings.txt", g_proj); ReadSettings(f, g_set);
+    sprintf_s(f, "%sMods\\MapCreatorMap\\edge.txt", game); FILE* in = nullptr;
+    if (!fopen_s(&in, f, "r") && in) {
+        if (fscanf_s(in, "world %llx", &g_playWorld) == 1) { std::array<float, 2> c{}; while (fscanf_s(in, "%f %f", &c[0], &c[1]) == 2) g_playEdge.push_back(c); }
+        fclose(in); if (g_playEdge.size() < 3) g_playEdge.clear();
+        Log("play area: %u corners, world %llX", (unsigned)g_playEdge.size(), g_playWorld);
+    }
+    LoadEdge();
+}
+static void ApplyMapSettings() {   // render-camera hook, once: a world with a player for ~10 s (600 frames)
+    static int frames = 0;
+    void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!w || !((void*(__thiscall*)(void*))0x70E810)(w)) { frames = 0; return; }
+    if (++frames < 600) return;
+    g_loadedApplied = true;
+    if (g_loaded.hour >= 0) { *kGameHour = g_loaded.hour / 100.0f; if (g_loaded.hold) g_holdHour = g_loaded.hour; }
+    if (g_loaded.weather >= 0) { g_wantPreset = g_loaded.weather; ApplyWeather(w); }
+    if (g_loaded.fog > 0) g_fogMul = g_loaded.fog / 1000.0f;
+    if (g_loaded.air >= 0) g_air = g_loaded.air;
+    Log("map settings applied: fog %ld", g_loaded.fog);
+    Log("map settings applied: hour %.2f hold %ld weather %ld", *kGameHour, g_holdHour, g_loaded.weather);
+}
+
+// Changes to the map's own objects (RE: an entity's matrix is +0x10..+0x4F, rows then position, as placed copies are written;
+// world list world+0x80/+0x84, record +0xC = the entity's file id = its id in names.txt). Saved as build-mod moves / hides; a detail
+// change is the original hidden plus a copy with its own LOD levels (Add.lod) at the same matrix. MapCreator\changes.txt.
+struct Sel { void* ent; uint64_t id; int pi = -1; };   // pi: index of one of your own placed pieces (ent may then be null: not loaded, or not saved yet)
+static Sel g_sel{};
+static bool Selected() { return g_sel.ent || g_sel.pi >= 0; }
+static void SaveChanges() {
+    Edited(); char f[MAX_PATH]; sprintf_s(f, "%schanges.txt", g_proj); FILE* o = nullptr;
+    if (fopen_s(&o, f, "w") || !o) return;
+    for (auto& c : g_changes) {
+        fprintf(o, "%llX|%s|%s|", (unsigned long long)c.first, c.second.datafile.c_str(), c.second.name.c_str());
+        for (int k = 0; k < 16; ++k) fprintf(o, k ? " %.6g" : "%.6g", c.second.m[k]);
+        fprintf(o, "|%d|%d\n", c.second.hidden ? 1 : 0, c.second.detail);
+    }
+    fclose(o);
+}
+static void LoadChanges() {
+    char f[MAX_PATH]; sprintf_s(f, "%schanges.txt", g_proj); FILE* in = nullptr;
+    if (fopen_s(&in, f, "r") || !in) return;
+    char line[1024];
+    while (fgets(line, sizeof line, in)) {
+        char* c[6] = {}; int k = 0; c[k++] = line;
+        for (char* q = line; *q && k < 6; ++q) if (*q == '|') { *q = 0; c[k++] = q + 1; }
+        if (k < 6) continue;
+        Change ch; ch.datafile = c[1]; ch.name = c[2]; char* q = c[3];
+        for (int j = 0; j < 16; ++j) { char* e; ch.m[j] = strtof(q, &e); q = e; }
+        ch.hidden = atoi(c[4]) != 0; ch.detail = 0; sscanf_s(c[5], "%d", &ch.detail);
+        g_changes[_strtoui64(c[0], nullptr, 16)] = ch;
+    }
+    fclose(in);
+}
+static Change& ChangeOf(uint64_t id, void* e) {
+    auto it = g_changes.find(id);
+    if (it == g_changes.end()) {
+        Change c{}; auto nm = g_names.find(id); if (nm != g_names.end()) { c.datafile = nm->second.datafile; c.name = nm->second.name; }
+        memcpy(c.m, (void*)((uintptr_t)e + 0x10), 64); it = g_changes.emplace(id, c).first;
+    }
+    return it->second;
+}
+// Scenery only, as the library takes it (BuildLibrary): a Visual and nothing but scenery components (no AI, triggers, bodies).
+static bool IsScenery(uint32_t e) {
+    static const char* const ok[] = { "Visual", "RigidBodyComponent", "GuidanceSystem", "InertComponent", "VisualProxyComponent" };
+    const uint32_t ca = Rd<uint32_t>(e + 0x60); const uint16_t cc = Rd<uint16_t>(e + 0x66);
+    if (!ca || !cc || cc > 6) return false;
+    bool vis = false;
+    for (uint32_t k = 0; k < cc; ++k) {
+        const char* cn = ClassName(Rd<uint32_t>(ca + 4 * k)); if (!cn) return false;
+        bool any = false; for (auto o : ok) if (!strcmp(cn, o)) any = true;
+        if (!any) return false; if (!strcmp(cn, "Visual")) vis = true;
+    }
+    return vis;
+}
+static void SelectNear(void* w) {
+    const uint32_t arr = Rd<uint32_t>((uintptr_t)w + 0x80), cnt = Rd<uint32_t>((uintptr_t)w + 0x84);
+    float best = 6.0f * 6.0f; g_sel = {};
+    int bp = -1; float bpd = 6.0f * 6.0f;   // the nearest of your own placed pieces
+    for (int i = 0; i < g_ed.nPlaced; ++i) {
+        const PlacedRec& r = g_ed.placed[i];
+        const float d = (r.p[0] - g_cursor.p[0]) * (r.p[0] - g_cursor.p[0]) + (r.p[1] - g_cursor.p[1]) * (r.p[1] - g_cursor.p[1]) + (r.p[2] - g_cursor.p[2]) * (r.p[2] - g_cursor.p[2]);
+        if (d < bpd) { bpd = d; bp = i; }
+    }
+    for (uint32_t i = 0; arr && i < cnt && i < 200000; ++i) {
+        const uint32_t rec = Rd<uint32_t>(arr + 4 * i); if (!rec || Rd<int32_t>(rec + 8) >= 0) continue;
+        const uint32_t e = Rd<uint32_t>(rec); if (!e || (void*)e == g_ed.ghost) continue;
+        const uint64_t id = Rd<uint64_t>(rec + 0xC); auto nm = g_names.find(id); if (nm == g_names.end()) continue;
+        if (nm->second.datafile.compare(0, 4, "Cell")) continue;                     // mission layers stay as the story has them
+        if (!IsScenery(e)) continue;
+        auto ch = g_changes.find(id); if (ch != g_changes.end() && ch->second.hidden) continue;
+        const float dx = Rd<float>(e + 0x40) - g_cursor.p[0], dy = Rd<float>(e + 0x44) - g_cursor.p[1], dz = Rd<float>(e + 0x48) - g_cursor.p[2];
+        const float d = dx * dx + dy * dy + dz * dz; if (d < best) { best = d; g_sel = { (void*)e, id }; }
+    }
+    if (bp >= 0 && bpd <= best + 1.0f) {   // yours wins a near tie: it is what was just put there
+        const PlacedRec& r = g_ed.placed[bp]; void* e = r.ent;
+        // a saved piece is in the world with no name of ours: the entity standing exactly where the piece went
+        for (uint32_t i = 0; !e && arr && i < cnt && i < 200000; ++i) {
+            const uint32_t rec = Rd<uint32_t>(arr + 4 * i); if (!rec || Rd<int32_t>(rec + 8) >= 0) continue;
+            const uint32_t en = Rd<uint32_t>(rec); if (!en || (void*)en == g_ed.ghost) continue;
+            if (fabsf(Rd<float>(en + 0x40) - r.p[0]) < 0.05f && fabsf(Rd<float>(en + 0x44) - r.p[1]) < 0.05f && fabsf(Rd<float>(en + 0x48) - r.p[2]) < 0.05f) e = (void*)en;
+        }
+        g_sel = { e, 0, bp };
+        Log("select: placed piece %d (%s), %.1f m from the cursor, %s", bp, r.label.c_str(), sqrtf(bpd), e ? "in the world" : "not in the world (marker)");
+        Toast(false, "Selected: %s  (placed by you)", r.label.c_str());
+    }
+    else if (g_sel.ent) { Log("select: %s (%llX) %.1f m from the cursor", g_names[g_sel.id].name.c_str(), (unsigned long long)g_sel.id, sqrtf(best)); Toast(false, "Selected: %s", Pretty(g_names[g_sel.id].name).c_str()); }
+    else Toast(true, "Nothing within 6 m of the cursor to select");
+}
+static void* EntOf(void* w, uint64_t id) {
+    const uint32_t arr = Rd<uint32_t>((uintptr_t)w + 0x80), cnt = Rd<uint32_t>((uintptr_t)w + 0x84);
+    for (uint32_t i = 0; arr && i < cnt && i < 200000; ++i) {
+        const uint32_t rec = Rd<uint32_t>(arr + 4 * i); if (!rec || Rd<int32_t>(rec + 8) >= 0) continue;
+        if (Rd<uint64_t>(rec + 0xC) == id) return (void*)Rd<uint32_t>(rec);
+    }
+    return nullptr;
+}
+// Undo for changes to the map's own objects: the state before each move / turn / raise / detail / delete.
+struct CUndo { uint64_t id; bool had; Change prev; int stroke; };
+static std::vector<CUndo> g_cundo;
+static void PushCUndo(uint64_t id, void* e) {
+    CUndo u{ id, g_changes.count(id) != 0, {}, ++g_stroke };
+    if (u.had) u.prev = g_changes[id]; else memcpy(u.prev.m, (void*)((uintptr_t)e + 0x10), 64);
+    g_cundo.push_back(u); if (g_cundo.size() > 400) g_cundo.erase(g_cundo.begin());
+}
+// Your own placed pieces: edits change the record (what the editor draws), its placed.txt line (what a save builds)
+// and, when it is in the world, the entity. Undo keeps the record, the line and the entity's matrix from before.
+static unsigned g_serial;
+struct PUndo { int idx; PlacedRec rec; std::string line; bool del; void* ent; float m[16]; int stroke; };
+static std::vector<PUndo> g_pundo;
+static void PushPUndo(int idx, void* e) {
+    if (!g_ed.placed[idx].serial) g_ed.placed[idx].serial = ++g_serial;
+    auto v = PlacedLines(); const int li = PipeLine(v, idx);
+    PUndo u{ idx, g_ed.placed[idx], li >= 0 ? v[li] : std::string(), false, e, {}, ++g_stroke };
+    if (e) memcpy(u.m, (void*)((uintptr_t)e + 0x10), 64);
+    g_pundo.push_back(u); if (g_pundo.size() > 400) g_pundo.erase(g_pundo.begin());
+}
+static std::string PlacedLineWith(const std::string& line, const PlacedRec& r, float dyaw, int detail, const float* R = nullptr) {
+    std::vector<std::string> f; size_t a = 0;
+    for (size_t b; (b = line.find('|', a)) != std::string::npos; a = b + 1) f.push_back(line.substr(a, b - a));
+    std::string tail = line.substr(a); while (!tail.empty() && (tail.back() == '\n' || tail.back() == '\r')) tail.pop_back(); f.push_back(tail);
+    if (f.size() < 4) return line;
+    char t[512]; sprintf_s(t, "%.3f %.3f %.3f %.1f", r.p[0], r.p[1], r.p[2], r.yaw * 57.2958f); f[2] = t;
+    float m[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    if (sscanf_s(f[3].c_str(), "%f %f %f %f %f %f %f %f %f %f %f %f %f %f %f %f", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5], &m[6], &m[7], &m[8], &m[9], &m[10], &m[11], &m[12], &m[13], &m[14], &m[15]) == 16) {
+        const float cs = cosf(dyaw), sn = sinf(dyaw);
+        for (int k = 0; k < 3; ++k) { float* row = m + 4 * k; const float x = row[0], y = row[1]; row[0] = cs * x - sn * y; row[1] = sn * x + cs * y; }
+        if (R) RotRows(m, R);
+        m[12] = r.p[0]; m[13] = r.p[1]; m[14] = r.p[2];
+        std::string mm; for (int k = 0; k < 16; ++k) { sprintf_s(t, k ? " %.6g" : "%.6g", m[k]); mm += t; } f[3] = mm;
+    }
+    if (detail >= 0) for (auto& x : f) if (x.compare(0, 2, "l:") == 0) { sprintf_s(t, "l:%d", detail); x = t; }
+    std::string out; for (size_t k = 0; k < f.size(); ++k) { if (k) out += '|'; out += f[k]; } return out + "\n";
+}
+// Copy (RB + Y on a selected piece): the same library item goes into your hand, turned the same way, so the ghost follows
+// the cursor and A puts copies down as usual (live where the library item is live). Found by name, else by source id.
+static int g_jumpTab = -1, g_jumpItem = 0;
+// Sets (Far Cry's "collections"): own pieces gathered with RB + X while selected, turned into one library item with
+// RB + Y (first tile of the Objects tab, "Set N"); A puts every piece down at once around the cursor, B undoes them together.
+// Kept in MapCreator\sets.txt: "set NAME", then "m label|hexid|dx dy dz dyaw-degrees" (relative to the first piece, in its
+// turn), "end".
+struct SetPart { std::string label; uint64_t id; float d[3], dyaw; };
+struct PieceSet { std::string name; std::vector<SetPart> parts; };
+static std::vector<PieceSet> g_sets; static std::vector<unsigned> g_gather; static volatile int g_setPreview = -1;   // serials of gathered placed pieces
+static const LibItem* LibFor(const std::string& label, uint64_t id) {
+    for (int pass = 0; pass < 2; ++pass) for (int t = 0; t < kTabs; ++t) for (auto& l : g_ed.lib[t]) {
+        if (l.kind == "brush" || l.kind == "ground" || l.kind == "surface" || l.kind == "weather" || l.kind == "time" || l.kind == "name" || l.kind == "start" || l.kind == "goal" || l.kind == "set" || l.kind == "quest" || l.kind == "share" || l.kind == "load" || l.kind == "fog" || l.kind == "air" || l.kind == "edge") continue;
+        if (pass == 0 ? l.name == label : (id && l.id == id)) return &l;
+    }
+    return nullptr;
+}
+static void KeepSets() {
+    char f[MAX_PATH]; sprintf_s(f, "%ssets.txt", g_work); FILE* o = nullptr; if (fopen_s(&o, f, "w") || !o) return;
+    for (auto& st : g_sets) { fprintf(o, "set %s\n", st.name.c_str()); for (auto& m : st.parts) fprintf(o, "m %s|%llX|%.3f %.3f %.3f %.1f\n", m.label.c_str(), (unsigned long long)m.id, m.d[0], m.d[1], m.d[2], m.dyaw * 57.2958f); fputs("end\n", o); }
+    fclose(o);
+}
+static void SetItems() {   // the sets as the first tiles of the Objects tab
+    auto& v = g_ed.lib[kTabObjects]; v.erase(std::remove_if(v.begin(), v.end(), [](const LibItem& l) { return l.kind == "set"; }), v.end());
+    for (size_t i = 0; i < g_sets.size(); ++i) { LibItem li{}; li.kind = "set"; char t[96]; sprintf_s(t, "Set: %s (%u pieces)", g_sets[i].name.c_str(), (unsigned)g_sets[i].parts.size()); li.name = t; li.src[0] = (float)i; v.insert(v.begin() + i, li); }
+}
+static void LoadSets() {
+    char f[MAX_PATH]; sprintf_s(f, "%ssets.txt", g_work); FILE* i = nullptr; if (fopen_s(&i, f, "r") || !i) return;
+    char line[512];
+    while (fgets(line, sizeof line, i)) {
+        char* nl = strpbrk(line, "\r\n"); if (nl) *nl = 0;
+        if (!strncmp(line, "set ", 4)) { g_sets.push_back({ line + 4, {} }); continue; }
+        if (strncmp(line, "m ", 2) || g_sets.empty()) continue;
+        char* a = strchr(line + 2, '|'); if (!a) continue; *a = 0; char* b = strchr(a + 1, '|'); if (!b) continue; *b = 0;
+        SetPart m{ line + 2, _strtoui64(a + 1, nullptr, 16), {}, 0 }; float dy = 0;
+        if (sscanf_s(b + 1, "%f %f %f %f", &m.d[0], &m.d[1], &m.d[2], &dy) == 4) { m.dyaw = dy * 0.0174533f; g_sets.back().parts.push_back(m); }
+    }
+    fclose(i); SetItems(); Log("sets: %u", (unsigned)g_sets.size());
+}
+// One library item put down (the A press's two ways, without the cave chain and quest items): live where it has a template.
+static void PlaceLib(void* w, const LibItem& li, const float at[3], float yaw, int stroke) {
+    if (g_ed.nPlaced >= 4096) return;
+    char f[MAX_PATH]; sprintf_s(f, "%splaced.txt", g_proj); FILE* o = nullptr;
+    if (li.templ) {
+        void* e = Instantiate(li.templ); if (!e) { Log("set: could not copy %s", li.name.c_str()); return; }
+        Pose(e, li, yaw, at, false); AddTo(w, e); g_ed.placed[g_ed.nPlaced++] = { e, { at[0], at[1], at[2] }, li.name, li.id, yaw, stroke };
+        if (!fopen_s(&o, f, "a") && o) {
+            fprintf(o, "%s|%llX|%.3f %.3f %.3f %.1f|", li.name.c_str(), (unsigned long long)li.id, at[0], at[1], at[2], yaw * 57.2958f);
+            const float* m = (const float*)((uintptr_t)e + 0x10); for (int k = 0; k < 16; ++k) fprintf(o, k ? " %.6g" : "%.6g", m[k]);
+            fprintf(o, "|%s||l:%d\n", li.datafile.c_str(), g_ed.detail); fclose(o);
+        }
+    } else {
+        const float c = cosf(yaw), sn = sinf(yaw); const float m[16] = { c, sn, 0, 0, -sn, c, 0, 0, 0, 0, 1, 0, at[0], at[1], at[2], 1 };
+        g_ed.placed[g_ed.nPlaced++] = { nullptr, { at[0], at[1], at[2] }, li.name, li.id, yaw, stroke, (int)li.src[1] };
+        if (!fopen_s(&o, f, "a") && o) {
+            fprintf(o, "%s|%llX|%.3f %.3f %.3f %.1f|", li.name.c_str(), (unsigned long long)li.id, at[0], at[1], at[2], yaw * 57.2958f);
+            for (int k = 0; k < 16; ++k) fprintf(o, k ? " %.6g" : "%.6g", m[k]);
+            fprintf(o, "|%s|%s|f:%s|l:%d\n", li.datafile.c_str(), li.ship.c_str(), li.from.c_str(), g_ed.detail); fclose(o);
+        }
+    }
+    Edited();
+}
+static bool Gathered(const PlacedRec& r) { return r.serial && std::find(g_gather.begin(), g_gather.end(), r.serial) != g_gather.end(); }
+// The map's own objects can be gathered too (a guard post of Havana, a camp of an island): sets.txt is kept for every map,
+// so a set gathered on the sea map can be put down on an own map.
+struct GatherObj { uint64_t id; std::string label; float p[3], yaw; };
+// A map object by the catalog's piece it is a copy of ("GEN_Barrels_01A_106" -> catalog "GEN_Barrels_01A"), so a set made
+// of it can be put down on any map (the live library item of the sea map only exists there).
+// A catalog piece that is not a tile of its own (the library keeps one tile per name): a library item made from its row.
+static const LibItem* CatItem(uint64_t id) {
+    static std::map<uint64_t, LibItem> made; auto m = made.find(id); if (m != made.end()) return &m->second;
+    auto it = g_catById.find(id); if (it == g_catById.end()) return nullptr;
+    LibItem li{}; li.kind = "prop"; li.id = id; li.datafile = it->second.cell; li.from = it->second.from; li.name = Pretty(it->second.name);
+    static const float I[12] = { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 }; memcpy(li.rows, I, sizeof I);
+    return &made.emplace(id, li).first->second;
+}
+static uint64_t CatalogIdFor(const std::string& raw, std::string& label) {
+    std::string base = raw; const size_t u = base.find_last_of('_');
+    if (u != std::string::npos && u + 1 < base.size() && base.find_first_not_of("0123456789", u + 1) == std::string::npos) base.resize(u);
+    for (auto& kv : g_catById) if (kv.second.name == base || kv.second.name == raw) {
+        label = Pretty(kv.second.name);
+        for (int t = 0; t < kTabs; ++t) for (auto& l : g_ed.lib[t]) if (!l.templ && l.id == kv.first) label = l.name;
+        return kv.first;
+    }
+    return 0;
+}
+static std::vector<GatherObj> g_gatherObj;
+static void MakeSetAt(const float o[3], float oyaw) {
+    PieceSet st; int top = 0; for (auto& q : g_sets) top = (std::max)(top, atoi(q.name.c_str())); char nm[32]; sprintf_s(nm, "%d", top + 1); st.name = nm;
+    const float c = cosf(-oyaw), sn = sinf(-oyaw); int missing = 0;
+    auto add = [&](const std::string& label, uint64_t id, const float* p, float yaw) {
+        if (!LibFor(label, id) && !g_catById.count(id)) { ++missing; return; }   // a catalog piece is found on whatever map it is put down
+        const float dx = p[0] - o[0], dy = p[1] - o[1];
+        st.parts.push_back({ label, id, { dx * c - dy * sn, dx * sn + dy * c, p[2] - o[2] }, yaw - oyaw });
+    };
+    for (int i = 0; i < g_ed.nPlaced; ++i) { const PlacedRec& q = g_ed.placed[i]; if (Gathered(q)) add(q.label, q.id, q.p, q.yaw); }
+    for (auto& g : g_gatherObj) add(g.label, g.id, g.p, g.yaw);
+    g_gather.clear(); g_gatherObj.clear();
+    if (st.parts.empty()) { Toast(true, "None of these pieces can be copied"); return; }
+    g_sets.push_back(st); KeepSets(); SetItems();
+    g_jumpTab = kTabObjects; g_jumpItem = (int)g_sets.size() - 1; g_ed.yaw = oyaw; g_sel = {};
+    Log("set: %s, %u pieces (%d left out)", st.name.c_str(), (unsigned)st.parts.size(), missing);
+    Toast(false, missing ? "Set %s: %u pieces (%d can't be copied) - A puts it down" : "Set %s: %u pieces - A puts it down anywhere", st.name.c_str(), (unsigned)st.parts.size(), missing);
+}
+// A patrol soldier's walk (Map Studio's "route", modmap.rs route_body): 2 to 24 stops, each with a wait in seconds.
+// Kept as "r:" in his placed.txt line: o|b (round, or back the way he came), then ";x,y,z,s" per stop.
+struct Stop { float p[3], wait; };
+static std::vector<Stop> RouteStops(const std::string& r, bool* round = nullptr) {
+    std::vector<Stop> v; if (round) *round = !r.empty() && r[0] == 'o';
+    for (size_t q = r.find(';'); q != std::string::npos; q = r.find(';', q + 1)) { Stop s{}; if (sscanf_s(r.c_str() + q + 1, "%f,%f,%f,%f", &s.p[0], &s.p[1], &s.p[2], &s.wait) == 4) v.push_back(s); }
+    return v;
+}
+static std::string RouteText(const std::vector<Stop>& v, bool round) {
+    if (v.empty()) return ""; std::string o = round ? "o" : "b"; char t[96];
+    for (auto& s : v) { sprintf_s(t, ";%.2f,%.2f,%.2f,%.0f", s.p[0], s.p[1], s.p[2], s.wait); o += t; }
+    return o;
+}
+static std::string WithField(const std::string& line, const char* key, const std::string& val) {   // set or drop a "key:" field
+    std::string l = line; while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+    const std::string k = std::string("|") + key; size_t a = l.find(k);
+    if (a != std::string::npos) { size_t b = l.find('|', a + 1); l.erase(a, b == std::string::npos ? std::string::npos : b - a); }
+    if (!val.empty()) l += k + val;
+    return l + "\n";
+}
+// The ground people walk on (navmesh), through the calls bf-coop's pilot uses live (AC4-SDK src/pilot_world.cpp, IDA
+// 2026-11-15): NavWorld sub_45DD20 cdecl(World*); triangle at a point sub_47A980(nav, vec4*, 0, 0, 0, 1.75f, 0) retn 18h;
+// straight-line check sub_47EA80(nav, 0, a, b, 0, 0, err[3], 0, 0.5f, 0, 0) retn 28h, low byte 0 = clear.
+// In game 2026-12-18: a soldier placed off it never came, one on it came and walked; a walk drawn across ground
+// without it stopped him where it ended (80.1,-10.1). Game thread only (the editor's pad tick).
+static bool OnNav(const float p[3]) {
+    void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!w) return false;
+    void* nav = ((void*(__cdecl*)(void*))0x45DD20)(w); if (!nav) return false;
+    alignas(16) float q[4] = { p[0], p[1], p[2] + 0.5f, 0 };
+    return ((void*(__thiscall*)(void*, void*, int, void*, void*, float, int))0x47A980)(nav, q, 0, nullptr, nullptr, 1.75f, 0) != nullptr;
+}
+static std::vector<std::array<float, 3>> g_navQ;   // test aid "navq x y z ...": answered on the main thread
+static SRWLOCK g_navQL = SRWLOCK_INIT;
+// Load-by-id test (spec-loading.md F1, re-read 2026-12-18): sub_74EEE0(ecx = 12-byte record {busy, cancel, +4 handle,
+// +8 count}, SmallArray{+0 u64*, +6 u16 count}*, HandleHolder* 0x027F3F90) issues AddLoadTask per id not yet loaded; the
+// engine command queue clears busy. Every *.forge is mounted at boot (sub_4557B0), so a datablock of another map is a
+// loadable root. HandleContainer GetObjectByID 0x00A1F160 stdcall(lo, hi). UNVERIFIED live: that is what this tests.
+struct LoadJob { uint64_t id; alignas(8) uint8_t rec[12]; uint64_t ids[1]; uint8_t arr[8]; bool fired, warned; DWORD at; };
+static std::vector<LoadJob*> g_loads; static SRWLOCK g_loadL = SRWLOCK_INIT;
+static std::vector<uint64_t> g_spawnIds;
+// Object by id through a hard reference (CreateReference sub_A0BE50 thiscall(0x04DD5FA0, lo, hi, obj 0): the engine's own
+// loaders use it; GetObjectByID 0x00A1F160 faulted at 0x00A1DC18 on a just-loaded datablock id (live 2026-12-18) and the
+// fault left the handle lock 0x04DD6020 held, which froze the game). The reference is kept for the session (keeps it loaded).
+static std::unordered_map<uint64_t, int*> g_refs;
+static void* ObjById(uint64_t id) {
+    int* hc = nullptr; auto it = g_refs.find(id);
+    if (it != g_refs.end()) hc = it->second;
+    else { hc = ((int*(__thiscall*)(void*, uint32_t, uint32_t, uint32_t))0x00A0BE50)((void*)0x04DD5FA0, (uint32_t)id, (uint32_t)(id >> 32), 0); if (hc) g_refs[id] = hc; }
+    return hc ? (void*)(uintptr_t)(hc[0] & (hc[2] >> 31)) : nullptr;
+}
+// Forge open + direct AddLoadTask (IDA 2026-12-18): the world loader (sub_563970 case 7) takes the group of a world's
+// forge from sub_7188E0 -> sub_A421A0("PC_<World>", 1, 0, 0) (cdecl; -> mgr vt[22] sub_A0AB40 "Data%s.%sforge", ref-counted
+// open, returns the group id), then loads by id with that group. The loader routes every read through the group, so an id of
+// a forge the current world did not open hangs the loader thread (live 2026-12-18: own map + Havana cell) or faults in
+// sub_A062E0 (open world, group not listed). AddLoadTask sub_A2A6C0 cdecl(0, groupA, groupB, lo, hi, HandleHolder*, cb,
+// ctx, ref, byte, immediate); cb cdecl(status 1/2/0, ref, task+4, task+8, ctx) on the loader thread.
+struct DirectLoad { uint64_t id; int group; uint32_t holder; volatile LONG done, status; bool fired, warned; DWORD at; };
+// Live pieces: every placed piece not yet in the world (a marker: not in the saved map) whose catalog row names its cell is
+// loaded from its island's forge and copied in where it stands (2026-12-18). MapCreator\cellids.txt "forge\tcell\tfileid"
+// (examples/cellids.rs over the six forges the catalog lends from).
+static std::unordered_map<std::string, uint64_t> g_cellIds;   // "from|cell" -> datablock file id
+static std::unordered_map<std::string, int> g_groups;          // "PC_<forge>" -> loader group
+static std::unordered_map<uint64_t, int> g_cellState;          // datablock id -> 1 asked, 2 ready, 3 failed
+static std::unordered_set<uint64_t> g_liveFailed;             // entity ids that did not come
+static DWORD g_liveLast; static int g_liveMade;
+// A copy made from a block we loaded ourselves has no owner: 23 s later the handle collector (sub_A0B150, the handle
+// ring at +100 of 0x04DD5FA0: object vt[7], then the delete queue sub_A29D90 on the loader thread) frees it, measured
+// 2026-12-18 with a logging vtable (slot 0 from 0x00A29E24). Holding one reference on its own handle cell (entity +0xC8,
+// refcount in the low 24 bits of cell[2], as CreateReference 0x00A0BE50 adds) keeps it.
+static bool KeepAlive(void* e) {
+    __try { int* hc = *(int**)((uintptr_t)e + 0xC8); if (!hc || (void*)(uintptr_t)hc[0] != e) { Log("keep: %p handle cell %p does not point back (%08X)", e, hc, hc ? hc[0] : 0); return false; }
+        InterlockedExchangeAdd((volatile LONG*)&hc[2], 1); return true; } __except (1) { return false; }
+}
+static int SafeOpenForge(const char* fn) { __try { return ((int(__cdecl*)(const char*, int, int, int))0x00A421A0)(fn, 1, 0, 0); } __except (ExAt(GetExceptionInformation())) { return -1; } }
+static void* SafeInstantiate(void* t) { __try { return Instantiate((uintptr_t)t); } __except (ExAt(GetExceptionInformation())) { return nullptr; } }
+static bool SafePoseAdd(void* w, void* e, const LibItem& li, float yaw, const float p[3]);
+static void* g_watchEnt; static DWORD g_watchAt;
+// Who destroys a live copy (debug, 2026-12-18): the copy gets its own vtable whose first slots log the caller chain.
+static volatile LONG g_vtHit[4]; static DWORD g_vtRet[4][10]; static void* g_vtOrig[4];
+#define VT_THUNK(N) static __declspec(naked) void VtThunk##N() { __asm { pushad } __asm { mov eax, [esp + 32] } __asm { mov g_vtRet[N * 40], eax } \
+    __asm { mov ebx, ebp } __asm { mov ecx, 0 } \
+    __asm { L##N: cmp ecx, 9 } __asm { jge D##N } __asm { cmp ebx, esp } __asm { jb D##N } __asm { mov edx, esp } __asm { add edx, 0x200000 } __asm { cmp ebx, edx } __asm { jae D##N } \
+    __asm { mov eax, [ebx + 4] } __asm { mov g_vtRet[N * 40 + 4 + ecx * 4], eax } __asm { mov ebx, [ebx] } __asm { inc ecx } __asm { jmp L##N } \
+    __asm { D##N: mov g_vtHit[N * 4], 1 } __asm { popad } __asm { jmp dword ptr [g_vtOrig + N * 4] } }
+VT_THUNK(0) VT_THUNK(1) VT_THUNK(2) VT_THUNK(3)
+static void WatchVtable(void* e) {
+    static void** copy; const uint32_t vt = *(uint32_t*)e; Log("watch: copy %p vtable %08X", e, vt);
+    if (!copy) { copy = (void**)VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); }
+    memcpy(copy, (void*)(uintptr_t)vt, 4 * 200);
+    void* th[4] = { (void*)&VtThunk0, (void*)&VtThunk1, (void*)&VtThunk2, (void*)&VtThunk3 };
+    for (int i = 0; i < 4; ++i) { g_vtOrig[i] = copy[i]; copy[i] = th[i]; }
+    *(void***)e = copy;
+}
+static void VtReport() { for (int i = 0; i < 4; ++i) if (InterlockedExchange(&g_vtHit[i], 0)) Log("watch: slot %d called from %08X | %08X %08X %08X %08X %08X %08X %08X %08X %08X", i, g_vtRet[i][0], g_vtRet[i][1], g_vtRet[i][2], g_vtRet[i][3], g_vtRet[i][4], g_vtRet[i][5], g_vtRet[i][6], g_vtRet[i][7], g_vtRet[i][8], g_vtRet[i][9]); }
+static void LoadCellIds() {
+    char f[MAX_PATH]; sprintf_s(f, "%scellids.txt", g_work); FILE* in = nullptr; if (fopen_s(&in, f, "r") || !in) { Log("live: cellids.txt missing - no live pieces"); return; }
+    char a[64], b[96], h[24]; while (fscanf_s(in, "%63s %95s %23s", a, (unsigned)sizeof a, b, (unsigned)sizeof b, h, (unsigned)sizeof h) == 3) g_cellIds[std::string(a) + "|" + b] = _strtoui64(h, nullptr, 16);
+    fclose(in); Log("live: %u cells known", (unsigned)g_cellIds.size());
+}
+static std::vector<DirectLoad*> g_dloads; static std::vector<std::string> g_forgeOpen;
+static void __cdecl DirectLoadCb(int status, int, int, int, int ctx) { DirectLoad* d = (DirectLoad*)(uintptr_t)ctx; InterlockedExchange(&d->status, status); InterlockedExchange(&d->done, 1); }
+// A catalog piece from any island: 0 not one (no cell known), 1 its block is loading, 2 ready, 3 it did not load, 5 not asked.
+// ask: start loading its block now. Call with g_loadL held (the watch thread queues loads too).
+static int LiveCell(uint64_t id, bool ask) {
+    auto ct = g_catById.find(id); if (ct == g_catById.end() || !ct->second.prop) return 0;
+    const std::string forge = ct->second.from.empty() ? "CaribbeanSea" : ct->second.from;
+    auto ci = g_cellIds.find(forge + "|" + ct->second.cell); if (ci == g_cellIds.end()) return 0;
+    const uint64_t cell = ci->second; int& st = g_cellState[cell];
+    if (st == 0 && ask) {
+        if (ObjById(cell)) st = 2;
+        else {
+            const std::string fn = "PC_" + forge; auto gi = g_groups.find(fn); int g;
+            if (gi != g_groups.end()) g = gi->second; else { g = SafeOpenForge(fn.c_str()); g_groups[fn] = g; Log("live: opened %s, group %d", fn.c_str(), g); }
+            if (g < 0) st = 3; else { DirectLoad* d = new DirectLoad{}; d->id = cell; d->group = g; g_dloads.push_back(d); st = 1; }
+        }
+    }
+    return st == 0 ? 5 : st;   // 5: known, not asked yet
+}
+static bool AskLoad(DirectLoad* d) { __try { ((int(__cdecl*)(int, int, int, uint32_t, uint32_t, void*, void*, void*, int, int, int))0x00A2A6C0)(0, d->group, -1, (uint32_t)d->id, (uint32_t)(d->id >> 32), &d->holder, (void*)&DirectLoadCb, d, 0, 0, 0); return true; } __except (ExAt(GetExceptionInformation())) { return false; } }
+static bool SafePoseAdd(void* w, void* e, const LibItem& li, float yaw, const float p[3]) { __try { Pose(e, li, yaw, p, false); AddTo(w, e); return true; } __except (ExAt(GetExceptionInformation())) { return false; } }
+static bool AskEngineLoad(LoadJob* j) { __try { ((void(__thiscall*)(void*, void*, void*))0x0074EEE0)(j->rec, j->arr, (void*)0x027F3F90); return true; } __except (ExAt(GetExceptionInformation())) { return false; } }
+static bool SafeSetAdd(void* w, void* e, const float* p) { __try { SetPos(e, p); AddTo(w, e); return true; } __except (ExAt(GetExceptionInformation())) { return false; } }
+static void LoadTick() {
+    if (!TryAcquireSRWLockExclusive(&g_loadL)) return;
+    for (auto& nm : g_forgeOpen) {
+        int g = SafeOpenForge(nm.c_str());
+        Log("openforge %s: group %d", nm.c_str(), g);
+    }
+    g_forgeOpen.clear();
+    for (size_t i = 0; i < g_dloads.size();) {
+        DirectLoad* d = g_dloads[i];
+        if (!d->fired) {
+            d->holder = 0x04DD5F8C; d->fired = true; d->at = GetTickCount();
+            ObjById(d->id);   // hard reference first: sub_A412C0 ends in sub_A54430, which drops what nothing holds (live: loaded, then gone)
+            if (AskLoad(d)) Log("loadin %d %llX: asked (thread %u)", d->group, d->id, GetCurrentThreadId());
+            else { Log("loadin %llX: exception %08X at %08X (read %08X)", d->id, g_exCode, g_exAt, g_exRead); if (g_cellState.count(d->id)) g_cellState[d->id] = 3; g_dloads.erase(g_dloads.begin() + i); continue; }
+        } else if (d->done) { void* o = ObjById(d->id); Log("loadin %llX: status %d after %u ms, object %p", d->id, d->status, GetTickCount() - d->at, o); if (g_cellState.count(d->id)) g_cellState[d->id] = o ? 2 : 3; g_dloads.erase(g_dloads.begin() + i); continue; }
+        else if (!d->warned && GetTickCount() - d->at > 30000) { Log("loadin %llX: no answer after 30 s", d->id); d->warned = true; }
+        ++i;
+    }
+    for (size_t i = 0; i < g_loads.size();) {
+        LoadJob* j = g_loads[i];
+        if (!j->fired) {
+            memset(j->rec, 0, 12); *(uint32_t*)(j->rec + 4) = 0x04DD5F8C; j->ids[0] = j->id;
+            *(uint64_t**)j->arr = j->ids; *(uint16_t*)(j->arr + 4) = 1; *(uint16_t*)(j->arr + 6) = 1;
+            if (AskEngineLoad(j)) { j->fired = true; j->at = GetTickCount(); Log("loadid %llX: asked, busy %d count %u", j->id, j->rec[0], *(uint32_t*)(j->rec + 8)); }
+            else { Log("loadid %llX: exception %08X at %08X (read %08X)", j->id, g_exCode, g_exAt, g_exRead); g_loads.erase(g_loads.begin() + i); continue; }   // leaks j on purpose
+        } else if (!j->rec[0]) { Log("loadid %llX: done after %u ms, object %p", j->id, GetTickCount() - j->at, ObjById(j->id)); g_loads.erase(g_loads.begin() + i); continue; }
+        else if (!j->warned && GetTickCount() - j->at > 30000) { Log("loadid %llX: still busy after 30 s (kept alive)", j->id); j->warned = true; }
+        ++i;
+    }
+    if ((g_ed.libBuilt || g_booted) && !g_cellIds.empty() && GetTickCount() - g_liveLast > 250) { g_liveLast = GetTickCount();
+        void* w = ((void*(__cdecl*)())0x54D4D0)(); int asked = 0;
+        for (int k = 0; k < g_ed.nPlaced && w; ++k) {
+            PlacedRec& r = g_ed.placed[k]; if (r.ent || (r.baked && !g_liveOnly.count(r.id)) || !r.id || g_liveFailed.count(r.id)) continue;
+            int st = LiveCell(r.id, false); if (st == 0) continue;
+            if (st == 5) { if (asked >= 2) continue; ++asked; st = LiveCell(r.id, true); }
+            if (st == 3) { g_liveFailed.insert(r.id); Log("live: %s - its block did not load", r.label.c_str()); continue; }
+            if (st != 2) continue;
+            void* t = ObjById(r.id); if (!t) { g_liveFailed.insert(r.id); Log("live: %s (%llX) not in its block", r.label.c_str(), r.id); continue; }
+            void* e = SafeInstantiate(t);
+            if (!e) { g_liveFailed.insert(r.id); Log("live: %s - no copy", r.label.c_str()); continue; }
+            LibItem li{}; static const float I[12] = { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 }; memcpy(li.rows, I, sizeof I); float yaw = r.yaw;
+            if (r.tilted) { memcpy(li.rows, r.rot, sizeof r.rot); yaw = 0; }
+            if (SafePoseAdd(w, e, li, yaw, r.p)) { KeepAlive(e); r.ent = e; ++g_liveMade; Log("live: %s in from its island (%d so far)", r.label.c_str(), g_liveMade); } else { Log("live: %s - add failed %08X at %08X", r.label.c_str(), g_exCode, g_exAt); g_liveFailed.insert(r.id); }
+        }
+    }
+    for (uint64_t id : g_spawnIds) {
+        void* o = ObjById(id);
+        Log("spawnid %llX: object %p", id, o);
+        if (!o) continue;
+        void* w = ((void*(__cdecl*)())0x54D4D0)(); void* e = nullptr;
+        e = SafeInstantiate(o);
+        if (!e) { Log("spawnid %llX: no copy", id); continue; }
+        float at[3] = { g_cursor.p[0], g_cursor.p[1], g_cursor.p[2] };
+        { const float* pp = at; LibItem li{}; (void)li; if (SafeSetAdd(w, e, pp)) Log("spawnid %llX: copy %p added at %.1f %.1f %.1f", id, e, at[0], at[1], at[2]); else Log("spawnid: add exception %08X", g_exCode); }
+    }
+    g_spawnIds.clear();
+    ReleaseSRWLockExclusive(&g_loadL);
+}
+static void NavQTick() { if (!TryAcquireSRWLockExclusive(&g_navQL)) return; for (auto& q : g_navQ) Log("navq %.2f %.2f %.2f -> %s", q[0], q[1], q[2], OnNav(q.data()) ? "walking ground" : "none"); g_navQ.clear(); ReleaseSRWLockExclusive(&g_navQL); }
+static bool NavLine(const float a[3], const float b[3]) {
+    void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!w) return false;
+    void* nav = ((void*(__cdecl*)(void*))0x45DD20)(w); if (!nav) return false;
+    alignas(16) float A[4] = { a[0], a[1], a[2], 0 }, B[4] = { b[0], b[1], b[2], 0 }; uint32_t err[3] = {};
+    return (unsigned char)((char(__thiscall*)(void*, int, void*, void*, void*, void*, void*, int, float, int, int))0x47EA80)(nav, 0, A, B, nullptr, nullptr, err, 0, 0.5f, 0, 0) == 0;
+}
+static bool Walker(const PlacedRec& r) {   // a soldier of a patrol: his source walks a route the copy can take over
+    for (auto& l : g_ed.lib[kTabPeople]) if (l.id == r.id) return l.kind == "guard" && l.name.find("patrol") != std::string::npos;
+    return false;
+}
+static bool CopyToHand(const std::string& label, uint64_t id, float yaw) {
+    for (int pass = 0; pass < 2; ++pass)
+        for (int t = 0; t < kTabs; ++t)
+            for (size_t i = 0; i < g_ed.lib[t].size(); ++i) {
+                const LibItem& l = g_ed.lib[t][i];
+                if (l.kind == "brush" || l.kind == "ground" || l.kind == "surface" || l.kind == "weather" || l.kind == "time" || l.kind == "name" || l.kind == "start" || l.kind == "goal" || l.kind == "set" || l.kind == "road" || l.kind == "fog" || l.kind == "air" || l.kind == "edge" || l.kind == "share" || l.kind == "load") continue;
+                if (pass == 0 ? l.name == label : (id && l.id == id)) {
+                    g_jumpTab = t; g_jumpItem = (int)i; g_ed.yaw = yaw; g_sel = {};
+                    Log("copy: %s -> tab %d item %d, turn %.0f", label.c_str(), t, (int)i, yaw * 57.2958f);
+                    Toast(false, "Copied %s - A puts copies down, the sticks take it anywhere", l.name.c_str());
+                    return true;
+                }
+            }
+    Log("copy: %s (%llX) is not in the library", label.c_str(), (unsigned long long)id);
+    Toast(true, "%s can't be copied yet (it is not in the library)", label.c_str());
+    return false;
+}
+static void EditPlaced(const Pad* p, uint16_t b, uint16_t down) {
+    const int pi = g_sel.pi; if (pi < 0 || pi >= g_ed.nPlaced) { g_sel = {}; return; }
+    PlacedRec& r = g_ed.placed[pi]; void* e = g_sel.ent;
+    if ((down & 0x8000) && (b & 0x0200) && (!g_gather.empty() || !g_gatherObj.empty())) {   // RB + Y with pieces gathered: they become a set, this piece its middle
+        if (!r.serial) r.serial = ++g_serial;
+        if (!Gathered(r)) g_gather.push_back(r.serial);
+        const float o[3] = { r.p[0], r.p[1], r.p[2] }; MakeSetAt(o, r.yaw); return;
+    }
+    if ((down & 0x8000) && (b & 0x0200)) { CopyToHand(r.label, r.id, r.yaw); return; }   // RB + Y: copy
+    if ((down & 0x4000) && (b & 0x0200) && !Walker(r)) {   // RB + X: gather this piece for a set (again: let it go)
+        if (!r.serial) r.serial = ++g_serial;
+        auto it = std::find(g_gather.begin(), g_gather.end(), r.serial);
+        if (it != g_gather.end()) { g_gather.erase(it); Toast(false, "Let go of %s  (%u gathered)", r.label.c_str(), (unsigned)g_gather.size()); }
+        else { g_gather.push_back(r.serial); Toast(false, "Gathered %s  (%u) - select more with RB + A, RB + Y makes the set", r.label.c_str(), (unsigned)(g_gather.size() + g_gatherObj.size())); }
+        g_sel = {}; return;
+    }
+    if ((down & (0x4000 | 0x0080)) && (b & 0x0200)) {   // RB + X: a stop of his walk at the cursor; RB + RS: no walk of his own
+        if (!Walker(r)) { Toast(true, "Only soldiers of a patrol walk a route (pick one marked patrol)"); return; }
+        if ((down & 0x4000) && !g_cursor.ok) { Toast(true, "Aim at the ground to put a stop there"); return; }
+        PushPUndo(pi, e);
+        bool round = false; auto v = RouteStops(r.route, &round);
+        auto near2 = [&](const float* a, const float* q) { const float dx = a[0] - q[0], dy = a[1] - q[1]; return dx * dx + dy * dy < 4.0f; };
+        if (down & 0x0080) { v.clear(); round = false; Toast(false, "%s walks his own way again", r.label.c_str()); }
+        else if (!(v.size() >= 3 && near2(v.front().p, g_cursor.p)) && !(!v.empty() && near2(v.back().p, g_cursor.p)) && !OnNav(g_cursor.p)) { Toast(true, "People can't walk there (no walking ground for them) - try nearer the old paths"); Log("route: %.1f %.1f %.1f is off the walking ground", g_cursor.p[0], g_cursor.p[1], g_cursor.p[2]); return; }
+        else if (!v.empty() && !near2(v.back().p, g_cursor.p) && !(v.size() >= 3 && near2(v.front().p, g_cursor.p)) && !NavLine(v.back().p, g_cursor.p)) { Toast(true, "He can't walk straight there from the last stop - put a stop in between"); Log("route: no straight walk to %.1f %.1f", g_cursor.p[0], g_cursor.p[1]); return; }
+        else if (v.empty()) {
+            if (!OnNav(r.p)) { Toast(true, "Move him onto walking ground first (A) - where he stands, people never come"); return; }
+            if (!NavLine(r.p, g_cursor.p)) { Toast(true, "He can't walk straight there - pick a nearer stop"); return; }
+            v.push_back({ { r.p[0], r.p[1], r.p[2] }, 0 }); v.push_back({ { g_cursor.p[0], g_cursor.p[1], g_cursor.p[2] }, 0 }); Toast(false, "Walk: 2 stops  (RB + X again: more; on a stop: wait there)"); }
+        else if (near2(v.back().p, g_cursor.p)) { static const float W[] = { 0, 5, 10, 20 }; int w = 0; while (w < 4 && W[w] != v.back().wait) ++w; v.back().wait = W[(w + 1) % 4]; Toast(false, "He waits %.0f s at this stop", v.back().wait); }
+        else if (v.size() >= 3 && near2(v.front().p, g_cursor.p)) { round = !round; Toast(false, round ? "He walks round and round" : "He walks back the way he came"); }
+        else if (v.size() >= 24) { Toast(true, "A walk has 24 stops at most"); }
+        else { v.push_back({ { g_cursor.p[0], g_cursor.p[1], g_cursor.p[2] }, 0 }); Toast(false, "Walk: %u stops", (unsigned)v.size()); }
+        r.route = RouteText(v, round);
+        auto lines = PlacedLines(); const int li = PipeLine(lines, pi); if (li >= 0) { lines[li] = WithField(lines[li], "r:", r.route); WritePlacedLines(lines); }
+        Log("route: piece %d (%s) %u stops, %s", pi, r.label.c_str(), (unsigned)v.size(), round ? "round" : "back");
+        return;
+    }
+    if ((down & 0x2000) && !(b & 0x0200)) { Log("select: done"); Toast(false, "Done with %s", r.label.c_str()); g_sel = {}; return; }   // B: done with it
+    static bool raising; const bool rz = p && (b & 0x0200) && (p->rt || p->lt);
+    const LibItem* lk = e ? nullptr : LibFor(r.label, r.id);
+    float ta = 0; const int tax = (e || (lk && (lk->kind == "prop" || lk->kind == "thing" || lk->kind.empty()))) ? TiltPress(b, down, ta) : -1; float R[9]; bool tilted = false;
+    if (((down & (0x1000 | 0x4000 | 0x8000 | 0x0080 | 0x2000)) && !((down & 0x1000) && !g_cursor.ok)) || (rz && !raising) || tax >= 0) PushPUndo(pi, e);
+    raising = rz;
+    bool changed = false; float dyaw = 0; int detail = -1;
+    if (tax >= 0) { const float c = cosf(r.yaw), s = sinf(r.yaw); const float ax[3] = { tax == 0 ? c : -s, tax == 0 ? s : c, 0 }; RotAbout(R, ax, ta); tilted = changed = true; }
+    if (down & 0x1000) { if (g_cursor.ok) { memcpy(r.p, g_cursor.p, 12); changed = true; Log("select: placed piece %d moved to %.2f %.2f %.2f", pi, r.p[0], r.p[1], r.p[2]); } else Toast(true, "Aim at the ground to move it there"); }
+    if (down & 0xC000) { const float st = (b & 0x0100) ? 0.01745f : 0.2618f; dyaw = (down & 0x4000) ? -st : st; r.yaw += dyaw; changed = true; }
+    if (rz) { r.p[2] += ((p->rt - p->lt) / 255.0f) * 3.0f * g_dt; changed = true; }
+    if (down & 0x0080) {   // RS: its detail
+        auto v = PlacedLines(); const int li = PipeLine(v, pi); int d = 0; size_t q = li >= 0 ? v[li].find("|l:") : std::string::npos;
+        if (q != std::string::npos) { d = (atoi(v[li].c_str() + q + 3) + 1) % kDetails; detail = d; changed = true; Toast(false, "Detail of %s: %s", r.label.c_str(), kDetailNames[d]); }
+        else Toast(true, "%s has no detail setting", r.label.c_str());
+    }
+    if ((down & 0x2000) && (b & 0x0200)) {   // RB + B: delete
+        auto v = PlacedLines(); const int li = PipeLine(v, pi); if (li >= 0) v.erase(v.begin() + li); WritePlacedLines(v);
+        if (e) { if (r.ent) RemoveEnt(r.ent); else { const float at[3] = { r.p[0], r.p[1], r.p[2] - 500.0f }; SetPos(e, at); } }
+        if (r.ent) g_pundo.back().ent = nullptr;   // a live copy is gone for good: undo brings it back as a marker
+        g_pundo.back().del = true; if (r.baked) BumpPlacedSaved(-1);
+        const std::string nm = r.label;
+        for (int i = pi; i + 1 < g_ed.nPlaced; ++i) g_ed.placed[i] = g_ed.placed[i + 1];
+        g_ed.placed[--g_ed.nPlaced] = PlacedRec{};
+        Log("select: placed piece %d deleted (%d placed)", pi, g_ed.nPlaced); Toast(false, "Deleted %s  (B undoes it)", nm.c_str()); g_sel = {}; return;
+    }
+    if (changed) {
+        if (e) {
+            float* m = (float*)((uintptr_t)e + 0x10); const float cs = cosf(dyaw), sn = sinf(dyaw);
+            for (int k = 0; k < 3; ++k) { float* row = m + 4 * k; const float x = row[0], y = row[1]; row[0] = cs * x - sn * y; row[1] = sn * x + cs * y; }
+            if (tilted) RotRows(m, R);
+            SetPos(e, r.p);
+        } else if (tilted || (dyaw != 0 && r.tilted)) {   // a marker: its rows for the silhouette
+            if (!r.tilted) { const float c = cosf(r.yaw - dyaw), sn = sinf(r.yaw - dyaw); const float q[9] = { c, sn, 0, -sn, c, 0, 0, 0, 1 }; memcpy(r.rot, q, sizeof q); r.tilted = true; }
+            float mm[12] = { r.rot[0], r.rot[1], r.rot[2], 0, r.rot[3], r.rot[4], r.rot[5], 0, r.rot[6], r.rot[7], r.rot[8], 0 };
+            if (dyaw != 0) { const float cs = cosf(dyaw), sn = sinf(dyaw); for (int k = 0; k < 3; ++k) { float* row = mm + 4 * k; const float x = row[0], y = row[1]; row[0] = cs * x - sn * y; row[1] = sn * x + cs * y; } }
+            if (tilted) RotRows(mm, R);
+            for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) r.rot[i * 3 + j] = mm[i * 4 + j];
+        }
+        auto v = PlacedLines(); const int li = PipeLine(v, pi); if (li >= 0) { v[li] = PlacedLineWith(v[li], r, dyaw, detail, tilted ? R : nullptr); WritePlacedLines(v); }
+    }
+}
+static void UndoPlacedEdit(void* w) {
+    PUndo u = g_pundo.back(); g_pundo.pop_back();
+    auto v = PlacedLines();
+    if (u.del) {
+        if (g_ed.nPlaced >= 4096) { Toast(true, "A map holds 4096 placed pieces at most"); return; }
+        const int at = u.idx < g_ed.nPlaced ? u.idx : g_ed.nPlaced;
+        for (int i = g_ed.nPlaced; i > at; --i) g_ed.placed[i] = g_ed.placed[i - 1];
+        g_ed.placed[at] = u.rec; g_ed.placed[at].ent = u.rec.ent && u.ent ? u.rec.ent : nullptr; ++g_ed.nPlaced;
+        const int li = PipeLine(v, at); if (li >= 0) v.insert(v.begin() + li, u.line); else v.push_back(u.line);
+        if (u.rec.baked) BumpPlacedSaved(+1);
+    } else {
+        int at = -1; for (int i = 0; i < g_ed.nPlaced; ++i) if (g_ed.placed[i].serial == u.rec.serial) { at = i; break; }
+        if (at >= 0) { void* keep = g_ed.placed[at].ent; g_ed.placed[at] = u.rec; g_ed.placed[at].ent = keep; const int li = PipeLine(v, at); if (li >= 0) v[li] = u.line; u.idx = at; }
+    }
+    WritePlacedLines(v);
+    if (u.ent) {   // still in the world? (its area can unload)
+        const uint32_t arr = Rd<uint32_t>((uintptr_t)w + 0x80), cnt = Rd<uint32_t>((uintptr_t)w + 0x84); bool there = false;
+        for (uint32_t i = 0; arr && i < cnt && i < 200000 && !there; ++i) { const uint32_t rec = Rd<uint32_t>(arr + 4 * i); if (rec && Rd<uint32_t>(rec) == (uint32_t)(uintptr_t)u.ent) there = true; }
+        if (there) { memcpy((void*)((uintptr_t)u.ent + 0x10), u.m, 48); const float at[3] = { u.m[12], u.m[13], u.m[14] }; SetPos(u.ent, at); }
+    }
+    g_sel = {};
+    Log("undo: placed piece %d %s", u.idx, u.del ? "brought back" : "back where it was"); Toast(false, u.del ? "Undone: deleting %s" : "Undone: change to %s", u.rec.label.c_str());
+}
+static void EditSelected(const Pad* p, uint16_t b, uint16_t down) {
+    void* e = g_sel.ent; float* m = (float*)((uintptr_t)e + 0x10);
+    {   // RB + X: gather this object of the map for a set (again: let it go); RB + Y with a gathering: the set, around this one
+        std::string catLabel; const uint64_t catId = CatalogIdFor(g_names[g_sel.id].name, catLabel); const bool cat = catId != 0;
+        const std::string nmS = cat ? catLabel : Pretty(g_names[g_sel.id].name); const uint64_t idS = cat ? catId : g_sel.id; const float yawS = atan2f(m[1], m[0]);
+        auto copyable = [&]() { return cat || LibFor(nmS, idS) != nullptr; };
+        auto it = std::find_if(g_gatherObj.begin(), g_gatherObj.end(), [&](const GatherObj& g) { return g.id == idS && fabsf(g.p[0] - m[12]) < 0.05f && fabsf(g.p[1] - m[13]) < 0.05f; });
+        if ((down & 0x4000) && (b & 0x0200)) {
+            if (it != g_gatherObj.end()) { g_gatherObj.erase(it); Toast(false, "Let go of %s  (%u gathered)", nmS.c_str(), (unsigned)(g_gather.size() + g_gatherObj.size())); }
+            else if (!copyable()) Toast(true, "%s can't be copied (not in the library)", nmS.c_str());
+            else { g_gatherObj.push_back({ idS, nmS, { m[12], m[13], m[14] }, yawS }); Toast(false, "Gathered %s  (%u) - select more with RB + A, RB + Y makes the set", nmS.c_str(), (unsigned)(g_gather.size() + g_gatherObj.size())); }
+            Log("gather: map object %llX %s as %llX%s (%u)", (unsigned long long)g_sel.id, nmS.c_str(), (unsigned long long)idS, cat ? " (catalog)" : " (live only)", (unsigned)g_gatherObj.size());
+            g_sel = {}; return;
+        }
+        if ((down & 0x8000) && (b & 0x0200) && (!g_gather.empty() || !g_gatherObj.empty())) {
+            if (it == g_gatherObj.end() && copyable()) g_gatherObj.push_back({ idS, nmS, { m[12], m[13], m[14] }, yawS });
+            const float o[3] = { m[12], m[13], m[14] }; MakeSetAt(o, yawS); return;
+        }
+    }
+    if ((down & 0x8000) && (b & 0x0200)) { CopyToHand(Pretty(g_names[g_sel.id].name), g_sel.id, atan2f(m[1], m[0])); return; }   // RB + Y: copy
+    if ((down & 0x2000) && !(b & 0x0200)) { Log("select: done"); Toast(false, "Done with %s", Pretty(g_names[g_sel.id].name).c_str()); g_sel = {}; return; }   // B: done with it
+    static bool raising; const bool rz = p && (b & 0x0200) && (p->rt || p->lt);
+    float ta = 0; const int tax = TiltPress(b, down, ta);
+    if (((down & (0x1000 | 0x4000 | 0x8000 | 0x0080 | 0x2000)) && !((down & 0x1000) && !g_cursor.ok)) || (rz && !raising) || tax >= 0) PushCUndo(g_sel.id, e);
+    raising = rz;
+    // Only an edit makes a change of it (selecting alone used to add a no-op "change" every time, which a save wrote as a move).
+    if (!((down & (0x1000 | 0xC000 | 0x0080 | 0x2000)) || rz || tax >= 0)) return;
+    Change& c = ChangeOf(g_sel.id, e); bool changed = false;
+    if (down & 0x1000) { const float at[3] = { g_cursor.p[0], g_cursor.p[1], g_cursor.p[2] }; if (g_cursor.ok) { SetPos(e, at); changed = true; Log("select: moved to %.2f %.2f %.2f", at[0], at[1], at[2]); } else Toast(true, "Aim at the ground to move it there"); }   // A: move here
+    if (tax >= 0) {   // LB + d-pad: tilt about its own right side or its forward line (level)
+        const float y = atan2f(m[1], m[0]), c = cosf(y), s = sinf(y); const float ax[3] = { tax == 0 ? c : -s, tax == 0 ? s : c, 0 };
+        float R[9]; RotAbout(R, ax, ta); RotRows(m, R); const float at[3] = { m[12], m[13], m[14] }; SetPos(e, at); changed = true;
+    }
+    if (down & 0xC000) {                                                                        // X / Y: turn 15 degrees (LB: 1)
+        const float st = (b & 0x0100) ? 0.01745f : 0.2618f, a = (down & 0x4000) ? -st : st, cs = cosf(a), sn = sinf(a);
+        for (int r = 0; r < 3; ++r) { float* row = m + 4 * r; const float x = row[0], y = row[1]; row[0] = cs * x - sn * y; row[1] = sn * x + cs * y; }
+        const float at[3] = { m[12], m[13], m[14] }; SetPos(e, at); changed = true;
+    }
+    if (rz) { const float at[3] = { m[12], m[13], m[14] + ((p->rt - p->lt) / 255.0f) * 3.0f * g_dt }; SetPos(e, at); changed = true; }
+    if (down & 0x0080) { c.detail = (c.detail + 1) % kDetails; changed = true; Toast(false, "Detail of %s: %s", Pretty(c.name).c_str(), kDetailNames[c.detail]); }   // RS: its detail
+    if ((down & 0x2000) && (b & 0x0200)) {                                                      // RB + B: delete (500 m down, as build-mod hides)
+        const float at[3] = { m[12], m[13], m[14] - 500.0f }; c.hidden = true; memcpy(c.m, m, 64); SetPos(e, at);
+        Toast(false, "Deleted %s  (B undoes it)", Pretty(c.name).c_str()); g_sel = {}; SaveChanges(); return;
+    }
+    if (changed) { memcpy(c.m, m, 64); SaveChanges(); }
+}
+static void EditorFrame(const Pad* p) {
+    void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!w) return;
+    ApplyWeather(w);
+    const bool first = !g_ed.libBuilt;
+    if (!g_ed.libBuilt) { { const int app = WorldId(w) == kOwnWorld ? 1 : 0; if (app != g_app) { UseApp(app); char f[MAX_PATH]; g_set = {}; g_set.hour = g_set.weather = g_set.fog = g_set.air = -1; sprintf_s(f, "%ssettings.txt", g_proj); ReadSettings(f, g_set); g_edge.clear(); g_edgeClosed = false; LoadEdge(); } }
+        if (g_names.empty()) LoadNames(); BuildLibrary(w); LoadLife(); LoadCatalog(); LoadChanges(); LoadSizes(); LoadBrushes(); LoadCellIds(); }   // once per session: pictures are keyed by position in the list
+    if (first) { g_ed.touring = true; g_ed.tourTab = kTabObjects; g_ed.tourItem = 0; g_ed.tourFrames = 0; }
+    // The game's HUD off while editing: the debug command "ToggleHud" (registered at 0x13D3C2B, handler sub_13A22A0)
+    // pushes HUD mode 14 with sub_133FD70(this = *0x4DE3788, 14) and pops it with sub_1345150(this, 14). UNVERIFIED live.
+    if (!g_ed.hudHidden) { void* hm = (void*)Rd<uint32_t>(0x4DE3788); if (hm) { ((void(__thiscall*)(void*, int))0x133FD70)(hm, 14); g_ed.hudHidden = true; Log("hud: hidden"); } }
+    if (g_openFresh) { g_openFresh = false; g_ed.prevButtons = 0xFFFF; }
+    const uint16_t b = p ? p->buttons : 0; uint16_t down = b & ~g_ed.prevButtons; g_ed.prevButtons = b;
+    if (g_imported && (down & ~0x0010)) { down &= 0x0010; Toast(true, "A shared map was opened - restart the game to edit it (START exits)"); }   // only START (exit) still works
+    int tab = g_view.tab, item = g_view.item;
+    bool jumped = false; if (g_jumpTab >= 0) { tab = g_jumpTab; item = g_jumpItem; g_jumpTab = -1; jumped = true; }
+    const bool lbHeld = (b & 0x0100) != 0;   // LB + d-pad tilts (the piece in hand or the selected one)
+    if ((down & 0x0001) && !lbHeld) { tab = (tab + kTabs - 1) % kTabs; jumped = false; }                 // d-pad up / down: tool tab
+    if ((down & 0x0002) && !lbHeld) { tab = (tab + 1) % kTabs; jumped = false; }
+    if (g_app == 0 && tab < kTabPlants) tab = (down & 0x0001) && !lbHeld ? kTabs - 1 : kTabPlants;   // the Map Editor has no ground tools
+    if (tab != g_view.tab && !jumped) item = 0;
+    // Photo tour on first open: show each library item for a moment so the panel can take its picture.
+    if (g_ed.touring) {
+        if (b & 0xF03F) { g_ed.touring = false; down = 0; tab = g_view.tab; item = g_view.item; Toast(false, "Picture tour skipped - pictures are taken as you browse"); }   // any button ends it, and does nothing else
+        else {
+            tab = g_ed.tourTab; item = g_ed.tourItem;
+            if (++g_ed.tourFrames >= 14) {
+                g_ed.tourFrames = 0;
+                if (++g_ed.tourItem >= (int)g_ed.lib[g_ed.tourTab].size() || !g_ed.lib[g_ed.tourTab][g_ed.tourItem].templ) {
+                    g_ed.tourItem = 0;
+                    static const int order[] = { kTabObjects, kTabPlants, kTabTerrain, kTabPaint }; int nx = -1;
+                    for (int o = 0; o < 3; ++o) if (order[o] == g_ed.tourTab) for (int q = o + 1; q < 4 && nx < 0; ++q) if (!g_ed.lib[order[q]].empty() && g_ed.lib[order[q]][0].templ) nx = order[q];
+                    if (nx >= 0) g_ed.tourTab = nx;
+                    else { g_ed.touring = false; tab = kTabObjects; item = 0; Log("tour: done"); }
+                }
+            }
+        }
+    }
+    // Select (RB + A): the map's own object nearest the cursor. While one is selected, A / B / X / Y / RS / RB + triggers act on it.
+    if (!g_ed.touring && (down & 0x1000) && (b & 0x0200) && g_cursor.ok) { SelectNear(w); down &= ~0x1000; }
+    {   // the selection's object can go away (its area unloads): checked twice a second
+        static int chk; if (g_sel.ent && g_sel.pi < 0 && ++chk >= 30) { chk = 0; if (EntOf(w, g_sel.id) != g_sel.ent) { g_sel = {}; Toast(true, "The selected object unloaded - select it again"); } }
+    }
+    if (g_sel.pi >= 0) { EditPlaced(p, b, down); down &= ~(0x1000 | 0x2000 | 0x4000 | 0x8000 | 0x0080); }
+    else if (g_sel.ent) { EditSelected(p, b, down); down &= ~(0x1000 | 0x2000 | 0x4000 | 0x8000 | 0x0080); }
+    int n = (int)g_ed.lib[tab].size();
+    if (n) {                                                            // left / right: library (held: repeats; with RB: next letter)
+        const uint16_t lr = (lbHeld || g_searching) ? 0 : (b & 0x000C); static int held = 0; held = lr ? held + 1 : 0;
+        const bool step = (down & 0x000C) || (held > 18 && held % 3 == 0);
+        const int dir = (lr & 0x0004) ? -1 : 1;
+        if (step && lr && (b & 0x0200)) {
+            // The live items from around the camera (unsorted) count as one group; the rest is sorted by name.
+            auto key = [&](int i) { const LibItem& l = g_ed.lib[tab][i]; return l.templ ? '\1' : (char)toupper((unsigned char)l.name[0]); };
+            const char c0 = key(item); int i = item;
+            for (int k = 0; k < n; ++k) { i = (i + dir + n) % n; if (key(i) != c0) break; }
+            if (dir < 0) { const char c1 = key(i); while (i > 0 && key(i - 1) == c1) --i; }
+            item = i;
+        } else if (step && lr) item = (item + dir + n) % n;
+    }
+    // RB + X: grid snapping off / 1 / 2 / 5 m (positions round to the grid; turns are always 15 degree steps)
+    static const int kSnaps[] = { 0, 1, 2, 5 }; static int snapAt = 0;
+    if ((down & 0x4000) && (b & 0x0200)) { snapAt = (snapAt + 1) % 4; if (kSnaps[snapAt]) Toast(false, "Snap to a %d m grid", kSnaps[snapAt]); else Toast(false, "Snap off"); }
+    else if (down & 0x4000) g_ed.yaw -= lbHeld ? 0.01745f : 0.2618f;    // X / Y: turn 15 degrees (LB: 1 degree)
+    if (!Selected()) { float ta = 0; const int tax = TiltPress(b, down, ta);   // LB + d-pad: tilt the piece in hand
+        if (tax == 0) g_tiltP += ta; else if (tax == 1) g_tiltR += ta;
+        if (tax >= 0) Toast(false, "Tilt %.0f\xC2\xB0 forward, %.0f\xC2\xB0 sideways  (RB + RS: straight again)", g_tiltP * 57.2958f, g_tiltR * 57.2958f); }
+    if ((down & 0x8000) && (b & 0x0200) && tab == kTabCaves) { g_chainOn = !g_chainOn; if (!g_chainOn) g_chain.ok = false; Toast(false, g_chainOn ? "Cave pieces join end to end" : "Cave pieces go anywhere"); }
+    else if (down & 0x8000) g_ed.yaw += lbHeld ? 0.01745f : 0.2618f;
+    g_view.snap = kSnaps[snapAt];
+    const bool brushing = n && item < n && (g_ed.lib[tab][item].kind == "brush" || g_ed.lib[tab][item].kind == "ground" || g_ed.lib[tab][item].kind == "surface");
+    g_sizing = false;   // the triggers always fly the camera up / down; with RB they change the thing in hand
+    if (p && (b & 0x0200) && !Selected() && brushing) { g_brushR += ((p->rt - p->lt) / 255.0f) * 9.0f * g_dt; if (g_brushR < 1) g_brushR = 1; if (g_brushR > 60) g_brushR = 60; }   // RB + triggers: brush size
+    else if (p && (b & 0x0200) && !Selected()) g_ed.lift += ((p->rt - p->lt) / 255.0f) * 3.0f * g_dt;   // RB + triggers: raise / lower
+    // Right stick click: detail of what is placed next (its own LOD levels in the saved map); with RB: reset turn and raise.
+    if ((down & 0x0080) && (b & 0x0200)) { g_ed.lift = 0; g_ed.yaw = 0; g_tiltP = g_tiltR = 0; Toast(false, "Turn, tilt and raise back to 0"); }
+    else if ((down & 0x0080) && !lbHeld && !g_searching) { g_ed.detail = (g_ed.detail + 1) % kDetails; Toast(false, "Detail of what you place next: %s", kDetailNames[g_ed.detail]); }
+    {   // search
+        static bool f3was; const bool f3 = (GetAsyncKeyState(VK_F3) & 0x8000) != 0; DWORD fg = 0; GetWindowThreadProcessId(GetForegroundWindow(), &fg);
+        const bool f3hit = f3 && !f3was && fg == GetCurrentProcessId(); f3was = f3;
+        if (!g_searching && !g_naming && !Selected() && (((down & 0x0080) && (b & 0x0100)) || f3hit)) {
+            g_searching = true; g_query.clear(); g_hits.clear(); g_hitAt = 0; down &= ~0x0080; Log("search: open");
+            if (g_typeCsOk) { EnterCriticalSection(&g_typeCs); g_typed[0] = 0; LeaveCriticalSection(&g_typeCs); }
+        } else if (g_searching) {
+            PollKeys();
+            char t[64] = ""; if (g_typeCsOk) { EnterCriticalSection(&g_typeCs); strcpy_s(t, g_typed); g_typed[0] = 0; LeaveCriticalSection(&g_typeCs); }
+            bool end = (down & (0x1000 | 0x2000)) != 0, changed = false;
+            for (char* c = t; *c && !end; ++c) { if (*c == '\n') end = true; else if (*c == '\b') { if (!g_query.empty()) { g_query.pop_back(); changed = true; } } else if (g_query.size() < 40) { g_query += *c; changed = true; } }
+            if (changed) {
+                g_hits.clear(); g_hitAt = 0; std::string q = g_query; for (auto& ch : q) ch = (char)tolower((unsigned char)ch);
+                if (!q.empty()) for (int T = 0; T < kTabs; ++T) for (int i = 0; i < (int)g_ed.lib[T].size(); ++i) {
+                    std::string nm = g_ed.lib[T][i].name; for (auto& ch : nm) ch = (char)tolower((unsigned char)ch);
+                    if (nm.find(q) != std::string::npos) g_hits.push_back({ T, i });
+                }
+                if (!g_hits.empty()) { tab = g_hits[0].first; item = g_hits[0].second; }
+                Log("search: '%s' %u found", g_query.c_str(), (unsigned)g_hits.size());
+            }
+            if (!g_hits.empty() && (down & 0x000C)) {
+                g_hitAt = (g_hitAt + ((down & 0x0004) ? -1 : 1) + (int)g_hits.size()) % (int)g_hits.size();
+                tab = g_hits[g_hitAt].first; item = g_hits[g_hitAt].second;
+            }
+            down &= ~(0x1000 | 0x2000 | 0x4000 | 0x8000 | 0x0080 | 0x000C);
+            if (end) { g_searching = false; Log("search: done ('%s', %u found)", g_query.c_str(), (unsigned)g_hits.size()); if (!g_query.empty()) Toast(false, g_hits.empty() ? "Nothing called \"%s\"" : "Search: %s", g_query.c_str()); }
+            n = (int)g_ed.lib[tab].size();
+        }
+    }
+    if (g_find[0]) {
+        EnterCriticalSection(&g_viewCs);
+        bool got = false;   // this tab first, then the others (the tab changes to the one it is on)
+        for (int tt = 0; tt < kTabs && !got; ++tt) { const int T = (tab + tt) % kTabs;
+            for (int i = 0; i < (int)g_ed.lib[T].size(); ++i) if (g_ed.lib[T][i].name.find(g_find) != std::string::npos) { tab = T; item = i; got = true; Log("find: %s -> tab %d item %d %s", g_find, T, i, g_ed.lib[T][i].name.c_str()); break; } }
+        g_find[0] = 0; LeaveCriticalSection(&g_viewCs); n = (int)g_ed.lib[tab].size();
+    }
+    const LibItem* li = n ? &g_ed.lib[tab][item < n ? item : 0] : nullptr;
+    g_setPreview = li && li->kind == "set" && !Selected() ? (int)li->src[0] : -1;
+    const int want = li ? tab * 100000 + item : -1;
+    if (g_ed.ghost && g_ed.ghostItem != want) { RemoveEnt(g_ed.ghost); g_ed.ghost = nullptr; g_ed.ghostLive = false; g_ed.stable = 0; }
+    if (!g_ed.ghost && li && !li->templ && (li->kind == "prop" || li->kind == "thing") && g_ed.libBuilt) {   // a piece from another island: load its block, then show it in hand
+        static uint64_t failedFor; void* t = nullptr;
+        if (li->id != failedFor && TryAcquireSRWLockExclusive(&g_loadL)) {
+            const int st = LiveCell(li->id, true); if (st == 2) t = ObjById(li->id); else if (st == 3) failedFor = li->id;
+            ReleaseSRWLockExclusive(&g_loadL);
+        }
+        if (t) { void* e = SafeInstantiate(t); if (e) { LibItem gl = *li; static const float I[12] = { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 }; bool zero = true; for (float f : gl.rows) if (f != 0) zero = false; if (zero) memcpy(gl.rows, I, sizeof I);
+            if (SafePoseAdd(w, e, gl, g_ed.yaw, g_cursor.p)) { KeepAlive(e); g_ed.ghost = e; g_ed.ghostItem = want; g_ed.ghostLive = true; Log("preview: %s live from its island -> %08X", li->name.c_str(), (unsigned)(uintptr_t)e); } } else failedFor = li->id; }
+    }
+    if (!g_ed.ghost && li && li->templ) { g_ed.ghost = Instantiate(li->templ); if (g_ed.ghost) { AddTo(w, g_ed.ghost); g_ed.ghostItem = want; } Log("preview: %s -> %08X", li->name.c_str(), (unsigned)(uintptr_t)g_ed.ghost); }
+    float at[3] = { g_cursor.p[0], g_cursor.p[1], g_cursor.p[2] + g_ed.lift };
+    if (g_view.snap) { const float gs = (float)g_view.snap; at[0] = floorf(at[0] / gs + 0.5f) * gs; at[1] = floorf(at[1] / gs + 0.5f) * gs; }
+    const int sock = li && tab == kTabCaves ? (int)li->src[1] : 0;
+    g_view.chain = sock && g_chainOn && g_chain.ok; g_view.chainOn = g_chainOn;
+    if (g_view.chain) { float o[3], y; Chain nx; SocketPose(kSockets[sock - 1], g_chain, o, y, nx); memcpy(at, o, 12); g_ed.yaw = y; }
+    // While taking pictures the preview hangs 7 m in front of the camera, so it fills the picture.
+    if (g_ed.touring) for (int k = 0; k < 3; ++k) at[k] = g_cam.pos[k] + g_camFwd[k] * 7.0f;
+    if (g_ed.ghost && li && (g_cursor.ok || g_ed.touring)) {
+        if (g_ed.ghostLive) { LibItem gl{}; static const float I[12] = { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 }; memcpy(gl.rows, I, sizeof I); Pose(g_ed.ghost, gl, g_ed.yaw, at); }
+        else Pose(g_ed.ghost, *li, g_ed.yaw, at);
+        ++g_ed.stable;
+    } else g_ed.stable = 0;
+    if (g_naming) PollKeys();
+    {   // typing the map's name
+        char t[64] = ""; if (g_typeCsOk) { EnterCriticalSection(&g_typeCs); strcpy_s(t, g_typed); g_typed[0] = 0; LeaveCriticalSection(&g_typeCs); }
+        bool end = false;
+        if (g_naming) for (char* c = t; *c; ++c) { if (*c == '\n') { end = true; break; } if (*c == '\b') { if (!g_title.empty()) g_title.pop_back(); } else if (g_title.size() < 40) g_title += *c; }
+        if (g_naming && ((down & 0x2000) || tab != kTabWeather)) { end = true; down &= ~0x2000; }
+        if (g_naming && (down & 0x1000) && li && li->kind == "name") { end = true; down &= ~0x1000; }
+        else if (!g_naming && (down & 0x1000) && li && li->kind == "name") { g_naming = true; down &= ~0x1000; Log("name: typing"); }
+        if (end) { g_naming = false; while (!g_title.empty() && g_title.back() == ' ') g_title.pop_back(); KeepTitle(); Log("name: %s", g_title.c_str()); Toast(false, g_title.empty() ? "The map has no name yet" : "Map name: %s", g_title.c_str()); }
+        for (auto& l : g_ed.lib[kTabWeather]) if (l.kind == "name") { const std::string nl = NameLabel(); if (l.name != nl) { EnterCriticalSection(&g_viewCs); l.name = nl; LeaveCriticalSection(&g_viewCs); } }
+    }
+    // B on the Weather tab takes back the last weather or clock change first (it used to go past them to the placed pieces).
+    struct WUndo { MapSettings set; float hour; LONG hold; };
+    static std::vector<WUndo> wundo;
+    if ((down & 0x1000) && li && (li->kind == "weather" || li->kind == "time" || li->kind == "fog" || li->kind == "air")) { wundo.push_back({ g_set, *kGameHour, g_holdHour }); if (wundo.size() > 64) wundo.erase(wundo.begin()); }
+    if ((down & 0x2000) && tab == kTabWeather && !g_naming && !(b & 0x0200) && !wundo.empty()) {
+        const WUndo u = wundo.back(); wundo.pop_back(); down &= ~0x2000;
+        const bool wx = u.set.weather != g_set.weather;
+        g_set = u.set; *kGameHour = u.hour; g_holdHour = u.hold;
+        g_air = g_set.air;
+        if (g_set.fog > 0) g_fogMul = g_set.fog / 1000.0f; else if (g_fogMul > 0) { g_fogMul = 0; FogReset(); }
+        if (wx && u.set.weather >= 0) { g_wantPreset = u.set.weather; ApplyWeather(w); }
+        KeepSettings(); Log("weather undo: weather %ld hour %.2f hold %ld", g_set.weather, u.hour, u.hold);
+        Toast(false, wx ? (u.set.weather >= 0 ? "Undone: weather back" : "Undone: weather back to the game's own (shows after the next load)") : "Undone: clock back");
+    }
+    g_edgeOn = li && li->kind == "edge";
+    if (g_edgeOn && !Selected()) {
+        if ((down & 0x2000) && (b & 0x0200)) { down &= ~0x2000; g_edge.clear(); g_edgeClosed = false; KeepEdge(); Toast(false, "Play area edge removed"); Log("edge: cleared"); }
+        else if (down & 0x2000) { down &= ~0x2000; if (g_edgeClosed) g_edgeClosed = false; else if (!g_edge.empty()) g_edge.pop_back(); KeepEdge(); Toast(false, g_edge.empty() ? "No play area edge" : "Corner taken back (%u left)", (unsigned)g_edge.size()); }
+        if (down & 0x1000) {
+            down &= ~0x1000;
+            if (!g_cursor.ok) Toast(true, "Aim at the ground for the edge");
+            else if (g_edgeClosed) Toast(true, "The edge is closed - B opens it again, RB + B removes it");
+            else if (g_edge.size() >= 3 && hypotf(at[0] - g_edge[0][0], at[1] - g_edge[0][1]) < 3.0f) { g_edgeClosed = true; KeepEdge(); Toast(false, "Play area closed: %u corners (it counts after a save)", (unsigned)g_edge.size()); Log("edge: closed, %u corners", (unsigned)g_edge.size()); }
+            else { g_edge.push_back({ at[0], at[1], at[2] }); KeepEdge(); Toast(false, g_edge.size() < 3 ? "Corner %u - A at the next corner" : "Corner %u - A at the first corner closes the edge", (unsigned)g_edge.size()); Log("edge: corner %.1f %.1f", at[0], at[1]); }
+        }
+    }
+    g_roadOn = li && li->kind == "road"; if (!g_roadOn) g_roadOk = false;
+    if ((down & 0x1000) && li && li->kind == "road" && !Selected()) {   // A: the next point of the road
+        if (!g_cursor.ok) Toast(true, "Aim at the ground for the road");
+        else if (!g_roadOk) { memcpy(g_roadP, at, 12); g_roadOk = true; Toast(false, "The road starts here - A at the next point lays it, A here again ends it"); }
+        else if (hypotf(at[0] - g_roadP[0], at[1] - g_roadP[1]) < 2.0f) { g_roadOk = false; Toast(false, "Road ended"); }
+        else {
+            const float len = hypotf(at[0] - g_roadP[0], at[1] - g_roadP[1]); const int st = ++g_stroke; const int sf = (int)li->src[0];
+            RoadLeg g{ { g_roadP[0], g_roadP[1], g_roadP[2] }, { at[0], at[1], at[2] }, sf, st };
+            AcquireSRWLockExclusive(&g_roadLock); g_roadQ.push_back(g); ReleaseSRWLockExclusive(&g_roadLock);
+            Log("road: %s %.1f m from %.1f %.1f %.1f to %.1f %.1f %.1f, stroke %d", li->name.c_str(), len, g_roadP[0], g_roadP[1], g_roadP[2], at[0], at[1], at[2], st);
+            memcpy(g_roadP, at, 12); Edited(); Toast(false, "Road laid, %.0f m  (B takes it back; A goes on)", len);
+        }
+    }
+    if ((down & 0x1000) && li && li->kind == "set") {   // A: the whole set around the cursor, one undo step
+        const int si = (int)li->src[0];
+        if (!g_cursor.ok) Toast(true, "Aim at the ground to place");
+        else if (si >= 0 && si < (int)g_sets.size()) {
+            const PieceSet& st = g_sets[si]; const int stroke = ++g_stroke; const float c = cosf(g_ed.yaw), sn = sinf(g_ed.yaw); int n = 0;
+            for (auto& m : st.parts) {
+                const LibItem* l = LibFor(m.label, m.id); if (!l) l = CatItem(m.id); if (!l) continue;
+                const float p[3] = { at[0] + m.d[0] * c - m.d[1] * sn, at[1] + m.d[0] * sn + m.d[1] * c, at[2] + m.d[2] };
+                const int before = g_ed.nPlaced; PlaceLib(w, *l, p, g_ed.yaw + m.dyaw, stroke); n += g_ed.nPlaced - before;
+            }
+            Log("set: %s put down, %d pieces at %.2f %.2f %.2f (%d placed)", st.name.c_str(), n, at[0], at[1], at[2], g_ed.nPlaced);
+            Toast(false, "Set %s: %d pieces  (B takes them all back)", st.name.c_str(), n);
+        }
+    }
+    if ((down & 0x1000) && li && li->kind == "goal") {   // A: a step of the map's quest
+        const int k = (int)li->src[0];
+        if (k == 1 && !g_cursor.ok) Toast(true, "Aim at the ground where Edward has to go");
+        else if (k <= 4 && g_qsteps.size() >= 12) Toast(true, "A quest has 12 steps at most here");
+        else if (k == 6 && g_qsteps.empty()) Toast(true, "The quest has no steps yet");
+        else {
+            g_qundo.push_back({ g_qsteps, g_qReward, ++g_stroke, g_qUid });
+            if ((k <= 4 && g_qsteps.empty()) || g_qUid < 0) { int u; do u = (int)((GetTickCount() * 2654435761u) >> 7) % 13 + 1; while (u == g_qUid); g_qUid = u; }   // a new quest: a new uid
+            if (k == 1) { QStep q{ 1, { at[0], at[1], at[2] }, 6 }; g_qsteps.push_back(q); }
+            else if (k == 2 || k == 3) { QStep q{ k, {}, 0 }; g_qsteps.push_back(q); }
+            else if (k == 4) { QStep q{ 4, {}, 30 }; g_qsteps.push_back(q); }
+            else if (k == 5) { static const int R[] = { 0, 250, 500, 1000, 2500, 5000 }; int i = 0; while (i < 6 && R[i] != g_qReward) ++i; g_qReward = R[(i + 1) % 6]; }
+            else g_qsteps.clear();
+            KeepQuest();
+            if (k == 5) Toast(false, "Reward at the end: %d reales", g_qReward);
+            else if (k == 6) Toast(false, "Quest cleared  (B brings it back)");
+            else Toast(false, "Step %u: %s", (unsigned)g_qsteps.size(), kQText[k]);
+            Log("quest: step kind %d, %u steps, reward %d", k, (unsigned)g_qsteps.size(), g_qReward);
+        }
+    }
+    if ((down & 0x1000) && li && li->kind == "share") {
+        std::string out; if (ShareExport(out)) Toast(false, "Saved a copy: MapCreator\\%s - send that file to a friend", out.c_str()); else Toast(true, "Could not write the map file");
+    }
+    if ((down & 0x1000) && li && li->kind == "load") {   // A twice within 5 s: this map is replaced (and backed up)
+        static std::string armed; static DWORD armedAt;
+        if (armed != li->look || GetTickCount() - armedAt > 5000) { armed = li->look; armedAt = GetTickCount(); Toast(true, "Press A again to open %s instead of this map (this map is backed up)", li->name.c_str() + 6); }
+        else { armed.clear(); if (ShareImport(li->look)) g_imported = true, Toast(false, "Opened %s - restart the game to edit it, then save to build it", li->name.c_str() + 6); else Toast(true, "That map file could not be read"); }
+    }
+    if ((down & 0x1000) && li && li->kind == "start") {   // A: Edward arrives here, facing the way the item is turned
+        if (!g_cursor.ok) Toast(true, "Aim at the ground to put Edward's arrival there");
+        else {
+            g_sundo.push_back({ g_startOk, { g_start[0], g_start[1], g_start[2] }, g_startYaw, ++g_stroke });
+            memcpy(g_start, at, 12); g_startYaw = g_ed.yaw; g_startOk = true; KeepStart();
+            Log("start: %.2f %.2f %.2f turn %.0f", g_start[0], g_start[1], g_start[2], g_startYaw * 57.2958f);
+            Toast(false, "Edward arrives here (after the next save)");
+        }
+    }
+    if ((down & 0x1000) && li && li->kind == "air") {   // A: the haze colour
+        g_air = (LONG)li->src[0]; g_set.air = g_air; KeepSettings(); Log("air: %s (%06lX)", li->name.c_str(), g_air); Toast(false, "%s  (stays with the map after a save)", li->name.c_str());
+    }
+    if ((down & 0x1000) && li && li->kind == "fog") {   // A: the map's fog
+        const float m = li->src[0];
+        if (m < 0) { g_fogMul = 0; g_set.fog = -1; FogReset(); }
+        else { g_fogMul = m; g_set.fog = (LONG)(m * 1000); }
+        KeepSettings(); Log("fog: %s (%.3f)", li->name.c_str(), m); Toast(false, "%s  (stays with the map after a save)", li->name.c_str());
+    }
+    if ((down & 0x1000) && li && li->kind == "weather") { g_wantPreset = (LONG)li->src[0]; ApplyWeather(w); g_set.weather = (LONG)li->src[0]; KeepSettings(); Toast(false, "%s", li->name.c_str()); }
+    else if ((down & 0x1000) && li && li->kind == "time") {                 // A on the Weather tab: set the clock now
+        const float h = li->src[0];
+        if (h >= 0) { *kGameHour = h; if (g_holdHour >= 0) g_holdHour = (LONG)(h * 100); }
+        else if (h == -2) g_holdHour = (LONG)(*kGameHour * 100);
+        else g_holdHour = -1;
+        Log("time: %s -> hour %.2f, hold %ld", li->name.c_str(), *kGameHour, g_holdHour);
+        Toast(false, h == -2 ? "The clock stays at this time" : h == -1 ? "The clock runs" : g_holdHour >= 0 ? "Time: %s (clock held)" : "Time: %s (clock runs on)", li->name.c_str());
+        if (h >= 0) g_set.hour = (LONG)(h * 100); else if (h == -2) { g_set.hold = 1; g_set.hour = g_holdHour; } else g_set.hold = 0;
+        KeepSettings();
+    }
+    const bool placeable = li && li->kind != "brush" && li->kind != "ground" && li->kind != "surface" && li->kind != "weather" && li->kind != "time" && li->kind != "name" && li->kind != "start" && li->kind != "goal" && li->kind != "set" && li->kind != "road" && li->kind != "fog" && li->kind != "air" && li->kind != "edge" && li->kind != "share" && li->kind != "load";
+    if ((down & 0x1000) && placeable && !g_cursor.ok) Toast(true, "Aim at the ground to place");
+    if ((down & 0x1000) && li && g_ed.nPlaced >= 4096 && (placeable || li->kind == "brush")) Toast(true, "A map holds 4096 placed pieces at most - undo some first");
+    if ((down & 0x1000) && li && li->kind != "weather" && li->kind != "time" && li->kind != "name" && li->kind != "start" && li->kind != "goal" && li->kind != "set" && li->kind != "road" && li->kind != "fog" && li->kind != "air" && li->kind != "edge" && li->kind != "share" && li->kind != "load" && !li->templ && g_cursor.ok && g_ed.nPlaced < 4096 && li->kind != "brush" && li->kind != "ground" && li->kind != "surface") {   // A on People / Ships / Quests: a marker
+        const float c = cosf(g_ed.yaw), sn = sinf(g_ed.yaw);
+        float m[16] = { c, sn, 0, 0, -sn, c, 0, 0, 0, 0, 1, 0, at[0], at[1], at[2], 1 };
+        if ((li->kind == "prop" || li->kind == "thing" || li->kind.empty()) && (g_tiltP != 0 || g_tiltR != 0)) {   // objects keep the tilt in hand
+            float R[9]; const float X[3] = { 1, 0, 0 }, Y[3] = { 0, 1, 0 }, Z[3] = { 0, 0, 1 };
+            m[0] = 1; m[1] = 0; m[4] = 0; m[5] = 1; RotAbout(R, Y, g_tiltR); RotRows(m, R); RotAbout(R, X, g_tiltP); RotRows(m, R); RotAbout(R, Z, g_ed.yaw); RotRows(m, R);
+        }
+        g_ed.placed[g_ed.nPlaced++] = { nullptr, { at[0], at[1], at[2] }, li->name, li->id, g_ed.yaw, ++g_stroke, sock };
+        if (fabsf(m[2]) > 0.01f || fabsf(m[6]) > 0.01f) { PlacedRec& nr = g_ed.placed[g_ed.nPlaced - 1]; nr.tilted = true; for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) nr.rot[i * 3 + j] = m[i * 4 + j]; }
+        if (sock) { Chain start{ true, { 0, 0, 0 }, 0 }; const Socket& k = kSockets[sock - 1];
+            // the entry, wherever the piece went: from it, the exit
+            const float cs = cosf(g_ed.yaw), sn = sinf(g_ed.yaw);
+            start.p[0] = at[0] + k.in[0] * cs - k.in[1] * sn; start.p[1] = at[1] + k.in[0] * sn + k.in[1] * cs; start.p[2] = at[2] + k.in[2]; start.yaw = g_ed.yaw + k.hin * 0.0174533f;
+            float o[3], y; SocketPose(k, start, o, y, g_chain); Log("cave: %s, next starts at %.2f %.2f %.2f heading %.0f", li->name.c_str(), g_chain.p[0], g_chain.p[1], g_chain.p[2], g_chain.yaw * 57.2958f); }
+        char f[MAX_PATH]; sprintf_s(f, "%splaced.txt", g_proj); FILE* o = nullptr;
+        if (!fopen_s(&o, f, "a") && o) {
+            fprintf(o, "%s|%llX|%.3f %.3f %.3f %.1f|", li->name.c_str(), (unsigned long long)li->id, at[0], at[1], at[2], g_ed.yaw * 57.2958f);
+            for (int k = 0; k < 16; ++k) fprintf(o, k ? " %.6g" : "%.6g", m[k]);
+            // quest items: |q:<uid>:<look> - the uid stays with the item for good (a save remembers found items by it)
+            if (li->kind == "quest") fprintf(o, "|%s||q:%u:%s\n", li->datafile.c_str(), g_maxQuid < 0x1FFF ? ++g_maxQuid : 1 + (unsigned)((GetTickCount() * 2654435761u) ^ (g_ed.nPlaced * 40503u)) % 0x1FFF, li->look.c_str());
+            else fprintf(o, "|%s|%s|f:%s|l:%d\n", li->datafile.c_str(), li->ship.c_str(), li->from.c_str(), g_ed.detail);
+            fclose(o);
+        }
+        Log("place: %s (marker) at %.2f %.2f %.2f (%d placed)", li->name.c_str(), at[0], at[1], at[2], g_ed.nPlaced); Edited();
+        if ((li->kind == "guard" || li->kind == "people") && !OnNav(at)) { Toast(true, "Nobody walks here (no walking ground) - he will not come. B undoes it"); Log("place: off the walking ground"); }
+    }
+    if ((down & 0x1000) && li && li->templ && g_cursor.ok && g_ed.nPlaced < 4096) {    // A: place a copy here
+        void* e = Instantiate(li->templ);
+        if (e) { Pose(e, *li, g_ed.yaw, at); AddTo(w, e); g_ed.placed[g_ed.nPlaced++] = { e, { at[0], at[1], at[2] }, li->name, 0, g_ed.yaw, ++g_stroke }; Edited(); }
+        else Toast(true, "Could not make a copy of %s", li->name.c_str());
+        Log("place: %s %08X at %.2f %.2f %.2f yaw %.0f (%d placed)", li->name.c_str(), (unsigned)(uintptr_t)e, at[0], at[1], at[2], g_ed.yaw * 57.2958f, g_ed.nPlaced);
+        // placed.txt: name|source id|x y z yaw|16 matrix floats (row vectors, translation last) - tools/packplaced.py turns
+        // these into build-mod "adds" (a copy of the source object with this matrix) for a data-only map mod.
+        char f[MAX_PATH]; sprintf_s(f, "%splaced.txt", g_proj); FILE* o = nullptr;
+        if (e && !fopen_s(&o, f, "a") && o) {
+            fprintf(o, "%s|%llX|%.3f %.3f %.3f %.1f|", li->name.c_str(), (unsigned long long)li->id, at[0], at[1], at[2], g_ed.yaw * 57.2958f);
+            const float* m = (const float*)((uintptr_t)e + 0x10);
+            for (int k = 0; k < 16; ++k) fprintf(o, k ? " %.6g" : "%.6g", m[k]);
+            fprintf(o, "|%s||l:%d\n", li->datafile.c_str(), g_ed.detail); fclose(o);
+        }
+    }
+    // ground brushes: the work is done on the render-camera thread (GroundTick), where rays are cast
+    // A stroke starts only on a free press of A (not RB + A, not while something is selected) and lasts while A is held.
+    const bool freeA = (down & 0x1000) && !Selected() && !(b & 0x0200) && !g_ed.touring;
+    static bool gStroke, pStroke; if (!(b & 0x1000)) gStroke = pStroke = false;
+    g_gKind = li && li->kind == "ground" ? 1 : li && li->kind == "surface" ? 2 : 0; g_gIndex = li ? (int)li->src[0] : 0;
+    if (g_gKind && freeA) { gStroke = true; InterlockedExchange(&g_gPressed, 1); }
+    g_gHeld = gStroke && g_gKind;
+    if (li && li->kind == "brush" && freeA && g_cursor.ok) { pStroke = true; ++g_stroke; Log("paint: %s stroke %d", li->name.c_str(), g_stroke); }
+    if (li && li->kind == "brush" && pStroke && g_cursor.ok) {    // hold A: paint
+        const int before = g_ed.nPlaced; PaintTick(g_brushes[(size_t)li->src[0]], g_ed.yaw, g_ed.detail); (void)before;
+    }
+    // Save: hold the left stick in for half a second (a click while flying does nothing).
+    static DWORD lsAt; static bool lsDone; const DWORD nowT = GetTickCount();
+    if ((b & 0x0040) && !g_imported) { if (!lsAt) lsAt = nowT; } else { lsAt = 0; lsDone = false; }
+    g_view.saveHold = lsAt && !lsDone ? (float)(nowT - lsAt) / 600.0f : 0.0f;
+    if (lsAt && !lsDone && nowT - lsAt >= 600 && g_saveState == 1) { lsDone = true; Toast(true, "Still saving the last time - wait for it"); }
+    if (lsAt && !lsDone && nowT - lsAt >= 600 && g_saveState != 1) {   // left stick held: save the map
+        lsDone = true;
+        // Tunnels carve the ground: every 2 m square under a tunnel piece's shape (its triangles seen from above)
+        // becomes a hole, so the ground does not fill the tunnel (a hill raised over it stops at the rock).
+        g_tunnelHoles.clear();
+        for (int i = 0; i < g_ed.nPlaced; ++i) {
+            const PlacedRec& r = g_ed.placed[i]; if (!r.sock) continue;
+            const std::vector<float>* sl = Silhouette(r.id); if (!sl) continue;
+            const float c = cosf(r.yaw), sn = sinf(r.yaw);
+            for (size_t t = 0; t + 9 <= sl->size(); t += 9) {
+                float q[3][2]; float zl = 1e9f, zh = -1e9f;
+                for (int k = 0; k < 3; ++k) { const float ox = (*sl)[t + k * 3], oy = (*sl)[t + k * 3 + 1], oz = (*sl)[t + k * 3 + 2]; q[k][0] = r.p[0] + ox * c - oy * sn; q[k][1] = r.p[1] + ox * sn + oy * c; zl = (std::min)(zl, r.p[2] + oz); zh = (std::max)(zh, r.p[2] + oz); }
+                const float x0 = (std::min)({ q[0][0], q[1][0], q[2][0] }), x1 = (std::max)({ q[0][0], q[1][0], q[2][0] });
+                const float y0 = (std::min)({ q[0][1], q[1][1], q[2][1] }), y1 = (std::max)({ q[0][1], q[1][1], q[2][1] });
+                for (int gx = (int)floorf(x0 / 2); gx <= (int)floorf(x1 / 2); ++gx) for (int gy = (int)floorf(y0 / 2); gy <= (int)floorf(y1 / 2); ++gy) {
+                    const float px = gx * 2.0f + 1, py = gy * 2.0f + 1;   // the square's middle inside the triangle?
+                    auto side = [&](int a, int b) { return (q[b][0] - q[a][0]) * (py - q[a][1]) - (q[b][1] - q[a][1]) * (px - q[a][0]); };
+                    const float d0 = side(0, 1), d1 = side(1, 2), d2 = side(2, 0);
+                    if ((d0 >= 0 && d1 >= 0 && d2 >= 0) || (d0 <= 0 && d1 <= 0 && d2 <= 0)) {
+                        auto in = g_tunnelHoles.emplace(std::make_pair(gx, gy), std::make_pair(zl, zh));
+                        if (!in.second) { in.first->second.first = (std::min)(in.first->second.first, zl); in.first->second.second = (std::max)(in.first->second.second, zh); }
+                    }
+                }
+            }
+        }
+        // Open ends: a socket with no other piece's socket within 1.5 m. The ground in front of it (10 m out, 8 m wide)
+        // is cut to the tunnel floor, so the way in stays open.
+        g_tunnelMouths.clear(); g_mouthDabs.clear();
+        struct End { float p[3], dx, dy; }; std::vector<End> ends;
+        for (int i = 0; i < g_ed.nPlaced; ++i) {
+            const PlacedRec& r = g_ed.placed[i]; if (!r.sock) continue;
+            const Socket& kk = kSockets[r.sock - 1]; const float cs = cosf(r.yaw), sn = sinf(r.yaw);
+            const float hi = r.yaw + kk.hin * 0.0174533f, ho = r.yaw + kk.hout * 0.0174533f;
+            ends.push_back({ { r.p[0] + kk.in[0] * cs - kk.in[1] * sn, r.p[1] + kk.in[0] * sn + kk.in[1] * cs, r.p[2] + kk.in[2] }, sinf(hi), -cosf(hi) });     // out of the piece
+            ends.push_back({ { r.p[0] + kk.out[0] * cs - kk.out[1] * sn, r.p[1] + kk.out[0] * sn + kk.out[1] * cs, r.p[2] + kk.out[2] }, -sinf(ho), cosf(ho) });
+        }
+        for (size_t a = 0; a < ends.size(); ++a) {
+            bool joined = false;
+            for (size_t b = 0; b < ends.size() && !joined; ++b) if (b != a && (a ^ 1) != b) joined = hypotf(ends[a].p[0] - ends[b].p[0], ends[a].p[1] - ends[b].p[1]) < 1.5f && fabsf(ends[a].p[2] - ends[b].p[2]) < 1.5f;
+            if (joined) continue;
+            const End& e = ends[a]; g_mouthDabs.push_back({ e.p[0] + e.dx * 3, e.p[1] + e.dy * 3 });
+            for (float u = -1; u <= 10; u += 1) for (float v = -4; v <= 4; v += 1) {
+                const int gx = (int)floorf((e.p[0] + e.dx * u - e.dy * v) / 2), gy = (int)floorf((e.p[1] + e.dy * u + e.dx * v) / 2);
+                if (!g_tunnelHoles.count({ gx, gy })) g_tunnelMouths[{ gx, gy }] = e.p[2];
+            }
+        }
+        g_snap.ground = g_ground; g_snap.changes = g_changes; g_snap.title = g_title; g_snap.startOk = g_startOk; memcpy(g_snap.start, g_start, 12); g_snap.startYaw = g_startYaw; g_snap.quest = g_qsteps; g_snap.reward = g_qReward; g_snap.uid = g_qUid < 0 ? 0 : g_qUid; g_snap.holes = g_tunnelHoles; g_snap.mouths = g_tunnelMouths;
+        g_snap.dabs = g_mouthDabs; g_snap.placed = g_ed.nPlaced; g_saveGen = g_editGen; g_saveWhy[0] = 0;
+        g_saveState = 1; CreateThread(nullptr, 0, SaveThread, nullptr, 0, nullptr);
+    }
+    if (down & 0x0010) {                                                // START: leave the editor where you are
+        g_swallow = 0x0010; InterlockedExchange(&g_cam.on, 0); Log("editor: closed (START)"); return;
+    }
+    if (down & 0x0020) {                                                // BACK: play-test - Edward goes to the cursor (if it is on the ground), editor off
+        // Entity::SetGlobalMatrixInternal sub_528200 thiscall(ent, matrix*, 1), as the AC4-SDK pilot teleport (live PASS
+        // 2026-11-15, there on the player frame; here on the frame function's thread - UNVERIFIED until this run).
+        void* pl = g_cursor.ok ? ((void*(__thiscall*)(void*))0x70E810)(w) : nullptr;
+        if (pl) {
+            alignas(16) float m[16]; memcpy(m, (void*)((uintptr_t)pl + 0x10), 64);
+            m[12] = g_cursor.p[0]; m[13] = g_cursor.p[1]; m[14] = g_cursor.p[2] + 0.05f;
+            ((int(__thiscall*)(void*, float*, int))0x528200)(pl, m, 1);
+            Log("play-test: Edward to %.2f %.2f %.2f", m[12], m[13], m[14]);
+        }
+        g_swallow = 0x0020; InterlockedExchange(&g_cam.on, 0);
+        return;
+    }
+    // Redo (RB + B): what the last undos took, newest last. A new placement or stroke clears it.
+    struct Redo { std::vector<GLine> ground; std::vector<PlacedRec> recs; std::vector<std::string> lines; };
+    static std::vector<Redo> redo;
+    if ((down & 0x1000) && !Selected() && !(b & 0x0200) && li && li->kind != "weather" && li->kind != "time" && li->kind != "name") redo.clear();
+    if ((down & 0x2000) && (b & 0x0200) && li && li->kind == "set" && !Selected()) {   // RB + B on a set's tile: throw the set away
+        const int si = (int)li->src[0];
+        if (si >= 0 && si < (int)g_sets.size()) { const std::string nm = g_sets[si].name; g_sets.erase(g_sets.begin() + si); KeepSets(); SetItems(); Log("set: %s thrown away", nm.c_str()); Toast(false, "Set %s thrown away (what it put down stays)", nm.c_str()); }
+        down &= ~0x2000;
+    }
+    if ((down & 0x2000) && (b & 0x0200)) {                              // RB + B: redo
+        down &= ~0x2000;
+        if (redo.empty()) Toast(true, "Nothing to redo");
+        else {
+            Redo r = redo.back(); redo.pop_back(); const int st = ++g_stroke;
+            if (!r.ground.empty()) { for (GLine k : r.ground) { k.stroke = st; g_ground.push_back(k); } SaveGround(); InterlockedExchange(&g_gReplay, 1); Toast(false, "Redone: a ground stroke"); }
+            else {
+                char f[MAX_PATH]; sprintf_s(f, "%splaced.txt", g_proj); FILE* o = nullptr;
+                if (!fopen_s(&o, f, "a") && o) { for (auto& l : r.lines) fputs(l.c_str(), o); fclose(o); }
+                for (PlacedRec rec : r.recs) if (g_ed.nPlaced < 4096) { rec.ent = nullptr; rec.baked = false; rec.stroke = st; g_ed.placed[g_ed.nPlaced++] = rec; }
+                Edited(); Toast(false, "Redone: %s%s", r.recs.empty() ? "" : r.recs[0].label.c_str(), r.recs.size() > 1 ? " and more" : "");
+            }
+        }
+    }
+    if (down & 0x2000) {                                                // B: undo the newest thing (a ground stroke, a placement or brush stroke, a change)
+        const int sg = g_ground.empty() ? -1 : g_ground.back().stroke, sp = g_ed.nPlaced ? g_ed.placed[g_ed.nPlaced - 1].stroke : -1, sc = g_cundo.empty() ? -1 : g_cundo.back().stroke;
+        const int sq = g_pundo.empty() ? -1 : g_pundo.back().stroke, ss0 = g_sundo.empty() ? -1 : g_sundo.back().stroke, sk = g_qundo.empty() ? -1 : g_qundo.back().stroke;
+        const int ss = ss0 > sk ? ss0 : sk;
+        if (sg < 0 && sp < 0 && sc < 0 && sq < 0 && ss < 0) Toast(true, "Nothing to undo");
+        else if (sk > sg && sk > sp && sk > sc && sk > sq && sk > ss0) {
+            const QUndo u = g_qundo.back(); g_qundo.pop_back(); g_qsteps = u.steps; g_qReward = u.reward; g_qUid = u.uid; KeepQuest();
+            Log("undo: quest back to %u steps, reward %d", (unsigned)g_qsteps.size(), g_qReward); Toast(false, "Undone: quest change (%u steps)", (unsigned)g_qsteps.size());
+        }
+        else if (ss > sg && ss > sp && ss > sc && ss > sq) {
+            const SUndo u = g_sundo.back(); g_sundo.pop_back(); g_startOk = u.ok; memcpy(g_start, u.p, 12); g_startYaw = u.yaw; KeepStart();
+            Log("undo: start back to %.2f %.2f %.2f", g_start[0], g_start[1], g_start[2]); Toast(false, "Undone: Edward's arrival point moved back");
+        }
+        else if (sq > sg && sq > sp && sq > sc) UndoPlacedEdit(w);
+        else if ((sg > sp ? (sg > sc ? sg : sc) : (sp > sc ? sp : sc)) <= g_sessionStroke && GetTickCount() - g_olderAsk > 3000) {
+            g_olderAsk = GetTickCount(); Toast(true, "That is older work from an earlier session - press B again to undo it");   // a second B within 3 s goes on
+        }
+        else if (sg >= sp && sg >= sc) {
+            const int st = g_ground.back().stroke; Redo r;
+            while (!g_ground.empty() && g_ground.back().stroke == st) { r.ground.insert(r.ground.begin(), g_ground.back()); g_ground.pop_back(); }
+            redo.push_back(r);
+            SaveGround(); InterlockedExchange(&g_gReplay, 1); Log("undo: ground stroke %d, %u touches left", st, (unsigned)g_ground.size()); Toast(false, "Undone: a ground stroke  (RB + B redoes it)");
+        } else if (sc >= sp) {
+            CUndo u = g_cundo.back(); g_cundo.pop_back(); void* e = EntOf(w, u.id); std::string nm = Pretty(g_names[u.id].name);
+            if (u.had) g_changes[u.id] = u.prev; else g_changes.erase(u.id);
+            if (e) { memcpy((void*)((uintptr_t)e + 0x10), u.prev.m, 48); const float at[3] = { u.prev.m[12], u.prev.m[13], u.prev.m[14] }; SetPos(e, at); }
+            if (g_sel.id == u.id && !e) g_sel = {};
+            SaveChanges(); Toast(false, e ? "Undone: change to %s" : "Undone: change to %s (shows when its area loads)", nm.c_str());
+        } else {
+            const int st = g_ed.placed[g_ed.nPlaced - 1].stroke; int k = 0; std::string what = g_ed.placed[g_ed.nPlaced - 1].label;
+            Redo rd;
+            while (g_ed.nPlaced && g_ed.placed[g_ed.nPlaced - 1].stroke == st) { PlacedRec& r = g_ed.placed[--g_ed.nPlaced]; rd.recs.insert(rd.recs.begin(), r); if (r.ent) RemoveEnt(r.ent); r = PlacedRec{}; ++k; }
+            g_chain.ok = false;
+            for (int i = g_ed.nPlaced - 1; i >= 0; --i) if (g_ed.placed[i].sock) {   // the chain goes back to the last tunnel piece
+                const PlacedRec& r = g_ed.placed[i]; const Socket& kk = kSockets[r.sock - 1]; const float cs = cosf(r.yaw), sn = sinf(r.yaw);
+                Chain st{ true, { r.p[0] + kk.in[0] * cs - kk.in[1] * sn, r.p[1] + kk.in[0] * sn + kk.in[1] * cs, r.p[2] + kk.in[2] }, r.yaw + kk.hin * 0.0174533f };
+                float o[3], y; SocketPose(kk, st, o, y, g_chain); break;
+            }
+            TrimPlaced(k); rd.lines = g_trimmed; redo.push_back(rd); Log("undo: %d removed, %d placed", k, g_ed.nPlaced);
+            if (k > 1) Toast(false, "Undone: %d pieces of %s  (RB + B redoes it)", k, what.c_str()); else Toast(false, "Undone: %s  (RB + B redoes it)", what.empty() ? "the last piece" : what.c_str());
+        }
+    }
+    EnterCriticalSection(&g_viewCs);
+    g_view.app = g_app == 1; g_view.open = true; g_view.tab = tab; g_view.item = n ? (item < n ? item : 0) : 0; g_view.nItems = n;
+    g_view.winFirst = g_view.item - kWin / 2 < 0 ? 0 : g_view.item - kWin / 2;
+    for (int i = g_view.winFirst; i < n && i < g_view.winFirst + kWin; ++i) {
+        const LibItem& l = g_ed.lib[tab][i]; const int j = i - g_view.winFirst;
+        strncpy_s(g_view.items[j], l.name.c_str(), _TRUNCATE); g_view.keys[j] = tab * 100000 + i; g_view.ids[j] = l.kind == "quest" && !l.look.empty() ? _strtoui64(l.look.c_str(), nullptr, 16) : l.id;   // a quest item's picture is of its look g_view.live[j] = l.templ != 0;
+        g_view.tileCol[j] = l.kind == "surface" ? kSurfaces[(int)l.src[0]].rgb | 0xFF000000u : 0;
+    }
+    g_view.previewKey = g_ed.ghost ? want : -1; g_view.stable = g_ed.stable; g_view.touring = g_ed.touring;
+    memcpy(g_view.cursor, at, 12); g_view.cursorOk = g_cursor.ok; g_view.placed = g_ed.nPlaced;
+    g_view.saveState = g_saveState; g_view.unsaved = g_editGen != g_savedGen; strcpy_s(g_view.saveWhy, g_saveWhy);
+    g_view.toastAge = g_toastAt ? (int)(GetTickCount() - g_toastAt) : 1 << 30; g_view.toastBad = g_toastBad; strcpy_s(g_view.toast, g_toast);
+    g_view.searching = g_searching; strncpy_s(g_view.query, g_query.c_str(), _TRUNCATE); g_view.nHits = (int)g_hits.size(); g_view.hitAt = g_hitAt;
+    g_view.naming = g_naming; g_view.hour = *kGameHour; g_view.hold = g_holdHour >= 0; g_view.weather = g_set.weather;
+    {   // the controls for what is in hand, for the legend
+        int nl = 0; auto L = [&](const char* g, const char* t) { if (nl < kLegend) { strcpy_s(g_view.legend[nl].g, g); strcpy_s(g_view.legend[nl].t, t); ++nl; } };
+        const bool brushL = li && li->kind == "brush", groundL = li && (li->kind == "ground" || li->kind == "surface"), weatherL = tab == kTabWeather;
+        if (g_ed.touring) L("A", "any button: skip the pictures");
+        else if (g_naming) { L("A", "Done"); L("B", "Done"); }
+        else if (g_searching) { L("LEFT", "Found before"); L("RIGHT", "Next found"); L("A", "Done"); L("B", "Done"); }
+        else if (g_sel.pi >= 0 && g_sel.pi < g_ed.nPlaced && Walker(g_ed.placed[g_sel.pi])) { L("A", "Move here"); L("X", "Turn"); L("RB", "+ X: walk to here"); L("RB", "+ RS: his own walk"); L("B", "Done"); L("RB", "+ Y: copy"); L("RB", "+ B: delete"); }
+        else if (Selected()) { L("A", "Move here"); L("X", "Turn -15\xC2\xB0"); L("Y", "Turn +15\xC2\xB0"); L("RB", "+ triggers: raise"); L("RS", "Detail"); L("B", "Done"); L("RB", "+ X: gather"); L("RB", g_gather.empty() && g_gatherObj.empty() ? "+ Y: copy" : "+ Y: make set"); L("RB", "+ B: delete"); L("LB", "+ X/Y: fine turn"); L("LB", "+ pad: tilt"); }
+        else if (weatherL) { L("A", li && li->kind == "name" ? "Type the name" : "Use"); L("B", "Undo"); L("LS", "hold: Save"); L("BACK", "Play here"); L("START", "Exit"); }
+        else if (brushL || groundL) { L("A", groundL ? "hold: Shape" : "hold: Paint"); L("B", "Undo stroke"); L("RB", "+ triggers: size"); if (brushL) { L("X", "Turn"); L("RS", "Detail"); } L("LB", "Fly fast"); L("LS", "hold: Save"); L("BACK", "Play here"); L("START", "Exit"); }
+        else if (li && li->kind == "edge") { L("A", g_edgeClosed ? "(closed)" : g_edge.size() >= 3 ? "Next corner / first: close" : "Next corner"); L("B", "Take back a corner"); L("RB", "+ B: remove the edge"); L("LB", "Fly fast"); L("LS", "hold: Save"); L("BACK", "Play here"); L("START", "Exit"); }
+        else if (li && li->kind == "road") { L("A", g_roadOk ? "Lay the road to here" : "Start a road"); L("B", "Undo"); L("LB", "Fly fast"); L("LS", "hold: Save"); L("BACK", "Play here"); L("START", "Exit"); }
+        else if (li && li->kind == "set") { L("A", "Put the set down"); L("B", "Undo"); L("X", "Turn -15\xC2\xB0"); L("Y", "Turn +15\xC2\xB0"); L("RB", "+ B: throw the set away"); L("LB", "Fly fast"); L("LS", "hold: Save"); L("BACK", "Play here"); L("START", "Exit"); }
+        else { L("A", "Place"); L("B", "Undo"); L("X", "Turn -15\xC2\xB0"); L("Y", "Turn +15\xC2\xB0"); L("RB", "+ triggers: raise"); L("RB", "+ X: snap"); L("RB", "+ A: select"); L("RB", "+ B: redo"); L("RS", "Detail"); L("LB", "Fly fast"); L("LB", "+ X/Y: fine turn"); L("LB", "+ pad: tilt"); L("LS", "hold: Save"); L("BACK", "Play here"); L("START", "Exit"); }
+        g_view.nLegend = nl;
+    }
+    // Markers: every People / Ships / Quests placement projected with the editor camera (fwd = local fwd axis, up = +Z
+    // local, vertical field of view from the render camera's fov argument).
+    g_view.nMarks = 0;
+    {
+        float lf[3] = { 0, 0, 0 }, lr[3] = { 0, 0, 0 }, lu[3] = { 0, 0, 1 }, F[3], R[3], U[3];
+        lf[g_cam.fwdAxis] = g_cam.fwdSign; lr[g_cam.fwdAxis == 0 ? 1 : 0] = 1;
+        QRot(g_camQ, lf, F); QRot(g_camQ, lr, R); QRot(g_camQ, lu, U);
+        const float t = tanf(g_camFov * 0.5f), t_ = t;
+        g_view.pv = false;
+        auto sz = li && !li->templ && !g_ed.ghostLive ? g_sizes.find(li->id) : g_sizes.end();
+        if (sz != g_sizes.end() && g_cursor.ok && !Selected()) {
+            const float c[3] = { at[0], at[1], at[2] + (sz->second.zmin + sz->second.zmax) * 0.5f };
+            const float d[3] = { c[0] - g_cam.pos[0], c[1] - g_cam.pos[1], c[2] - g_cam.pos[2] };
+            const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2];
+            if (z > 0.5f) {
+                g_view.pv = true; g_view.pvId = li->id; g_view.pvSize = 2 * sz->second.r / (z * t);
+                g_view.pvX = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t); g_view.pvY = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t);
+            }
+        }
+        // Gray silhouette of an item that is not loaded here: its triangles turned and raised like the placement will be,
+        // projected, shaded by how they face a light from above, drawn far to near.
+        g_view.nSil = 0;
+        struct T { float d; float xy[3][2]; unsigned col; };
+        static std::vector<T> tris; tris.clear();
+        // what is drawn: the preview (gray, see-through) and every placed piece that has no live object (tinted, solid)
+        struct Job { const std::vector<float>* sil; float at[3]; float rows[9]; unsigned rgb, alpha; size_t cap; };
+        auto yawRows = [](float y, float* o) { const float c = cosf(y), s = sinf(y); const float q[9] = { c, s, 0, -s, c, 0, 0, 0, 1 }; memcpy(o, q, sizeof q); };
+        std::vector<Job> jobs;
+        g_view.pvSil = false;
+        if (li && !li->templ && !g_ed.ghostLive && li->kind != "brush" && g_cursor.ok && !Selected()) if (auto* s0 = Silhouette(li->id)) {
+            Job jb{ s0, { at[0], at[1], at[2] }, {}, IM_COL32_(150, 150, 150), 165, 1500 }; yawRows(g_ed.yaw, jb.rows);
+            if ((li->kind == "prop" || li->kind == "thing" || li->kind.empty()) && (g_tiltP != 0 || g_tiltR != 0)) {
+                float m[12] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 }, R9[9]; const float X[3] = { 1, 0, 0 }, Y[3] = { 0, 1, 0 }, Z[3] = { 0, 0, 1 };
+                RotAbout(R9, Y, g_tiltR); RotRows(m, R9); RotAbout(R9, X, g_tiltP); RotRows(m, R9); RotAbout(R9, Z, g_ed.yaw); RotRows(m, R9);
+                for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) jb.rows[i * 3 + j] = m[i * 4 + j];
+            }
+            jobs.push_back(jb); g_view.pvSil = true; }
+        for (int i = 0; i < g_ed.nPlaced; ++i) {
+            const PlacedRec& r = g_ed.placed[i]; if (r.ent || !r.id || r.baked) continue;
+            const float dd = hypotf(r.p[0] - g_cam.pos[0], r.p[1] - g_cam.pos[1]); if (dd > 400) continue;
+            auto* s1 = Silhouette(r.id); if (!s1) continue;
+            auto cit = g_colors.find(r.id);
+            // Placed pieces are see-through, so the world under them stays readable, and fainter when ground known
+            // to the editor stands between them and the camera (the overlay has no depth: without this a piece
+            // behind a hill was drawn over the hill). Very big pieces (sea floor plates, r > 15 m) are fainter still.
+            auto szr = g_sizes.find(r.id); const float rad = szr != g_sizes.end() ? szr->second.r : 3.0f;
+            const float top[3] = { r.p[0], r.p[1], r.p[2] + (szr != g_sizes.end() ? szr->second.zmax : 1.0f) };
+            bool hidden = false;
+            for (int q = 1; q < 10 && !hidden; ++q) {
+                const float f = q / 10.0f, px = g_cam.pos[0] + (top[0] - g_cam.pos[0]) * f, py = g_cam.pos[1] + (top[1] - g_cam.pos[1]) * f, pz = g_cam.pos[2] + (top[2] - g_cam.pos[2]) * f;
+                if (hypotf(px - r.p[0], py - r.p[1]) < rad) break;
+                const float gz = SeenZ((int)floorf(px / 2 + 0.5f), (int)floorf(py / 2 + 0.5f)); if (!isnan(gz) && gz > pz + 0.5f) hidden = true;
+            }
+            const unsigned al = hidden ? 45 : rad > 15 ? 110 : 175;
+            Job jb{ s1, { r.p[0], r.p[1], r.p[2] }, {}, cit != g_colors.end() ? cit->second : IM_COL32_(150, 150, 150), al, (size_t)(dd < 30 ? 600 : dd < 80 ? 250 : 80) };
+            if (r.tilted) memcpy(jb.rows, r.rot, sizeof jb.rows); else yawRows(r.yaw, jb.rows);
+            jobs.push_back(jb);
+        }
+        for (const Job& jb : jobs) {
+            const std::vector<float>* sil = jb.sil; const float* at = jb.at;
+            const float* M = jb.rows;
+            const size_t n = sil->size() / 9;
+            for (size_t i = 0; i < n && i < jb.cap && tris.size() < kSilTris; ++i) {
+                const float* v = &(*sil)[i * 9]; T t; float wp[3][3]; bool ok = true; float dsum = 0;
+                for (int k = 0; k < 3 && ok; ++k) {
+                    const float ox = v[k * 3], oy = v[k * 3 + 1], oz = v[k * 3 + 2];
+                    for (int j = 0; j < 3; ++j) wp[k][j] = at[j] + ox * M[j] + oy * M[3 + j] + oz * M[6 + j];
+                    const float d[3] = { wp[k][0] - g_cam.pos[0], wp[k][1] - g_cam.pos[1], wp[k][2] - g_cam.pos[2] };
+                    const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2]; if (z < 0.5f) { ok = false; break; }
+                    t.xy[k][0] = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t_); t.xy[k][1] = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t_); dsum += z;
+                }
+                if (!ok) continue;
+                const float e1[3] = { wp[1][0] - wp[0][0], wp[1][1] - wp[0][1], wp[1][2] - wp[0][2] }, e2[3] = { wp[2][0] - wp[0][0], wp[2][1] - wp[0][1], wp[2][2] - wp[0][2] };
+                float nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0];
+                const float len = sqrtf(nx * nx + ny * ny + nz * nz); if (len < 1e-6f) continue;
+                const float lit = 0.45f + 0.75f * fabsf(nx * -0.35f + ny * 0.45f + nz * 0.82f) / len;
+                auto ch = [&](int sh) { const int v = (int)(((jb.rgb >> sh) & 255) * lit); return (unsigned)(v > 255 ? 255 : v); };
+                t.col = ch(0) | ch(8) << 8 | ch(16) << 16 | jb.alpha << 24; t.d = dsum; tris.push_back(t);
+            }
+        }
+        std::sort(tris.begin(), tris.end(), [](const T& a, const T& b) { return a.d > b.d; });
+        for (const T& t : tris) { memcpy(g_view.silXY[g_view.nSil * 3], t.xy, sizeof t.xy); g_view.silCol[g_view.nSil] = t.col; ++g_view.nSil; }
+        // brush circle on the ground round the cursor
+        g_view.nRing = 0; g_view.brushR = g_brushR; g_view.brushName[0] = 0;
+        const bool gb = li && (li->kind == "ground" || li->kind == "surface");
+        if (li && ((li->kind == "brush" && g_cursor.ok) || (gb && g_ringOk))) {
+            const float* rc = gb ? g_ringC : g_cursor.p;
+            strncpy_s(g_view.brushName, li->name.c_str(), _TRUNCATE);
+            for (int k = 0; k < kRing; ++k) {
+                const float a = 6.2832f * k / (kRing - 1);
+                const float wx = rc[0] + g_brushR * cosf(a), wy = rc[1] + g_brushR * sinf(a), wz0 = gb ? SeenZ((int)floorf(wx / 2 + 0.5f), (int)floorf(wy / 2 + 0.5f)) : NAN;
+                const float wp[3] = { wx, wy, (isnan(wz0) ? rc[2] : wz0) + 0.2f };
+                const float d[3] = { wp[0] - g_cam.pos[0], wp[1] - g_cam.pos[1], wp[2] - g_cam.pos[2] };
+                const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2]; if (z < 0.5f) { g_view.nRing = 0; break; }
+                g_view.ring[g_view.nRing][0] = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t_); g_view.ring[g_view.nRing][1] = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t_); ++g_view.nRing;
+            }
+        }
+        // the reshaped ground near the camera: a line along each 2 m side between two changed points
+        g_view.nLines = 0;
+        if (!g_gz.empty() || !g_gpaint.empty()) {
+            auto proj = [&](float x, float y, float zz, float out[2]) {
+                const float d[3] = { x - g_cam.pos[0], y - g_cam.pos[1], zz + 0.08f - g_cam.pos[2] };
+                const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2]; if (z < 0.5f) return false;
+                out[0] = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t_); out[1] = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t_); return true;
+            };
+            const int cx = (int)(g_cam.pos[0] / 2), cy = (int)(g_cam.pos[1] / 2), reach = 90;
+            for (auto it = g_gz.lower_bound({ cx - reach, INT_MIN }); it != g_gz.end() && it->first.first <= cx + reach && g_view.nLines < kLines - 2; ++it) {
+                const int x = it->first.first, y = it->first.second; if (y < cy - reach || y > cy + reach) continue;
+                const float z = it->second; auto bt = g_gbase.find({ x, y }); const float lift = bt != g_gbase.end() ? z - bt->second : NAN;
+                const unsigned col = isnan(lift) || lift > 0.3f ? (IM_COL32_(255, 232, 170) | 210u << 24) : lift < -0.3f ? (IM_COL32_(150, 200, 255) | 210u << 24) : (IM_COL32_(235, 235, 225) | 150u << 24);
+                float a[2]; if (!proj(x * 2.0f, y * 2.0f, z, a)) continue;
+                const int nb[2][2] = { { 1, 0 }, { 0, 1 } };
+                for (auto& q : nb) {
+                    auto jt = g_gz.find({ x + q[0], y + q[1] }); if (jt == g_gz.end()) continue;
+                    float c[2]; if (!proj((x + q[0]) * 2.0f, (y + q[1]) * 2.0f, jt->second, c)) continue;
+                    auto pt = g_gpaint.find({ x, y });
+                    memcpy(g_view.lines[g_view.nLines][0], a, 8); memcpy(g_view.lines[g_view.nLines][1], c, 8); g_view.lineCol[g_view.nLines++] = pt != g_gpaint.end() ? (kSurfaces[pt->second].rgb | 230u << 24) : col;
+                }
+            }
+            // surfaces on ground that keeps its shape: lines in the surface's colour
+            for (auto it = g_gpaint.lower_bound({ cx - reach, INT_MIN }); it != g_gpaint.end() && it->first.first <= cx + reach && g_view.nLines < kLines - 2; ++it) {
+                const int x = it->first.first, y = it->first.second; if (y < cy - reach || y > cy + reach || g_gz.count({ x, y })) continue;
+                const float z = SeenZ(x, y); if (isnan(z)) continue;
+                float a[2]; if (!proj(x * 2.0f, y * 2.0f, z, a)) continue;
+                const int nb[2][2] = { { 1, 0 }, { 0, 1 } };
+                for (auto& q : nb) {
+                    if (!g_gpaint.count({ x + q[0], y + q[1] })) continue;
+                    const float z2 = SeenZ(x + q[0], y + q[1]); if (isnan(z2)) continue;
+                    float c[2]; if (!proj((x + q[0]) * 2.0f, (y + q[1]) * 2.0f, z2, c)) continue;
+                    memcpy(g_view.lines[g_view.nLines][0], a, 8); memcpy(g_view.lines[g_view.nLines][1], c, 8); g_view.lineCol[g_view.nLines++] = kSurfaces[it->second].rgb | 200u << 24;
+                }
+            }
+        }
+        static std::vector<std::pair<float, int>> nearest; nearest.clear();
+        for (int i = 0; i < g_ed.nPlaced; ++i) {
+            const PlacedRec& r = g_ed.placed[i]; if (r.ent || r.baked || (r.id && g_sils.count(r.id) && !g_sils[r.id].empty())) continue;   // baked: the installed map shows it
+            const float d[3] = { r.p[0] - g_cam.pos[0], r.p[1] - g_cam.pos[1], r.p[2] - g_cam.pos[2] };
+            const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2]; if (z < 0.5f) continue;
+            nearest.push_back({ z, i });
+        }
+        if (nearest.size() > kMaxMarks - 1) { std::nth_element(nearest.begin(), nearest.begin() + (kMaxMarks - 1), nearest.end()); nearest.resize(kMaxMarks - 1); }
+        for (size_t i = 0; i < g_qsteps.size() && g_view.tab == kTabQuests; ++i) if (g_qsteps[i].kind == 1 && g_view.nMarks < kMaxMarks) {   // the quest's places
+            const float* qp = g_qsteps[i].p; const float d[3] = { qp[0] - g_cam.pos[0], qp[1] - g_cam.pos[1], qp[2] - g_cam.pos[2] };
+            const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2];
+            if (z > 0.5f) { Mark& mk = g_view.marks[g_view.nMarks++]; mk.nx = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t); mk.ny = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t); mk.dist = z; sprintf_s(mk.label, "Quest step %u: get here", (unsigned)i + 1); }
+        }
+        for (int i = 0; i < g_ed.nPlaced && g_view.nMarks < kMaxMarks; ++i) if (Gathered(g_ed.placed[i])) {   // pieces gathered for a set
+            const float* qp = g_ed.placed[i].p; const float d[3] = { qp[0] - g_cam.pos[0], qp[1] - g_cam.pos[1], qp[2] - g_cam.pos[2] };
+            const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2];
+            if (z > 0.5f) { Mark& mk = g_view.marks[g_view.nMarks++]; mk.nx = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t); mk.ny = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t); mk.dist = z; sprintf_s(mk.label, "In the set: %.30s", g_ed.placed[i].label.c_str()); }
+        }
+        for (auto& g : g_gatherObj) { if (g_view.nMarks >= kMaxMarks) break;
+            const float d[3] = { g.p[0] - g_cam.pos[0], g.p[1] - g_cam.pos[1], g.p[2] - g_cam.pos[2] }; const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2];
+            if (z > 0.5f) { Mark& mk = g_view.marks[g_view.nMarks++]; mk.nx = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t); mk.ny = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t); mk.dist = z; sprintf_s(mk.label, "In the set: %.30s", g.label.c_str()); }
+        }
+        if (g_setPreview >= 0 && g_setPreview < (int)g_sets.size() && g_cursor.ok) {   // where a set's pieces would go
+            const float c = cosf(g_ed.yaw), sn = sinf(g_ed.yaw);
+            for (auto& m : g_sets[g_setPreview].parts) { if (g_view.nMarks >= kMaxMarks) break;
+                const float qp[3] = { g_cursor.p[0] + m.d[0] * c - m.d[1] * sn, g_cursor.p[1] + m.d[0] * sn + m.d[1] * c, g_cursor.p[2] + m.d[2] };
+                const float d[3] = { qp[0] - g_cam.pos[0], qp[1] - g_cam.pos[1], qp[2] - g_cam.pos[2] }; const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2];
+                if (z > 0.5f) { Mark& mk = g_view.marks[g_view.nMarks++]; mk.nx = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t); mk.ny = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t); mk.dist = z; strncpy_s(mk.label, m.label.c_str(), _TRUNCATE); }
+            }
+        }
+        if (!g_edge.empty()) {   // the play area's edge: red-gold lines, and on to the cursor while it is in hand
+            auto pj = [&](const float* q, float o[2]) { const float d[3] = { q[0] - g_cam.pos[0], q[1] - g_cam.pos[1], q[2] + 1.0f - g_cam.pos[2] }; const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2]; if (z < 0.5f) return false; o[0] = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t); o[1] = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t); return true; };
+            std::vector<std::array<float, 3>> P(g_edge.begin(), g_edge.end());
+            if (g_edgeClosed) P.push_back(g_edge[0]); else if (g_edgeOn && g_cursor.ok) P.push_back({ g_cursor.p[0], g_cursor.p[1], g_cursor.p[2] });
+            for (size_t i = 0; i + 1 < P.size(); ++i)
+                for (int k = 0; k < 24 && g_view.nLines < kLines - 1; ++k) {
+                    float p0[3], p1[3], a[2], c[2];
+                    for (int j = 0; j < 3; ++j) { p0[j] = P[i][j] + (P[i + 1][j] - P[i][j]) * k / 24.0f; p1[j] = P[i][j] + (P[i + 1][j] - P[i][j]) * (k + 1) / 24.0f; }
+                    if (pj(p0, a) && pj(p1, c)) { memcpy(g_view.lines[g_view.nLines][0], a, 8); memcpy(g_view.lines[g_view.nLines][1], c, 8); g_view.lineCol[g_view.nLines++] = IM_COL32_(235, 110, 60) | 255u << 24; }
+                }
+            for (size_t i = 0; i < g_edge.size() && g_view.nMarks < kMaxMarks; ++i) {
+                const float d[3] = { g_edge[i][0] - g_cam.pos[0], g_edge[i][1] - g_cam.pos[1], g_edge[i][2] + 1.0f - g_cam.pos[2] }; const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2];
+                if (z > 0.5f) { Mark& mk = g_view.marks[g_view.nMarks++]; mk.nx = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t); mk.ny = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t); mk.dist = z; sprintf_s(mk.label, i ? "Edge %u" : "Edge 1 (A here closes)", (unsigned)i + 1); }
+            }
+        }
+        if (g_roadOn && g_roadOk && g_cursor.ok) {   // the road's next stretch, from its last point to the cursor
+            auto pj = [&](const float* q, float o[2]) { const float d[3] = { q[0] - g_cam.pos[0], q[1] - g_cam.pos[1], q[2] + 0.3f - g_cam.pos[2] }; const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2]; if (z < 0.5f) return false; o[0] = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t); o[1] = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t); return true; };
+            for (int side = -1; side <= 1; side += 2) {
+                const float dx = g_cursor.p[0] - g_roadP[0], dy = g_cursor.p[1] - g_roadP[1], l = hypotf(dx, dy) + 1e-3f, ox = -dy / l * 2.2f * side, oy = dx / l * 2.2f * side;
+                for (int k = 0; k < 16 && g_view.nLines < kLines - 1; ++k) {
+                    float p0[3], p1[3], a[2], c[2];
+                    for (int j = 0; j < 3; ++j) { p0[j] = g_roadP[j] + (g_cursor.p[j] - g_roadP[j]) * k / 16.0f; p1[j] = g_roadP[j] + (g_cursor.p[j] - g_roadP[j]) * (k + 1) / 16.0f; }
+                    p0[0] += ox; p0[1] += oy; p1[0] += ox; p1[1] += oy;
+                    if (pj(p0, a) && pj(p1, c)) { memcpy(g_view.lines[g_view.nLines][0], a, 8); memcpy(g_view.lines[g_view.nLines][1], c, 8); g_view.lineCol[g_view.nLines++] = IM_COL32_(255, 210, 63) | 255u << 24; }
+                }
+            }
+        }
+        if (g_startOk) {   // where Edward arrives
+            const float d[3] = { g_start[0] - g_cam.pos[0], g_start[1] - g_cam.pos[1], g_start[2] - g_cam.pos[2] };
+            const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2];
+            if (z > 0.5f) { Mark& mk = g_view.marks[g_view.nMarks++]; mk.nx = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t); mk.ny = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t); mk.dist = z; strcpy_s(mk.label, "Edward arrives here"); }
+        }
+        for (auto& nz : nearest) {
+            const PlacedRec& r = g_ed.placed[nz.second]; const float z = nz.first;
+            const float d[3] = { r.p[0] - g_cam.pos[0], r.p[1] - g_cam.pos[1], r.p[2] - g_cam.pos[2] };
+            const float x = d[0] * R[0] + d[1] * R[1] + d[2] * R[2], y = d[0] * U[0] + d[1] * U[1] + d[2] * U[2];
+            Mark& mk = g_view.marks[g_view.nMarks++]; mk.nx = x / (z * t); mk.ny = y / (z * t); mk.dist = z;
+            strncpy_s(mk.label, r.label.c_str(), _TRUNCATE);
+        }
+        // the walk of the selected patrol soldier: gold lines stop to stop, a mark per stop with its wait
+        if (g_sel.pi >= 0 && g_sel.pi < g_ed.nPlaced && !g_ed.placed[g_sel.pi].route.empty()) {
+            bool round = false; const auto v = RouteStops(g_ed.placed[g_sel.pi].route, &round);
+            auto pj = [&](const float* q, float o[2], float* dist) {
+                const float d[3] = { q[0] - g_cam.pos[0], q[1] - g_cam.pos[1], q[2] + 0.3f - g_cam.pos[2] };
+                const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2]; if (z < 0.5f) return false;
+                o[0] = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t); o[1] = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t); if (dist) *dist = z; return true;
+            };
+            for (size_t i = 0; i < v.size(); ++i) {
+                float a[2], c[2], z;
+                if (pj(v[i].p, a, &z) && g_view.nMarks < kMaxMarks) { Mark& mk = g_view.marks[g_view.nMarks++]; mk.nx = a[0]; mk.ny = a[1]; mk.dist = z; if (v[i].wait > 0) sprintf_s(mk.label, "Stop %u, waits %.0f s", (unsigned)i + 1, v[i].wait); else sprintf_s(mk.label, "Stop %u", (unsigned)i + 1); }
+                const size_t j = i + 1 < v.size() ? i + 1 : (round && v.size() > 2 ? 0 : SIZE_MAX); if (j == SIZE_MAX) continue;
+                // a straight line in 12 pieces, each on the way between the two stops
+                for (int s = 0; s < 12 && g_view.nLines < kLines - 1; ++s) {
+                    float p0[3], p1[3]; for (int k = 0; k < 3; ++k) { p0[k] = v[i].p[k] + (v[j].p[k] - v[i].p[k]) * s / 12.0f; p1[k] = v[i].p[k] + (v[j].p[k] - v[i].p[k]) * (s + 1) / 12.0f; }
+                    if (pj(p0, a, nullptr) && pj(p1, c, nullptr)) { memcpy(g_view.lines[g_view.nLines][0], a, 8); memcpy(g_view.lines[g_view.nLines][1], c, 8); g_view.lineCol[g_view.nLines++] = IM_COL32_(255, 210, 63) | 255u << 24; }
+                }
+            }
+        }
+        g_view.selOk = false;
+        if (Selected()) {
+            const float sp[3] = { g_sel.pi >= 0 ? g_ed.placed[g_sel.pi].p[0] : Rd<float>((uintptr_t)g_sel.ent + 0x40), g_sel.pi >= 0 ? g_ed.placed[g_sel.pi].p[1] : Rd<float>((uintptr_t)g_sel.ent + 0x44), g_sel.pi >= 0 ? g_ed.placed[g_sel.pi].p[2] : Rd<float>((uintptr_t)g_sel.ent + 0x48) };
+            const float d[3] = { sp[0] - g_cam.pos[0], sp[1] - g_cam.pos[1], sp[2] - g_cam.pos[2] };
+            const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2];
+            if (z > 0.5f) { g_view.selOk = true; g_view.selX = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t); g_view.selY = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t); }
+        }
+    }
+    g_view.sel = Selected(); g_view.changes = (int)g_changes.size();
+    g_view.nQuest = 0; g_view.questReward = g_qReward;
+    for (auto& q : g_qsteps) { if (g_view.nQuest >= 12) break; char* o = g_view.quest[g_view.nQuest]; const int n = ++g_view.nQuest;
+        if (q.kind == 1) sprintf_s(o, 64, "%d.  Get to the marked place (%.0f m)", n, q.r); else if (q.kind == 4) sprintf_s(o, 64, "%d.  Wait %.0f s", n, q.r); else sprintf_s(o, 64, "%d.  %s", n, kQText[q.kind]); }
+    if (g_sel.pi >= 0) { g_view.selDetail = 0; { auto v = PlacedLines(); const int li = PipeLine(v, g_sel.pi); size_t q = li >= 0 ? v[li].find("|l:") : std::string::npos; if (q != std::string::npos) g_view.selDetail = atoi(v[li].c_str() + q + 3) % kDetails; } strncpy_s(g_view.selName, g_ed.placed[g_sel.pi].label.c_str(), _TRUNCATE); }
+    else if (g_sel.ent) { auto it = g_changes.find(g_sel.id); g_view.selDetail = it != g_changes.end() ? it->second.detail : 0; strncpy_s(g_view.selName, Pretty(g_names[g_sel.id].name).c_str(), _TRUNCATE); }
+    g_view.detail = g_ed.detail; g_view.yawDeg = g_ed.yaw * 57.2958f; g_view.lift = g_ed.lift; memcpy(g_view.cam, g_cam.pos, 12);
+    LeaveCriticalSection(&g_viewCs);
+}
+static void EditorClose() {
+    g_sel = {}; g_gHeld = false; g_ed.prevButtons = 0xFFFF;   // nothing carries over: the next open starts clean (buttons held then count only once released)
+    if (g_naming) { g_naming = false; KeepTitle(); }
+    if (g_ed.ghost) { __try { RemoveEnt(g_ed.ghost); } __except (1) {} g_ed.ghost = nullptr; g_ed.ghostLive = false; }
+    if (g_ed.hudHidden) { __try { void* hm = (void*)Rd<uint32_t>(0x4DE3788); if (hm) ((void(__thiscall*)(void*, int))0x1345150)(hm, 14); } __except (1) {} g_ed.hudHidden = false; Log("hud: shown"); }
+    EnterCriticalSection(&g_viewCs); g_view.open = false; LeaveCriticalSection(&g_viewCs);
+}
+bool EditorViewOpen() { return g_view.open || g_view.banner[0]; }
+void EditorViewCopy(EditorView& out) { EnterCriticalSection(&g_viewCs); out = g_view; LeaveCriticalSection(&g_viewCs); }
+
+static void CamUpdate(float* pos, float* quat) {
+    LARGE_INTEGER now, fq; QueryPerformanceCounter(&now); QueryPerformanceFrequency(&fq);
+    if (!g_cam.init) {
+        // The render camera's frame (live 2026-12-17/18): local +Y forward, +Z up, +X right. The editor builds its own
+        // turn from yaw (about world Z) and pitch (about local X) only, so the view never rolls. (It used to start from
+        // the game camera's turn and guess its forward axis; opened from the pause menu that guess was wrong: krys
+        // 2026-12-18, the view tilted and the sticks moved the wrong way.)
+        g_cam.base = Quat{ 0, 0, 0, 1 }; g_cam.fwdAxis = 1; g_cam.fwdSign = 1.0f;
+        float gf[3]; const float yv[3] = { 0, 1, 0 }; QRot(*(const Quat*)quat, yv, gf);
+        float pp[4];
+        if (LastPos(pp)) { const float h = hypotf(gf[0], gf[1]) > 0.1f ? hypotf(gf[0], gf[1]) : 1.0f; g_cam.pos[0] = pp[0] - gf[0] / h * 14; g_cam.pos[1] = pp[1] - gf[1] / h * 14; g_cam.pos[2] = pp[2] + 18.0f; }
+        else { memcpy(g_cam.pos, pos, 12); g_cam.pos[2] += 18.0f; }
+        g_cam.yaw = hypotf(gf[0], gf[1]) > 0.1f ? atan2f(-gf[0], gf[1]) : 0.0f; g_cam.pitch = -0.87f; g_cam.last = now; g_cam.init = true;
+        Log("editor camera: start (%.1f %.1f %.1f), forward = %c%c", g_cam.pos[0], g_cam.pos[1], g_cam.pos[2], g_cam.fwdSign > 0 ? '+' : '-', "XYZ"[g_cam.fwdAxis]);
+    }
+    float dt = (float)(now.QuadPart - g_cam.last.QuadPart) / (float)fq.QuadPart; g_cam.last = now;
+    if (dt > 0.1f) dt = 0.1f;
+    g_dt = dt;
+    Pad p{};
+    const bool havePad = ReadPad(p);
+    // Pitch turns about the camera's own right axis: the local axis that is neither forward nor up-ish.
+    const int rightAx = g_cam.fwdAxis == 0 ? 1 : 0;
+    float fwd[3], v[3] = { 0, 0, 0 };
+    if (havePad) {
+        const float boost = (p.buttons & 0x0100) ? 4.0f : 1.0f;   // LB = fast
+        g_cam.yaw -= Axis(p.rx) * 1.8f * dt;
+        g_cam.pitch += Axis(p.ry) * 1.4f * dt;
+        if (g_cam.pitch > 1.4f) g_cam.pitch = 1.4f; if (g_cam.pitch < -1.5f) g_cam.pitch = -1.5f;
+        const Quat qy = QAxis(0, 0, 1, g_cam.yaw);
+        float lf[3] = { 0, 0, 0 }; lf[g_cam.fwdAxis] = g_cam.fwdSign; float f0[3]; QRot(QMul(qy, g_cam.base), lf, f0);
+        float h = sqrtf(f0[0] * f0[0] + f0[1] * f0[1]); if (h < 1e-3f) h = 1e-3f;
+        const float fx = f0[0] / h, fy = f0[1] / h, speed = 12.0f * boost * dt;
+        const float mf = Axis(p.ly), ms = Axis(p.lx);
+        g_cam.pos[0] += (fx * mf + fy * ms) * speed; g_cam.pos[1] += (fy * mf - fx * ms) * speed;
+        if (!(p.buttons & 0x0200) && !g_sizing) g_cam.pos[2] += ((p.rt - p.lt) / 255.0f) * speed;   // RB held: triggers raise the object instead; a brush: they size it
+    }
+    float ra[3] = { 0, 0, 0 }; ra[rightAx] = 1.0f;
+    const Quat q = QMul(QMul(QAxis(0, 0, 1, g_cam.yaw), g_cam.base), QAxis(ra[0], ra[1], ra[2], g_cam.pitch * (g_cam.fwdAxis == 1 ? 1.0f : -1.0f)));
+    (void)fwd; (void)v;
+    memcpy(pos, g_cam.pos, 12); memcpy(quat, &q, 16);
+    // Cursor: what the centre of the screen looks at, up to 400 m.
+    float lf[3] = { 0, 0, 0 }, f[3]; lf[g_cam.fwdAxis] = g_cam.fwdSign; QRot(q, lf, f);
+    const float b[3] = { pos[0] + f[0] * 400, pos[1] + f[1] * 400, pos[2] + f[2] * 400 };
+    memcpy(g_camFwd, f, 12); g_camQ = q;
+    Cursor c{}; c.tid = GetCurrentThreadId();
+    bool hit = false; __try { hit = CastRay(pos, b, c); } __except (1) { static int once; if (!once++) Log("cursor: ray faulted on thread %u", c.tid); }
+    c.ok = hit; g_cursor = c;
+    __try { EditorFrame(havePad ? &p : nullptr); } __except (1) { static int once; if (!once++) Log("preview: fault"); }
+    static DWORD lastLog; static float lastC[3]; if (GetTickCount() - lastLog > 2000 && fabsf(lastC[0] - pos[0]) + fabsf(lastC[1] - pos[1]) + fabsf(lastC[2] - pos[2]) > 0.5f) { lastLog = GetTickCount(); memcpy(lastC, pos, 12);
+        Log("cursor: %s (%.2f %.2f %.2f) n(%.2f %.2f %.2f) %.1f m, thread %u | cam (%.3f %.3f %.3f) fwd (%.3f %.3f %.3f) q (%.4f %.4f %.4f %.4f)", hit ? "hit" : "none", c.p[0], c.p[1], c.p[2], c.n[0], c.n[1], c.n[2], c.dist, c.tid,
+            pos[0], pos[1], pos[2], f[0], f[1], f[2], q.x, q.y, q.z, q.w); }
+}
+
+constexpr uintptr_t kCamShake = 0x40C1E0;
+using CamShakeFn = int(__stdcall*)(float*, float*, float*);
+static CamShakeFn g_camShakeOrig;
+// Frame timing ("perf N" in watch.txt): the render camera runs once a frame, so the time between its calls is the frame time.
+// Logs average fps, the median and the 99th-percentile frame over N seconds. Also logs once how long the first world took to load.
+static volatile LONG g_perfSecs = 0;
+static void PerfTick() {
+    static LARGE_INTEGER f, last, start; static std::vector<float> ms; static bool on = false;
+    LARGE_INTEGER now; QueryPerformanceCounter(&now); if (!f.QuadPart) QueryPerformanceFrequency(&f);
+    static bool loaded = false;
+    if (!loaded) { void* w = ((void*(__cdecl*)())0x54D4D0)(); if (w && ((void*(__thiscall*)(void*))0x70E810)(w)) { loaded = true; Log("perf: first world with a player after %.1f s", GetTickCount() / 1000.0 - g_startTick / 1000.0); } }
+    if (!on && g_perfSecs > 0) { on = true; ms.clear(); start = now; last = now; return; }
+    if (!on) return;
+    ms.push_back((float)((now.QuadPart - last.QuadPart) * 1000.0 / f.QuadPart)); last = now;
+    if ((now.QuadPart - start.QuadPart) / f.QuadPart >= g_perfSecs) {
+        std::vector<float> v = ms; std::sort(v.begin(), v.end()); double sum = 0; for (float x : v) sum += x;
+        Log("perf: %u frames in %ld s: avg %.1f fps, median %.2f ms, p99 %.2f ms, worst %.2f ms", (unsigned)v.size(), g_perfSecs,
+            v.size() * 1000.0 / sum, v[v.size() / 2], v[(size_t)(v.size() * 0.99)], v.back());
+        on = false; g_perfSecs = 0;
+    }
+}
+// Ground heights for a map script (watch.txt "probe"): MapCreator\probe_in.txt holds "x y" lines; each is cast straight
+// down from 600 m on the game thread with the cursor's ray, and probe_out.txt gets "x y z" or "x y -" (no ground: water).
+static std::vector<std::pair<float, float>> g_probe; static size_t g_probeAt; static FILE* g_probeOut; static volatile LONG g_probeWant;
+static void ProbeTick() {
+    if (InterlockedExchange(&g_probeWant, 0)) {
+        char f[MAX_PATH]; sprintf_s(f, "%sprobe_in.txt", g_work); FILE* in = nullptr; g_probe.clear(); g_probeAt = 0;
+        if (!fopen_s(&in, f, "r") && in) { float x, y; while (fscanf_s(in, "%f %f", &x, &y) == 2) g_probe.push_back({ x, y }); fclose(in); }
+        sprintf_s(f, "%sprobe_out.tmp", g_work); if (g_probeOut) fclose(g_probeOut); if (fopen_s(&g_probeOut, f, "w")) g_probeOut = nullptr;
+        Log("probe: %u points", (unsigned)g_probe.size());
+    }
+    if (!g_probeOut) return;
+    for (int k = 0; k < 300 && g_probeAt < g_probe.size(); ++k, ++g_probeAt) {
+        const float a[3] = { g_probe[g_probeAt].first, g_probe[g_probeAt].second, 600.0f }, b[3] = { a[0], a[1], -30.0f };
+        Cursor c{}; bool hit = false; __try { hit = CastRay(a, b, c); } __except (1) {}
+        if (hit) fprintf(g_probeOut, "%.2f %.2f %.2f\n", a[0], a[1], c.p[2]); else fprintf(g_probeOut, "%.2f %.2f -\n", a[0], a[1]);
+    }
+    if (g_probeAt >= g_probe.size()) {
+        fclose(g_probeOut); g_probeOut = nullptr; char t[MAX_PATH], f[MAX_PATH]; sprintf_s(t, "%sprobe_out.tmp", g_work); sprintf_s(f, "%sprobe_out.txt", g_work);
+        MoveFileExA(t, f, MOVEFILE_REPLACE_EXISTING); Log("probe: done");
+    }
+}
+static void EntInfo(int i, const char* label, void* e) { __try { const float* m = (const float*)((uintptr_t)e + 0x10); Log("ent %d %s %p world %08X at %.2f %.2f %.2f row0 %.2f %.2f %.2f +8 %08X", i, label, e, *(uint32_t*)((uintptr_t)e + 0x5C), m[12], m[13], m[14], m[0], m[1], m[2], *(uint32_t*)((uintptr_t)e + 0x8)); } __except (1) { Log("ent %d unreadable", i); } }
+static void LoadCellIds(); static void LoadPlaced();
+// Play in a world the Map Editor changed: its live-only pieces (from other islands) come in without opening the editor.
+static void BootLive(void* w) {
+    g_booted = true; UseApp(0);
+    char f[MAX_PATH]; sprintf_s(f, "%splaced.txt", g_proj); if (GetFileAttributesA(f) == INVALID_FILE_ATTRIBUTES) { Log("boot: no Map Editor pieces for this world"); return; }
+    std::unordered_set<uint64_t> bad; char bf[MAX_PATH]; sprintf_s(bf, "%sseabad.txt", g_work); FILE* b = nullptr;
+    if (!fopen_s(&b, bf, "r") && b) { char h[32]; while (fscanf_s(b, "%31s", h, (unsigned)sizeof h) == 1) bad.insert(_strtoui64(h, nullptr, 16)); fclose(b); }
+    sprintf_s(bf, "%scatalog.txt", g_work); FILE* in = nullptr;
+    if (!fopen_s(&in, bf, "r") && in) { char line[512];
+        while (fgets(line, sizeof line, in)) { char* c[5] = {}; int k = 0; c[k++] = line; for (char* q = line; *q && k < 5; ++q) if (*q == '\t') { *q = 0; c[k++] = q + 1; }
+            if (k < 5) continue; char* nl = strpbrk(c[4], "\r\n"); if (nl) *nl = 0; const uint64_t id = _strtoui64(c[3], nullptr, 16);
+            g_catById.emplace(id, CatRow{ c[4], c[2], c[1], !strcmp(c[0], "prop") }); if (!strcmp(c[0], "prop") && bad.count(id)) g_liveOnly.insert(id); }
+        fclose(in); }
+    LoadCellIds(); LoadPlaced();
+    int n = 0; for (int i = 0; i < g_ed.nPlaced; ++i) if (g_liveOnly.count(g_ed.placed[i].id)) ++n;
+    Log("boot: world %p id %llX", w, WorldId(w));
+    Log("boot: Map Editor world, %d placed, %d of them come live from their islands", g_ed.nPlaced, n);
+    (void)w;
+}
+static void AppTick() {
+    const DWORD now = GetTickCount();
+    VtReport();
+    if (g_watchEnt) { static DWORD last; const DWORD age = now - g_watchAt; if (age < 60000 && now - last >= 500) { last = now; char t[32]; sprintf_s(t, "+%u ms", age); EntInfo(-1, t, g_watchEnt); for (auto& kv : g_refs) { int* hc = kv.second; __try { Log("   ref %llX hc %p [%08X %08X %08X]", kv.first, hc, hc[0], hc[1], hc[2]); } __except (1) {} } } else if (age >= 60000) g_watchEnt = nullptr; }
+    {   static DWORD since;
+        void* w = !g_booted && !g_ed.libBuilt && !g_cam.on ? ((void*(__cdecl*)())0x54D4D0)() : nullptr;
+        static void* sinceW;   // the loading world (id 0) is thrown away ~23 s after play starts: wait for a real one, unchanged
+        if (!w || WorldId(w) == 0 || WorldId(w) == kOwnWorld || w != sinceW || !((void*(__thiscall*)(void*))0x70E810)(w)) { since = 0; sinceW = w; }
+        else if (!since) since = now ? now : 1;
+        else if (now - since > 12000) BootLive(w); }
+    if (g_wantApp >= 0 && now - g_wantAt > 1500) {   // after the pause menu has closed
+        const int app = InterlockedExchange(&g_wantApp, -1);
+        void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!w) return;
+        const bool own = WorldId(w) == kOwnWorld;
+        if (app == 0 || own) { if (!g_cam.on) OpenEditor(); Log("menu: %s opens here", app ? "Map Creator" : "Map Editor"); return; }
+        void* e = FindOwnMapEntry();
+        if (!e) { Log("menu: Map Creator - no fast-travel point to the own map (is MapCreatorMap installed?)"); return; }
+        if (g_cam.on) InterlockedExchange(&g_cam.on, 0);
+        if (SafeTravel(e, w)) { g_openOnArrive = true; g_arriveSince = 0; Log("menu: Map Creator - Edward travels to the blank map"); }
+        else Log("menu: Map Creator - travel exception %08X at %08X", g_exCode, g_exAt);
+    }
+    if (g_openOnArrive && now - g_wantAt > 5000) {
+        void* w = ((void*(__cdecl*)())0x54D4D0)();
+        const bool there = w && WorldId(w) == kOwnWorld && ((void*(__thiscall*)(void*))0x70E810)(w);
+        if (!there) { g_arriveSince = 0; return; }
+        if (!g_arriveSince) g_arriveSince = now ? now : 1;
+        else if (now - g_arriveSince > 15000) { g_openOnArrive = false; OpenEditor(); Log("menu: arrived on the own map - Map Creator open"); }
+    }
+}
+// debug: who takes a live copy out of the world (sub_5A8AC0 cdecl(world, entity), the only way to sub_5A8080).
+typedef int(__cdecl* RemoveFn)(void*, void*); static RemoveFn g_removeOrig;
+static void ChainLog(const char* what, void* e, DWORD ret, DWORD ebp0) {
+    DWORD r[8] = {}; DWORD bp = ebp0;
+    __try { for (int i = 0; i < 8 && bp; ++i) { r[i] = ((DWORD*)bp)[1]; bp = ((DWORD*)bp)[0]; } } __except (1) {}
+    Log("%s %p from %08X | %08X %08X %08X %08X %08X %08X %08X %08X (thread %u)", what, e, ret, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], GetCurrentThreadId());
+}
+static int __cdecl RemoveHook(void* w, void* e) {
+    bool ours = false; for (int i = 0; i < g_ed.nPlaced && !ours; ++i) if (g_ed.placed[i].ent == e) ours = true;
+    if (ours) { DWORD fb; __asm { mov fb, ebp } Log("remove: from world %p (current %p)", w, ((void*(__cdecl*)())0x54D4D0)()); ChainLog("remove: live copy", e, (DWORD)(uintptr_t)_ReturnAddress(), fb); }
+    return g_removeOrig(w, e);
+}
+static int __stdcall CamShakeHook(float* pos, float* quat, float* fov) {
+    const int r = g_camShakeOrig(pos, quat, fov);
+    PerfTick(); ProbeTick(); __try { if (!g_navQ.empty()) NavQTick(); } __except (1) {} LoadTick(); AppTick();
+    if (!g_loadedApplied) { __try { ApplyMapSettings(); } __except (1) { g_loadedApplied = true; } }
+    if (g_holdHour >= 0) *kGameHour = g_holdHour / 100.0f;
+    __try { PlayEdgeTick(); } __except (1) {}
+    FogPokes(); if (g_air >= 0 || g_airWas >= 0) { AirApply(); g_airWas = g_air; }
+    if (g_fogMul > 0) FogApply();   // the map's fog, every frame (the game sets the multiplier back otherwise: UNVERIFIED, kept anyway)
+    if (fov) { static float last; if (*fov != last) { last = *fov; Log("render camera fov %.4f", *fov); } g_camFov = *fov; }
+    if (g_cam.on) { __try { CamUpdate(pos, quat); } __except (1) {} __try { GroundTick(); } __except (1) { static int once; if (!once++) Log("ground: fault"); } }
+    else if (g_ed.ghost || g_ed.hudHidden || g_view.open) EditorClose();
+    return r;
+}
+
+// Research aid: in-process write watch (no debugger; attaching one hangs this game, 2026-12-17). Writing
+// "<hex address>" to MapCreator\watch.txt arms DR0 (write, 4 bytes) on every thread for 3 s; a vectored handler logs the
+// writing EIP and the first code addresses on the stack.
+static volatile LONG g_watchHits = 0;
+static LONG CALLBACK WatchVeh(EXCEPTION_POINTERS* x) {
+    if (x->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP || !(x->ContextRecord->Dr6 & 1)) return EXCEPTION_CONTINUE_SEARCH;
+    x->ContextRecord->Dr6 = 0;
+    if (InterlockedIncrement(&g_watchHits) <= 40) {
+        const uint32_t* sp = (const uint32_t*)x->ContextRecord->Esp; char ra[96] = ""; int n = 0;
+        __try { for (int i = 0; i < 24 && n < 4; ++i) if (sp[i] >= 0x401000 && sp[i] < 0x1E00000) { sprintf_s(ra + strlen(ra), sizeof ra - strlen(ra), " %08X", sp[i]); ++n; } } __except (1) {}
+        Log("watch: write at %08X (thread %u) ra%s", x->ContextRecord->Eip, GetCurrentThreadId(), ra);
+    }
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+static void ArmAll(uintptr_t addr) {
+    HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0); THREADENTRY32 t{ sizeof t };
+    const DWORD me = GetCurrentThreadId(), pid = GetCurrentProcessId(); int n = 0;
+    if (Thread32First(s, &t)) do {
+        if (t.th32OwnerProcessID != pid || t.th32ThreadID == me) continue;
+        HANDLE h = OpenThread(THREAD_ALL_ACCESS, FALSE, t.th32ThreadID); if (!h) continue;
+        SuspendThread(h); CONTEXT c{}; c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+        if (GetThreadContext(h, &c)) {
+            if (addr) { c.Dr0 = addr; c.Dr7 = (c.Dr7 & ~0xF0003u) | 1u | (1u << 16) | (3u << 18); } else { c.Dr0 = 0; c.Dr7 &= ~0xF0003u; }
+            if (SetThreadContext(h, &c)) ++n;
+        }
+        ResumeThread(h); CloseHandle(h);
+    } while (Thread32Next(s, &t));
+    CloseHandle(s);
+    Log("watch: %s %08X on %d threads", addr ? "armed" : "off", (unsigned)addr, n);
+}
+static DWORD WINAPI WatchThread(LPVOID) {
+    AddVectoredExceptionHandler(1, WatchVeh);
+    char f[MAX_PATH]; sprintf_s(f, "%swatch.txt", g_work);
+    for (;;) {
+        Sleep(1000);
+        FILE* w = nullptr; if (fopen_s(&w, f, "r") || !w) continue;
+        char word[32] = ""; fscanf_s(w, "%31s", word, (unsigned)sizeof word);
+        float gx = 0, gy = 0, gz = 0; const bool go = !strcmp(word, "goto") && fscanf_s(w, "%f %f %f", &gx, &gy, &gz) == 3;
+        int wxn = -1; if (!strcmp(word, "wx")) fscanf_s(w, "%d", &wxn);
+        if (!strcmp(word, "perf")) { int sec = 20; fscanf_s(w, "%d", &sec); g_perfSecs = sec; }
+        char fnd[64] = ""; if (!strcmp(word, "find")) fscanf_s(w, " %63[^\r\n]", fnd, (unsigned)sizeof fnd);
+        if (!strcmp(word, "type")) { char t[64] = ""; fscanf_s(w, " %63[^\r\n]", t, (unsigned)sizeof t); for (char* c = t; *c; ++c) if (*c == '|') *c = '\n'; TypeIn(t); fclose(w); DeleteFileA(f); continue; }   // test aid: as if typed ('|' = Enter)
+        if (!strcmp(word, "navq")) { float q[3] = {}; AcquireSRWLockExclusive(&g_navQL); while (fscanf_s(w, "%f %f %f", &q[0], &q[1], &q[2]) == 3) g_navQ.push_back({ q[0], q[1], q[2] }); ReleaseSRWLockExclusive(&g_navQL); fclose(w); DeleteFileA(f); continue; }   // test aid: walking ground at points (main thread)
+        if (!strcmp(word, "loadid")) { char h[32]; while (fscanf_s(w, "%31s", h, (unsigned)sizeof h) == 1) { LoadJob* j = new LoadJob{}; j->id = _strtoui64(h, nullptr, 16); AcquireSRWLockExclusive(&g_loadL); g_loads.push_back(j); ReleaseSRWLockExclusive(&g_loadL); } fclose(w); DeleteFileA(f); continue; }
+        if (!strcmp(word, "spawnid")) { char h[32]; AcquireSRWLockExclusive(&g_loadL); while (fscanf_s(w, "%31s", h, (unsigned)sizeof h) == 1) g_spawnIds.push_back(_strtoui64(h, nullptr, 16)); ReleaseSRWLockExclusive(&g_loadL); fclose(w); DeleteFileA(f); continue; }
+        if (!strcmp(word, "openforge")) { char h[64]; AcquireSRWLockExclusive(&g_loadL); while (fscanf_s(w, "%63s", h, (unsigned)sizeof h) == 1) g_forgeOpen.push_back(h); ReleaseSRWLockExclusive(&g_loadL); fclose(w); DeleteFileA(f); continue; }
+        if (!strcmp(word, "loadin")) { int g = 0; char h[32]; if (fscanf_s(w, "%d", &g) == 1) { AcquireSRWLockExclusive(&g_loadL); while (fscanf_s(w, "%31s", h, (unsigned)sizeof h) == 1) { DirectLoad* d = new DirectLoad{}; d->id = _strtoui64(h, nullptr, 16); d->group = g; g_dloads.push_back(d); } ReleaseSRWLockExclusive(&g_loadL); } fclose(w); DeleteFileA(f); continue; }
+        if (!strcmp(word, "ents")) { for (int i = 0; i < g_ed.nPlaced; ++i) { const PlacedRec& r = g_ed.placed[i]; if (!r.ent) continue; EntInfo(i, r.label.c_str(), r.ent); } fclose(w); DeleteFileA(f); continue; }
+        if (!strcmp(word, "objid")) { char h[32]; while (fscanf_s(w, "%31s", h, (unsigned)sizeof h) == 1) { const uint64_t id = _strtoui64(h, nullptr, 16); AcquireSRWLockExclusive(&g_loadL); void* o = ObjById(id); ReleaseSRWLockExclusive(&g_loadL); Log("objid %llX: %p", id, o); } fclose(w); DeleteFileA(f); continue; }
+        if (!strcmp(word, "fogdump")) { FogDump(); fclose(w); DeleteFileA(f); continue; }
+        if (!strcmp(word, "fogset")) { unsigned o = 0; float v = 0; if (fscanf_s(w, "%x %f", &o, &v) == 2 && o < 256 && !(o & 3)) { g_fogPoke[o / 4] = v; g_fogPokeOn[o / 4] = true; } else if (o < 256) g_fogPokeOn[o / 4] = false; Log("fogset %X %g", o, v); fclose(w); DeleteFileA(f); continue; }
+        if (!strcmp(word, "fogoff")) { memset(g_fogPokeOn, 0, sizeof g_fogPokeOn); fclose(w); DeleteFileA(f); continue; }
+        if (!strcmp(word, "fog")) { float m = 0; fscanf_s(w, "%f", &m); g_fogMul = m; void* wd = ((void*(__cdecl*)())0x54D4D0)(); if (wd) FogLog(wd); fclose(w); DeleteFileA(f); continue; }   // test aid: fog distance multiplier
+        if (!strcmp(word, "probe")) { g_probeWant = 1; fclose(w); DeleteFileA(f); continue; }
+        if (!strcmp(word, "hour")) { float h = -1; fscanf_s(w, "%f", &h); g_holdHour = h < 0 ? -1 : (LONG)(h * 100); fclose(w); DeleteFileA(f); continue; }   // test aid: hold the clock
+        float lx = 0, ly = 0, lz = 0; const bool look = !strcmp(word, "lookat") && fscanf_s(w, "%f %f %f", &lx, &ly, &lz) == 3;
+        if (look && g_cam.init) {   // test aid: turn the editor camera to face a spot
+            float v[3] = { 0, 0, 0 }, f0[3]; v[g_cam.fwdAxis] = g_cam.fwdSign; QRot(g_cam.base, v, f0);
+            const float dx = lx - g_cam.pos[0], dy = ly - g_cam.pos[1], dz = lz - g_cam.pos[2];
+            g_cam.yaw = atan2f(dy, dx) - atan2f(f0[1], f0[0]); g_cam.pitch = atan2f(dz, sqrtf(dx * dx + dy * dy));
+            Log("lookat %.1f %.1f %.1f", lx, ly, lz); fclose(w); DeleteFileA(f); continue;
+        }
+        fclose(w); DeleteFileA(f);
+        if (fnd[0]) { EnterCriticalSection(&g_viewCs); strcpy_s(g_find, fnd); LeaveCriticalSection(&g_viewCs); continue; }   // test aid: pick an item by name
+        if (wxn >= 0) { g_wantPreset = wxn; continue; }   // test aid: weather preset N, applied on the next editor frame
+        if (go) { g_cam.pos[0] = gx; g_cam.pos[1] = gy; g_cam.pos[2] = gz; Log("goto %.1f %.1f %.1f", gx, gy, gz); continue; }   // test aid: editor camera to a spot
+        if (!strcmp(word, "cam")) { Command(L"ac4map_freecam"); continue; }
+        if (!strcmp(word, "shot")) { char sp[MAX_PATH]; sprintf_s(sp, "%sshot.bmp", g_work); OverlayShot(sp); continue; }
+        unsigned a = strtoul(word, nullptr, 16);
+        if (!a) continue;
+        g_watchHits = 0; ArmAll(a); for (int i = 0; i < 30; ++i) { Sleep(100); ArmAll(a); } ArmAll(0);
+        Log("watch: %ld hits", g_watchHits);
+    }
+}
+
+BOOL APIENTRY DllMain(HMODULE h, DWORD r, LPVOID) {
+    if (r != DLL_PROCESS_ATTACH) return TRUE;
+    DisableThreadLibraryCalls(h);
+    char dir[MAX_PATH]; GetModuleFileNameA(h, dir, MAX_PATH);
+    if (char* s = strrchr(dir, '\\')) s[1] = 0;
+    sprintf_s(g_log, "%sAC4MapCreator.log", dir);
+    Log("---- AC4MapCreator loaded (%s %s)", __DATE__, __TIME__);
+    char game[MAX_PATH]; GetModuleFileNameA(nullptr, game, MAX_PATH);
+    if (char* s = strrchr(game, '\\')) s[1] = 0;
+    sprintf_s(g_work, "%sMapCreator\\", game); CreateDirectoryA(g_work, nullptr);
+    static const uint8_t pro[] = {0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x7C};
+    if (!Detour(kMenuCmd, pro, sizeof pro, (void*)&MenuCmdHook, (void**)&g_menuCmdOrig)) { Log("menu command handler 0x803E50 differs - off"); return TRUE; }
+    Log("menu commands hooked");
+    static const uint8_t camPro[] = {0x53, 0x8B, 0xDC, 0x83, 0xEC, 0x08};
+    Log("main thread %u", GetCurrentThreadId());
+    if (Detour(kCamShake, camPro, sizeof camPro, (void*)&CamShakeHook, (void**)&g_camShakeOrig)) Log("render camera hooked"); else Log("render camera 0x40C1E0 differs - editor camera off");
+    { static const uint8_t rp[] = { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x0C }; if (!Detour(0x5A8AC0, rp, sizeof rp, (void*)&RemoveHook, (void**)&g_removeOrig)) Log("remove hook: 0x5A8AC0 differs"); }
+    FindXInput();
+    InitializeCriticalSection(&g_viewCs);
+    MigrateProjects();
+    { char c[MAX_PATH], e[MAX_PATH]; sprintf_s(c, "%smaps\\creator\\", g_work); sprintf_s(e, "%smaps\\editor\\CaribbeanSea\\", g_work); InstallSavedMap(c, "MapCreatorMap"); InstallSavedMap(e, "MapEditorWorld"); }
+    UseApp(1); LoadMapSettings();
+    { char pd[MAX_PATH]; sprintf_s(pd, "%spics\\", g_work); OverlayPicDir(pd); }
+    OverlayStart();
+    CreateThread(nullptr, 0, Watch, nullptr, 0, nullptr);
+    CreateThread(nullptr, 0, WatchThread, nullptr, 0, nullptr);
+    return TRUE;
+}

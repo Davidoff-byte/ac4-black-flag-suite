@@ -1,0 +1,8 @@
+mark m start
+sleep 1500
+fcdraw 36 1
+sleep 400
+fcdraw 1 36
+sleep 800
+fcmat
+mark done

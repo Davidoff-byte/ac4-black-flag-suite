@@ -1,0 +1,10 @@
+mark d1 start
+sleep 3000
+lt -1
+sleep 1800
+rt 150
+sleep 9000
+lt 0
+sleep 3000
+frame d1_after
+mark done

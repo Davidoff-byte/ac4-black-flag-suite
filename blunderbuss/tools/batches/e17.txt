@@ -1,0 +1,33 @@
+mark e17 start
+sleep 6000
+fcgive 93b4825aa 1
+sleep 2000
+equip 20
+sleep 800
+fcinv 77
+lt -1
+sleep 2500
+frame e17_a0
+rt 250
+sleep 700
+frame e17_r1
+fcinv 77
+sleep 800
+rt 250
+sleep 200
+frame e17_r2a
+sleep 500
+frame e17_r2
+fcinv 77
+sleep 800
+rt 250
+sleep 200
+frame e17_r3a
+sleep 500
+frame e17_r3
+fcinv 77
+sleep 1500
+lt 0
+sleep 1000
+fcinv 77
+mark done

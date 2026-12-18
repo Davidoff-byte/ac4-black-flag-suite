@@ -1,0 +1,188 @@
+mark e50 start
+sleep 8000
+fcgive 93b4825aa 1
+sleep 1500
+equip 20
+sleep 2000
+frame e50_base
+fcdraw 36 1
+sleep 400
+fcrebone 0FB13F2D
+fcdraw 1 36
+sleep 700
+frame e50_0FB13F2D
+fcdraw 36 1
+sleep 400
+fcrebone 13D83046
+fcdraw 1 36
+sleep 700
+frame e50_13D83046
+fcdraw 36 1
+sleep 400
+fcrebone 32518C25
+fcdraw 1 36
+sleep 700
+frame e50_32518C25
+fcdraw 36 1
+sleep 400
+fcrebone 4401E528
+fcdraw 1 36
+sleep 700
+frame e50_4401E528
+fcdraw 36 1
+sleep 400
+fcrebone 4737533D
+fcdraw 1 36
+sleep 700
+frame e50_4737533D
+fcdraw 36 1
+sleep 400
+fcrebone 64157CA0
+fcdraw 1 36
+sleep 700
+frame e50_64157CA0
+fcdraw 36 1
+sleep 400
+fcrebone 6AF0D64F
+fcdraw 1 36
+sleep 700
+frame e50_6AF0D64F
+fcdraw 36 1
+sleep 400
+fcrebone 6BFD52AD
+fcdraw 1 36
+sleep 700
+frame e50_6BFD52AD
+fcdraw 36 1
+sleep 400
+fcrebone 77F85826
+fcdraw 1 36
+sleep 700
+frame e50_77F85826
+fcdraw 36 1
+sleep 400
+fcrebone 80750176
+fcdraw 1 36
+sleep 700
+frame e50_80750176
+fcdraw 36 1
+sleep 400
+fcrebone 8AD161FC
+fcdraw 1 36
+sleep 700
+frame e50_8AD161FC
+fcdraw 36 1
+sleep 400
+fcrebone 8D7E045C
+fcdraw 1 36
+sleep 700
+frame e50_8D7E045C
+fcdraw 36 1
+sleep 400
+fcrebone 91F26FCE
+fcdraw 1 36
+sleep 700
+frame e50_91F26FCE
+fcdraw 36 1
+sleep 400
+fcrebone 92601CC7
+fcdraw 1 36
+sleep 700
+frame e50_92601CC7
+fcdraw 36 1
+sleep 400
+fcrebone 96B86E97
+fcdraw 1 36
+sleep 700
+frame e50_96B86E97
+fcdraw 36 1
+sleep 400
+fcrebone 98E77ADE
+fcdraw 1 36
+sleep 700
+frame e50_98E77ADE
+fcdraw 36 1
+sleep 400
+fcrebone 9A571186
+fcdraw 1 36
+sleep 700
+frame e50_9A571186
+fcdraw 36 1
+sleep 400
+fcrebone B6938BD1
+fcdraw 1 36
+sleep 700
+frame e50_B6938BD1
+fcdraw 36 1
+sleep 400
+fcrebone C832BA13
+fcdraw 1 36
+sleep 700
+frame e50_C832BA13
+fcdraw 36 1
+sleep 400
+fcrebone CDB3A1CE
+fcdraw 1 36
+sleep 700
+frame e50_CDB3A1CE
+fcdraw 36 1
+sleep 400
+fcrebone D27C95DF
+fcdraw 1 36
+sleep 700
+frame e50_D27C95DF
+fcdraw 36 1
+sleep 400
+fcrebone DD08B492
+fcdraw 1 36
+sleep 700
+frame e50_DD08B492
+fcdraw 36 1
+sleep 400
+fcrebone ED3B27C2
+fcdraw 1 36
+sleep 700
+frame e50_ED3B27C2
+fcdraw 36 1
+sleep 400
+fcrebone EEF1099C
+fcdraw 1 36
+sleep 700
+frame e50_EEF1099C
+fcdraw 36 1
+sleep 400
+fcrebone F4282803
+fcdraw 1 36
+sleep 700
+frame e50_F4282803
+fcdraw 36 1
+sleep 400
+fcrebone F58E778C
+fcdraw 1 36
+sleep 700
+frame e50_F58E778C
+fcdraw 36 1
+sleep 400
+fcrebone FA76F582
+fcdraw 1 36
+sleep 700
+frame e50_FA76F582
+fcdraw 36 1
+sleep 400
+fcrebone 1630ABF4
+fcdraw 1 36
+sleep 700
+frame e50_1630ABF4
+fcdraw 36 1
+sleep 400
+fcrebone 60D2CD32
+fcdraw 1 36
+sleep 700
+frame e50_60D2CD32
+fcdraw 36 1
+sleep 400
+fcrebone 3A835926
+fcdraw 1 36
+sleep 700
+frame e50_3A835926
+mark done

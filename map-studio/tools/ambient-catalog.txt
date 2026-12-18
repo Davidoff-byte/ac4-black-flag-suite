@@ -1,0 +1,75 @@
+prop		Cell13646_DataBlock	753E01F34	Sound - Andreas Coconut
+prop		Cell11358_DataBlock	753E02213	Sound - CatIsland Plantation
+prop		Cell11358_DataBlock	AA740E3F3	Sound - CatIsland Warehouse
+prop		Cell05418_DataBlock	8009FD021	Sound - Cayman Bay
+prop		Cell05418_DataBlock	8009FD03E	Sound - Cayman Coconuts
+prop	Hideout	Cell00501_DataBlock	AA6C6827A	Sound - HID Tunnel Exit Jungle
+prop	Hideout	Cell00597_DataBlock	AA6C6829E	Sound - HID Tunnel Exit Shore
+prop	Hideout	Cell00533_DataBlock	AB4ECB6E7	Sound - HID Tunnel Leak Grassland
+prop	Havana	DataBlock_HAV_Interior_GeneralStore_001	AAB486149	Sound - Havana GeneralStore
+prop	Havana	Cell00240_DataBlock	AAB48466A	Sound - Havana Warehouse
+prop	Hideout	Cell00566_DataBlock	8B1CD08E8	Sound - Hideout Interior Mansion Stairwell
+prop	Hideout	Cell00533_DataBlock	8B473A0F2	Sound - Hideout Interior Mansion Tunnels
+prop	Hideout	Cell01364_DataBlock	904762BB8	Sound - Hideout Vista Waterfall Medium
+prop	Hideout	Cell00533_DataBlock	9725C9C38	Sound - Hideout Water CaveStream
+prop	Hideout	Cell00334_DataBlock	94F1477E3	Sound - Hideout Water JungleCreek
+prop		Cell07851_DataBlock	82DFD9211	Sound - Juvented Ruins
+prop	Kingston	DataBlock_KIN_Interior_GeneralStore_001	AAAD1C5C1	Sound - Kingston GeneralStore
+prop	Kingston	Cell00493_DataBlock	AAAD1C53D	Sound - Kingston Warehouse
+prop		Cell10410_DataBlock	80C4DCE6B	Sound - Mantanzas extras
+prop		Cell10539_DataBlock	80C4DCE3C	Sound - Mantanzas Plantation
+prop		Cell10538_DataBlock	80C4DCEC5	Sound - Mantanzas Pond 01
+prop		Cell06230_DataBlock	804C5CB97	Sound - MarVerde Coconut
+prop		Cell08816_DataBlock	8053BEA72	Sound - Mariguana Coconut
+prop		Cell10539_DataBlock	AA9C3BF90	Sound - Matanzas Warehouse
+prop		Cell03238_DataBlock	82DFD96AF	Sound - Misteriosa
+prop		Cell03239_DataBlock	980591DD8	Sound - Misteriosa Shore
+prop	Nassau	DataBlock_NAS_Interior_GeneralStore	AAA02CD02	Sound - Nassau GeneralStore
+prop	Nassau	Cell00331_DataBlock	AAA02CCE1	Sound - Nassau Warehouse
+prop		Cell01847_DataBlock	808799858	Sound - NewBone Plantation extras
+prop		Cell01848_DataBlock	80879983E	Sound - NewBone Plantation
+prop		Cell01847_DataBlock	AA9C3BFB1	Sound - NewBone Warehouse
+prop		Cell03238_DataBlock	959944129	Sound - Pond
+prop		Cell10336_DataBlock	8059F88BE	Sound - SaltLagoon Coconut
+prop	Havana	Cell00430_DataBlock	7145DFDEC	Sound - Tavern
+prop		Cell09240_DataBlock	A12A27155	Sound - Tavern Arroyos
+prop		Cell04228_DataBlock	A12A27172	Sound - Tavern Corozal
+prop		Cell08935_DataBlock	A12A24C6E	Sound - Tavern CrookedIsland
+prop		Cell05298_DataBlock	A12A24C89	Sound - Tavern GreatCayman
+prop		Cell02283_DataBlock	A12A2718D	Sound - Tavern IleAVache
+prop		Cell11849_DataBlock	A12A271A8	Sound - Tavern LittleAbaco
+prop		Cell10303_DataBlock	A12A24CA4	Sound - Tavern SaltKeyBank
+prop		Cell06128_DataBlock	8083A5E33	Sound - Tortuga Plantation
+prop		Cell06128_DataBlock	AA8DBF122	Sound - Tortuga Warehouse
+prop	Kingston	Cell00106_DataBlock	A552DE5E5	Sound - Warehouse Kingston PortRoyal
+prop		Cell03238_DataBlock	95994413E	Sound - Water Lapping Rock
+prop	Hideout	Cell01364_DataBlock	887F3022A	Sound - Water Waterfall Large
+prop		Cell03341_DataBlock	C2367AABF	Wildlife - Albatrosses, flying over land (15)
+prop		Cell03867_DataBlock	B39DAC50A	Wildlife - Bats, scatter when near (8)
+prop	Hideout	Cell01364_DataBlock	86CFFE226	Wildlife - Booby birds, flying (20)
+prop		Cell09254_DataBlock	BCDAE185E	Wildlife - Booby birds, flying over sea (20)
+prop		Cell00662_DataBlock	9DB461481	Wildlife - Crabs, scatter when near (12)
+prop		Cell03996_DataBlock	B6793B5D9	Wildlife - Crabs, scatter when near (17)
+prop		Cell04412_DataBlock	940DE6382	Wildlife - Crabs, scatter when near (24)
+prop		Cell11848_DataBlock	CE7D01184	Wildlife - Crabs, scatter when near (40)
+prop		Cell01975_DataBlock	B7FDE47CB	Wildlife - Crows, scatter when near (4)
+prop		DataBlock_NGL_U_Ship5_Environment	AC4CF15F1	Wildlife - Fish - AngelFish (50)
+prop		DataBlock_UND_Florida	8D186D6F9	Wildlife - Fish - BarJack (30)
+prop		DataBlock_UND_Florida	8CEB97A4C	Wildlife - Fish - BlueTang (15)
+prop		DataBlock_NGL_U_Ship5_Environment	AC4B1E469	Wildlife - Fish - BlueTang (60)
+prop		DataBlock_NGL_U_Ship5_Environment	AB6E804DF	Wildlife - Fish - GrouperBlack
+prop		DataBlock_NGL_U_Ship5_Environment	AC4CF16D8	Wildlife - Fish - GrouperTiger
+prop		DataBlock_NGL_U_Ship5_Environment	CDC381D70	Wildlife - Fish - GrouperTiger (2)
+prop		DataBlock_NGL_U_Ship1_Environment	B4741F0AD	Wildlife - Fish - GruntBlueStriped (36)
+prop		DataBlock_NGL_U_Ship5_Environment	AB65B7A1B	Wildlife - Fish - Sardine
+prop		Cell00790_DataBlock	B8DAFAB4C	Wildlife - Fish - porkfish, shallow water (25)
+prop		DataBlock_NGL_U_Ship1_Environment	B4741F04D	Wildlife - Fish - white grunts (36)
+prop		Cell10584_DataBlock	C4908143C	Wildlife - Frigate birds, flying (20)
+prop		Cell03867_DataBlock	B39DAD0FF	Wildlife - Pigeons, scatter when near (5)
+prop		Cell04412_DataBlock	B82B09DC9	Wildlife - Rats, scatter when near (30)
+prop		Cell04412_DataBlock	B82B09E07	Wildlife - Rats, scatter when near (6)
+prop		Cell00790_DataBlock	9DB4614B9	Wildlife - Seagulls, flying (30)
+prop		Cell01040_DataBlock	B8DAFA3A9	Wildlife - Seagulls, scatter when near (6)
+prop		Cell03238_DataBlock	8E2A31199	Wildlife - SeagullsMTL, scatter when near (15)
+prop		Cell03239_DataBlock	8D709B3A9	Wildlife - SeagullsMTL, scatter when near (45)
+prop		Cell01554_DataBlock	C22530252	Wildlife - Tropic birds, flying over land (15)

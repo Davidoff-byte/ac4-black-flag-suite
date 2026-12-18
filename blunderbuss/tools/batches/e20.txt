@@ -1,0 +1,9 @@
+mark e20 start
+sleep 6000
+fcvis 33
+fcgive 93b4825aa 1
+sleep 3000
+fcvis 33
+fcvis 18
+fcvis 7
+mark done

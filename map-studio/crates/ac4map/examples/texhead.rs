@@ -1,0 +1,4 @@
+//! Headers of texture records by name. args: forge, name parts...
+use ac4map::{datafile::Datafile, query};
+fn main() { let a: Vec<String> = std::env::args().collect(); let f = std::path::Path::new(&a[1]); for e in query::load_entries(f).unwrap().entries { let Ok(b) = query::read_entry_bytes(f, e.offset, e.size_on_disk as u32) else { continue }; let Ok(d) = Datafile::parse(&b) else { continue };
+    for r in d.records.iter().filter(|r| r.class == 0xA2B7E917 && a[2..].iter().any(|n| r.name.starts_with(n.as_str()))) { println!("{:#x} {} in {} {} B\n   {}\n   ..{}", r.id, r.name, e.info.name, r.body.len(), r.body[..r.body.len().min(110)].iter().map(|x| format!("{x:02x}")).collect::<String>(), r.body[r.body.len().saturating_sub(24)..].iter().map(|x| format!("{x:02x}")).collect::<String>()); } } }

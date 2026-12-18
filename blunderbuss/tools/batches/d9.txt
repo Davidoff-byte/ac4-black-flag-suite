@@ -1,0 +1,21 @@
+mark d9 start
+sleep 3000
+lt -1
+sleep 1500
+frame d9_aim
+rt 150
+sleep 250
+frame d9_s1
+sleep 350
+frame d9_s2
+sleep 500
+frame d9_s3
+sleep 1000
+frame d9_s4
+sleep 2000
+frame d9_s5
+lt 0
+sleep 4000
+frame d9_s6
+mark done
+sleep 60000

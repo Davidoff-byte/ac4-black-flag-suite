@@ -1,0 +1,7 @@
+//! Which records hold an object of a class inside, with its first bytes. args: forge, bytes after it, class names... ; FILE=<hex id> looks in one file only
+use ac4map::{datafile::Datafile, hashes::crc32, query}; use std::collections::HashMap;
+fn main() { let a: Vec<String> = std::env::args().collect(); let f = std::path::PathBuf::from(&a[1]); let n: usize = a[2].parse().unwrap(); let only = std::env::var("FILE").ok().map(|s| u64::from_str_radix(&s, 16).unwrap()); let most: usize = std::env::var("MAX").map_or(5, |s| s.parse().unwrap());
+    let w: HashMap<u32, &String> = a[3..].iter().map(|c| (crc32(c), c)).collect(); let mut k: HashMap<u32, usize> = HashMap::new();
+    for e in &query::load_entries(&f).unwrap().entries { if only.is_some_and(|o| o != e.file_id) { continue } let Ok(b) = query::read_entry_bytes(&f, e.offset, e.size_on_disk as u32) else { continue }; let Ok(d) = Datafile::parse(&b) else { continue };
+        for r in &d.records { for o in 13..r.body.len().saturating_sub(4) { let h = u32::from_le_bytes(r.body[o..o + 4].try_into().unwrap()); if let Some(c) = w.get(&h) { let k = k.entry(h).or_default(); *k += 1; if *k <= most { println!("{c} in {} / {} {:x} at {o}: {}", e.info.name, r.name, r.id, r.body[o + 4..(o + 4 + n).min(r.body.len())].iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")); } } } } }
+    for (h, c) in w { println!("== {c}: {}", k.get(&h).unwrap_or(&0)); } }

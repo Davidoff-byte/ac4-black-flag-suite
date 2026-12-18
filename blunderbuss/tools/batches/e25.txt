@@ -1,0 +1,23 @@
+mark e25 start
+sleep 6000
+fcgive 93b4825aa 1
+sleep 3000
+fcvis 33
+fcflag 7 FFFFFFFF 0
+fcflag 18 FFFFFFFF 0
+fcflag 33 FFFFFFFF 0
+lt -1
+sleep 2000
+frame e25_before
+fcflag 33 FFFF7FFF 0
+sleep 600
+frame e25_after
+lt 0
+sleep 1500
+frame e25_wide
+fcflag 33 FFFFFFFF 0
+fchide 18 1
+sleep 500
+frame e25_wide_no18
+fchide 18 0
+mark done

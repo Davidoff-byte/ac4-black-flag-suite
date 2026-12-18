@@ -1,0 +1,16 @@
+mark e1 start
+holders
+fcstatus
+frame e1_before
+addon b0fd20646
+sleep 8000
+holders
+fcgive aae329f30 20
+fcgive 93b4825aa 1
+sleep 3000
+fcstatus
+equip 20
+sleep 2000
+frame e1_equip
+fcstatus
+mark done

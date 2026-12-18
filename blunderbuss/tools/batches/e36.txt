@@ -1,0 +1,27 @@
+mark e36 start
+sleep 6000
+fcgive 93b4825aa 1
+sleep 1500
+mark e36 bb
+equip 20
+sleep 800
+lt -1
+sleep 2000
+frame e36_aim
+rt 250
+sleep 300
+frame e36_rt
+sleep 1200
+frame e36_rt2
+lt 0
+sleep 800
+fcinv 77
+fcdraw 36 1
+sleep 800
+fcshot 33
+sleep 40
+frame e36_s1
+sleep 500
+frame e36_s2
+fcinv 77
+mark done

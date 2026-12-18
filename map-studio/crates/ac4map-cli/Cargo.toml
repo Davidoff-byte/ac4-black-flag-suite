@@ -1,0 +1,13 @@
+[package]
+name = "ac4map-cli"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ac4map"
+path = "src/main.rs"
+
+[dependencies]
+ac4map = { workspace = true }
+serde_json = { workspace = true }

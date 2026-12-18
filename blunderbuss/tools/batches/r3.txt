@@ -1,0 +1,18 @@
+mark r3 start
+sleep 4000
+frame r3_box
+lt -1
+sleep 1600
+rt 150
+sleep 1200
+lt 0
+sleep 6000
+mark second
+lt -1
+sleep 1600
+rt 150
+sleep 1200
+lt 0
+sleep 6000
+frame r3_end
+mark done

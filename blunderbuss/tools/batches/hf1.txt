@@ -1,0 +1,26 @@
+mark w start
+frame g_0
+sleep 700
+frame g_1
+sleep 700
+frame g_2
+sleep 700
+frame g_3
+sleep 700
+frame g_4
+sleep 700
+frame g_5
+sleep 700
+frame g_6
+sleep 700
+frame g_7
+sleep 700
+frame g_8
+sleep 700
+frame g_9
+sleep 700
+frame g_10
+sleep 700
+frame g_11
+sleep 700
+mark done

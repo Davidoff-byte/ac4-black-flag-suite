@@ -1,0 +1,42 @@
+mark e15 start
+sleep 6000
+fcgive 93b4825aa 1
+sleep 2000
+fcslot 0
+mark e15 log
+fcmode log 1
+equip 20
+sleep 800
+lt -1
+sleep 2500
+rt 250
+sleep 1000
+lt 0
+sleep 1000
+pad Y 150
+sleep 1500
+mark e15 force
+fcmode force 1
+equip 20
+sleep 800
+lt -1
+sleep 2500
+frame e15_a0
+rt 250
+sleep 150
+frame e15_a1
+sleep 350
+frame e15_a2
+sleep 1200
+frame e15_a3
+lt 0
+sleep 1000
+fcinv 77
+pad Y 150
+sleep 200
+frame e15_y1
+sleep 1500
+fcinv 77
+fcmode force 0
+fcmode log 0
+mark done

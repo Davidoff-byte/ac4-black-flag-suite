@@ -1,0 +1,6 @@
+//! Records that mention an id. args: game dir, id hex
+use ac4map::{datafile::Datafile, query};
+fn main() { let a: Vec<String> = std::env::args().collect(); let c = u64::from_str_radix(&a[2], 16).unwrap().to_le_bytes();
+    for f in std::fs::read_dir(&a[1]).unwrap().flatten().map(|f| f.path()).filter(|p| { let s = p.file_name().unwrap().to_string_lossy().to_string(); s.ends_with(".forge") && !s.starts_with('_') }) { let fname = f.file_name().unwrap().to_string_lossy().replace("DataPC_", "").replace(".forge", "");
+        for e in query::load_entries(&f).unwrap().entries { let Ok(b) = query::read_entry_bytes(&f, e.offset, e.size_on_disk as u32) else { continue }; let Ok(d) = Datafile::parse(&b) else { continue };
+            for r in d.records.iter().filter(|r| r.class != 0xA2B7E917 && r.class != 0x415D9568) { for o in (0..r.body.len().saturating_sub(7)).filter(|&o| r.body[o..o + 8] == c) { let pos: Vec<f32> = if r.class == 0x0984415E && r.body.len() > 78 { (0..3).map(|i| f32::from_le_bytes(r.body[14 + 48 + 4 * i..18 + 48 + 4 * i].try_into().unwrap())).collect() } else { vec![] }; println!("{fname} {} {:08X} {} {:#x} {} B at {o:#x} {pos:?}", e.info.name, r.class, r.name, r.id, r.body.len()); } } } } }
