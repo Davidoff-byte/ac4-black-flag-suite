@@ -25,8 +25,9 @@ The repo is **private**. Nothing below is done yet unless it is ticked. Owner de
 
 1. **BF-RW / `bf_assets` (owner).** Every Rust tool depends on `bf_assets` from
    `rdev-rna/BF-RW`, a **private repo with no licence**. `blunderbuss/tools/refl.py` was copied
-   from BF-RW's `forge_reflect`. Either get permission and a licence from rdev-rna (or confirm it
-   is your own account), or replace the dependency before release.
+   from BF-RW's `forge_reflect`. **rdev-rna is a friend of the owner (confirmed 2026-12-18).** Ask
+   them for permission and a licence (or for BF-RW to go public), or replace the dependency before
+   release.
 2. **Licence for our own code (owner).** No `LICENSE` file yet. MIT is the usual choice for game
    mods with source; GPL would block mixing with closed tools. Third-party pieces already carry
    theirs: Dear ImGui (MIT), three.js (MIT).

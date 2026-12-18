@@ -24,7 +24,7 @@ engine.
 | [`hotswap/`](hotswap/) | **Hot-swap panel**: swap outfits, weapons, tools, ship parts and characters live. | Working |
 | [`main-bundle/`](main-bundle/) | `AC4Main.asi` glue (graphics + combat in one plugin), the sync/build/deploy scripts and the presets. | Working |
 | [`community-patches-bridge/`](community-patches-bridge/) | `ZZ_AC4Mods.dll`: lets all of the above load beside Kamzik123's [AC4BF Community Patches](https://github.com/Kamzik123/AC4BFCommunityPatches). | Working |
-| [`research/`](research/) | The reverse-engineering record: co-op RE notes and evidence (`research/coop/`), the movement/parkour system write-up (`research/movement/`). | Reference |
+| [`research/`](research/) | The reverse-engineering record: co-op RE notes and evidence (`research/coop/`), a static write-up of Assassin's Creed (2008) movement on the same engine lineage (`research/movement/`). | Reference |
 | [`tools/`](tools/) | `export_workspace.py`: rebuilds this tree from the local workspaces with the safety filters. | — |
 
 ## Building
