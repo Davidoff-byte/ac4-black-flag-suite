@@ -315,7 +315,7 @@ pub fn content_pack(game: &Path, tag: u16, name: &str, parts: &[(u64, u64, u64)]
 }
 
 /// One file of a forge: class and stored bytes.
-pub(crate) fn read(forge: &Path, id: u64) -> Result<(u32, Vec<u8>), String> {
+pub fn read(forge: &Path, id: u64) -> Result<(u32, Vec<u8>), String> {
     let es = query::load_entries(forge).map_err(|e| format!("{}: {e}", forge.display()))?.entries;
     let e = es.iter().find(|e| e.file_id == id).ok_or_else(|| format!("{}: no file {id:#x}", forge.display()))?;
     Ok((e.info.type_hash, query::read_entry_bytes(forge, e.offset, e.size_on_disk as u32).map_err(|e| e.to_string())?))

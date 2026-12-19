@@ -16,7 +16,7 @@
 //! Oracle: for two retail siblings (same prop placed twice) the set found this way must equal the ids
 //! that differ between them - `sibling_check`.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -38,7 +38,7 @@ const HEADER: usize = 13;
 const REF: usize = 10;
 
 /// One copy of an existing placed object.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Add {
     /// Cell datafile holding the source.
     pub datafile: String,
@@ -1037,6 +1037,17 @@ pub fn build(forge: &Path, edits: &MapEdits, name: &str, out_root: &Path, dict: 
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("mod name must be letters and digits only (an underscore would be read as a language)".into());
     }
+    // Forge v26 (`multi/`) is read-only here: build-mod writes a v27 mod forge.
+    {
+        let mut r = crate::layout::FileReader::open(forge).map_err(|e| e.to_string())?;
+        let h = crate::layout::forge_header(&mut r).map_err(|e| e.to_string())?;
+        if h.version != crate::layout::FORGE_VERSION {
+            return Err(format!(
+                "v{} read-only: writing not supported (forge version {}; this editor writes v27 forges only)",
+                h.version, h.version
+            ));
+        }
+    }
     // Into the game folder only under MapCreator\ (the in-game editor's build) or Mods\<name>\; never over the game's own files.
     if crate::paths::is_game_path(out_root) {
         let game = std::fs::canonicalize(crate::paths::game_dir()).unwrap_or_else(|_| crate::paths::game_dir());
@@ -1166,6 +1177,7 @@ pub fn build(forge: &Path, edits: &MapEdits, name: &str, out_root: &Path, dict: 
     let mut sources: BTreeMap<(Option<String>, String), Datafile> = BTreeMap::new();
     // Maps whose animals are used, and every tag an animal can have.
     let mut zoo: Vec<(String, guests::Guests)> = Vec::new();
+    let mut zoo_tags: HashMap<String, HashSet<u32>> = HashMap::new();   // the tags the placed spawners of each map ask for
     let mut animal_tags: HashSet<u32> = HashSet::new();
     let mut out: Vec<crate::forgeout::OutEntry> = Vec::new();
     let mut cells: Vec<(&crate::layout::EntryRecord, Datafile)> = Vec::new();
@@ -1272,12 +1284,27 @@ pub fn build(forge: &Path, edits: &MapEdits, name: &str, out_root: &Path, dict: 
                         let boot = Datafile::parse(&quest::read(&forge.with_file_name("DataPC.forge"), 0x800)?.1)?;
                         animal_tags = guests::tags(&boot.find(guests::ANIMAL_RULES).ok_or("no animal rules")?.body);
                     }
+                    if life_kind(src) == Some("people") || tags.iter().any(|t| animal_tags.contains(t)) {
+                        zoo_tags.entry(m.clone()).or_default().extend(tags.iter().copied());
+                    }
                     if (life_kind(src) == Some("people") || tags.iter().any(|t| animal_tags.contains(t))) && !zoo.iter().any(|z| z.0 == *m && z.1 == guests::Guests::Life) {
                         if edits.own.is_none() {
                             return Err(format!("{}: animals and townspeople of another map only work on a map of your own", src.name));
                         }
                         zoo.push((m.clone(), guests::Guests::Life));
                     }
+                }
+            }
+            // The Caribbean Sea's townspeople ask for kinds of person ("poor man", BuildTag 0xF24A3932) that the game's
+            // "Retagger-SpawnRules-Civilian-ALL" turns into one character tag per city; neither the sea map nor a map of its
+            // own (Cozumel's world) loads those. Measured for the 79 people of life.txt (examples/peopletags.rs, retag.rs,
+            // loadertags.rs, 2026-12-18): 76 end in Havana's "Loader_Havana_Characters", the two "Caribean_Sailors" groups
+            // (tag 0x8C6B7530) only in Nassau's, one asks for nothing loaded. That city's people come along.
+            // Live 2026-12-18: three Havana townsfolk stood at their spots once the spots were walkable (in water: nobody).
+            if matches!(a.from.as_deref(), None | Some("CaribbeanSea")) && edits.own.is_some() && life_kind(src) == Some("people") {
+                let city = if guests::tags(&src.body).contains(&0x8C6B_7530) { "Nassau" } else { "Havana" };
+                if !zoo.iter().any(|z| z.0 == city && z.1 == guests::Guests::Life) {
+                    zoo.push((city.to_string(), guests::Guests::Life));
                 }
             }
             // People and animals of a layer are there by day only, or by night only; on a map of its own, always.
@@ -1486,10 +1513,17 @@ pub fn build(forge: &Path, edits: &MapEdits, name: &str, out_root: &Path, dict: 
     if let Some(o) = &edits.own {
         cells.extend(blank.into_values());
         let mut animals = Vec::new();
+        for (m, _) in &zoo {
+            if !others.contains_key(m) {   // the city whose people the Caribbean Sea's townsfolk ask for
+                let f = forge.with_file_name(format!("DataPC_{m}.forge"));
+                let e = query::load_entries(&f).map_err(|e| e.to_string())?.entries;
+                others.insert(m.clone(), (f, e));
+            }
+        }
         for (m, who) in &zoo {
             let (f, es) = &others[m];
             let e = es.iter().find(|e| e.info.type_hash == newmap::WORLD).ok_or_else(|| format!("{m}: no world file"))?;
-            animals.push((Datafile::parse(&query::read_entry_bytes(f, e.offset, e.size_on_disk as u32).map_err(|e| e.to_string())?)?, *who));
+            animals.push((Datafile::parse(&query::read_entry_bytes(f, e.offset, e.size_on_disk as u32).map_err(|e| e.to_string())?)?, *who, zoo_tags.get(m).cloned().unwrap_or_default()));
         }
         lap!("own: animals");
         let (files, part) = newmap::finish(forge, &entries, &others, std::mem::take(&mut cells), o, &animals, tag16, name, &mut log)?;
@@ -1517,11 +1551,101 @@ pub fn build(forge: &Path, edits: &MapEdits, name: &str, out_root: &Path, dict: 
                 log.push(format!("{n} new ground tiles (x {}..{}, y {}..{})", lo[0], hi[0], lo[1], hi[1]));
             }
             lap!("own: tiles");
+            crate::paint::CARRY.lock().map_err(|_| "paint: lock")?.clear();
+            crate::paint::PROXIES.lock().map_err(|_| "paint: lock")?.clear();
+            crate::paint::SETS.lock().map_err(|_| "paint: lock")?.clear();
             let mine: Vec<usize> = (0..out.len()).filter(|&i| [GRID_CELL_DATA_BLOCK, crate::terrain::TERRAIN_CHUNK_MESH].contains(&out[i].type_hash) || out[i].type_hash == TEXTURE_MAP && !edits.ground.paint.is_empty() && crate::paint::needs(&out[i].name)).collect();
             let mut files = mine.iter().map(|&i| Datafile::parse(&out[i].stored)).collect::<Result<Vec<_>, _>>()?;
             log.push(format!("{} pieces of ground in another shape", crate::ground::reshape(&mut files, &edits.ground, crate::ids::base(crate::ids::Space::World, tag16))?));
             for (i, d) in mine.into_iter().zip(files) {
                 out[i].stored = d.serialize();
+            }
+            let far: Vec<_> = std::mem::take(&mut *crate::paint::CARRY.lock().map_err(|_| "paint: lock")?);
+            let have: BTreeSet<u64> = out.iter().map(|e| e.file_id).collect();
+            let far: Vec<_> = far.into_iter().filter(|e| !have.contains(&e.file_id)).collect();
+            if !far.is_empty() {
+                // Under ids of their own, as carry() does for the same reason: a file in a mod forge replaces the file
+                // of that id in every world (Principe's own ground would take these copies).
+                let room = crate::ids::base(crate::ids::Space::Files, tag16) | 0xFF00;
+                let map: BTreeMap<u64, u64> = far.iter().enumerate().map(|(n, e)| (e.file_id, room | n as u64)).collect();
+                if map.values().any(|v| have.contains(v)) {
+                    return Err("ground textures: no free ids".into());
+                }
+                let mf = Low16::of(map.keys());
+                for e in out.iter_mut().filter(|e| e.type_hash == crate::terrain::TERRAIN_CHUNK_MESH || e.type_hash == GRID_CELL_DATA_BLOCK) {
+                    let mut d = Datafile::parse(&e.stored)?;
+                    if companion_flags(&d.prefetch)?.iter().any(|c| map.contains_key(&c.0)) {
+                        rename_files_f(&mut d, &map, false, &mf)?;
+                        e.stored = d.serialize();
+                    }
+                }
+                let px: Vec<_> = std::mem::take(&mut *crate::paint::PROXIES.lock().map_err(|_| "paint: lock")?);
+                let mut sets: Vec<crate::datafile::Record> = std::mem::take(&mut *crate::paint::SETS.lock().map_err(|_| "paint: lock")?);
+                sets.sort_by_key(|r| r.id);
+                sets.dedup_by_key(|r| r.id);
+                let set_map: BTreeMap<u64, u64> = sets.iter().enumerate().map(|(n, r)| (r.id, room | 0x80 | n as u64)).collect();
+                if set_map.values().any(|v| have.contains(v)) {
+                    return Err("ground texture sets: no free ids".into());
+                }
+                let mut added = 0;
+                for e in out.iter_mut().filter(|e| e.type_hash == GRID_CELL_DATA_BLOCK && e.name.starts_with("Cell")) {
+                    let mut d = Datafile::parse(&e.stored)?;
+                    let Some(r) = d.records.iter_mut().find(|r| r.class == crate::tiles::PROXY_TEXTURES) else { continue };
+                    for (t, entry) in px.iter().filter(|p| far.iter().any(|f| f.file_id == p.0)) {
+                        crate::tiles::proxy_add(&mut r.body, entry, map[t])?;
+                        added += 1;
+                    }
+                    e.stored = d.serialize();
+                    break;
+                }
+                // and the materials point at them
+                if !set_map.is_empty() {
+                    for e in out.iter_mut().filter(|e| e.type_hash == crate::terrain::TERRAIN_CHUNK_MESH || e.type_hash == GRID_CELL_DATA_BLOCK) {
+                        let mut d = Datafile::parse(&e.stored)?;
+                        if !companion_flags(&d.prefetch)?.iter().any(|c| map.values().any(|v| *v == c.0)) {
+                            continue;
+                        }
+                        let mut used = BTreeSet::new();
+                        for r in d.records.iter_mut().filter(|r| r.class == crate::paint::MATERIAL) {
+                            for (&o, &nw) in &set_map {
+                                if r.body.windows(8).any(|w| w == o.to_le_bytes()) {
+                                    replace_u64(&mut r.body, o, nw);
+                                    used.insert(o);
+                                }
+                            }
+                        }
+                        // the layers' texture sets, under ids of their own, in the file of the materials that use them
+                        // (as Principe keeps them: in each ground piece's own file)
+                        for sr in sets.iter().filter(|r| used.contains(&r.id)) {
+                            let new = set_map[&sr.id];
+                            if d.records.iter().any(|x| x.id == new) {
+                                continue;
+                            }
+                            let mut sr = sr.clone();
+                            sr.id = new;
+                            sr.body[1..9].copy_from_slice(&new.to_le_bytes());
+                            for (&o, &nw) in &map {
+                                replace_u64(&mut sr.body, o, nw);
+                            }
+                            d.records.push(sr);
+                        }
+                        e.stored = d.serialize();
+                    }
+                }
+                let n = far.len();
+                log.push(format!("{added} far-away pictures and {} texture sets for them", set_map.len()));
+                for mut e in far {
+                    let new = map[&e.file_id];
+                    let mut d = Datafile::parse(&e.stored)?;
+                    let r = d.records.first_mut().filter(|r| r.class == TEXTURE_MAP && r.id == e.file_id).ok_or_else(|| format!("{}: unexpected layout", e.name))?;
+                    r.id = new;
+                    r.body[1..9].copy_from_slice(&new.to_le_bytes());
+                    e.stored = d.serialize();
+                    e.file_id = new;
+                    e.name = format!("{}_{name}", e.name);
+                    out.push(e);
+                }
+                log.push(format!("{n} ground textures of another map came along"));
             }
             lap!("own: reshape");
         }

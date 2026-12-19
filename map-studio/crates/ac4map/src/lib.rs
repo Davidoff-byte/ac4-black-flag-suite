@@ -64,6 +64,7 @@ pub mod paint;
 pub mod text;
 pub mod travel;
 pub mod verify;
+pub mod v26;
 pub mod walkland;
 pub mod write;
 

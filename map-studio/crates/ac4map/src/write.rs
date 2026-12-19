@@ -400,11 +400,25 @@ pub struct ForgeWriter {
 
 impl ForgeWriter {
     /// Open a forge for rewriting. Nothing is read until an entry is replaced or `write_to` runs.
+    ///
+    /// Only forge v27 is writable: forge v26 (`multi/`) has read-only support, so any write path
+    /// (`repack`, `move`, `apply`, `verify-repack`) refuses v26 here with a clear error instead of
+    /// producing a corrupt forge.
     pub fn open(source: &Path) -> Result<Self> {
         let mut reader = FileReader::open(source)?;
         let header = layout::forge_header(&mut reader)?;
+        if header.version != FORGE_VERSION {
+            return Err(Error::Layout {
+                what: "ForgeWriter::open",
+                offset: 0,
+                detail: format!(
+                    "v{} read-only: writing not supported (forge version {}; this editor writes v27 forges only)",
+                    header.version, header.version
+                ),
+            });
+        }
         let sets = layout::walk_filesets(&mut reader, &header)?;
-        let entries = layout::walk_entries(&mut reader, &sets)?;
+        let entries = layout::walk_entries(&mut reader, &sets, header.version)?;
         Ok(ForgeWriter {
             source: source.to_path_buf(),
             header,
@@ -894,12 +908,12 @@ pub fn compare_forges(a: &Path, b: &Path) -> Result<RepackComparison> {
     let mut ra = FileReader::open(a)?;
     let ha = layout::forge_header(&mut ra)?;
     let sa = layout::walk_filesets(&mut ra, &ha)?;
-    let ea = layout::walk_entries(&mut ra, &sa)?;
+    let ea = layout::walk_entries(&mut ra, &sa, ha.version)?;
 
     let mut rb = FileReader::open(b)?;
     let hb = layout::forge_header(&mut rb)?;
     let sb = layout::walk_filesets(&mut rb, &hb)?;
-    let eb = layout::walk_entries(&mut rb, &sb)?;
+    let eb = layout::walk_entries(&mut rb, &sb, hb.version)?;
 
     // Key by file_id + name, since global index order is preserved but we should not depend on it.
     let mut b_index: HashMap<(u64, String), &EntryRecord> = HashMap::new();

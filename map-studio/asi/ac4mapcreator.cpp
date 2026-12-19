@@ -25,6 +25,7 @@
 EditorView g_view{};
 void OverlayStart();
 void OverlayShot(const char* path);
+void OverlayCleanShot(const char* path);
 static CRITICAL_SECTION g_viewCs;
 static char g_log[MAX_PATH];
 static void Log(const char* fmt, ...) {
@@ -146,6 +147,8 @@ static uint64_t WorldId(void* w);
 // whose target world is the own map, as AC4-SDK v2/engine/travel.cpp: manager *0x04E376F4, u16 count +0xE, handles
 // at *(+0x8); entry +0x8 name, +0xC target world handle, +0x10 reference handle; a handle's id at +0xC/+0x10), and
 // the editor opens once he has stood there for 15 s.
+static volatile LONG g_wantSave;   // test aid (watch "save" / "savereload"): as if LS (+ RB) were held
+static bool g_reloadAfter;   // RB + hold LS: reload the game once the save is done
 static volatile LONG g_wantApp = -1; static DWORD g_wantAt; static bool g_openOnArrive; static DWORD g_arriveSince;
 static uint64_t HandleId(uint32_t h) { if (!h || h == 0x04DD5F8C) return 0; __try { return ((uint64_t)*(uint32_t*)(h + 0x10) << 32) | *(uint32_t*)(h + 0xC); } __except (1) { return 0; } }
 static void* HObj(uint32_t h) { if (!h || h == 0x04DD5F8C) return nullptr; __try { const int* hc = (const int*)(uintptr_t)h; return (void*)(uintptr_t)(hc[0] & (hc[2] >> 31)); } __except (1) { return nullptr; } }
@@ -406,8 +409,9 @@ static int PropTab(const std::string& n0) {
     if (n.rfind("Sound - ", 0) == 0) return kTabObjects;     // place sounds: a tavern's noise, a creek, a warehouse
     // Water surfaces (lakes, lagoons, canals, waterfalls) go with the land: a pond is a hollow (Ground: lower) and one of these.
     // They are looks only: checked 2026-12-18, Edward walks under a placed lake's surface, he does not swim (no water volume).
-    if ((n.find("Water") != std::string::npos || n.find("Lagoon") != std::string::npos) && n.find("Underwater") == std::string::npos && n.find("Stairs") == std::string::npos) return kTabTerrain;
-    return IsCave(n) ? kTabCaves : IsLand(n) ? kTabTerrain : IsCover(n) ? kTabPaint : IsPlant(n) ? kTabPlants : kTabObjects;
+    if ((n.find("Water") != std::string::npos || n.find("Lagoon") != std::string::npos) && n.find("Underwater") == std::string::npos && n.find("Stairs") == std::string::npos) return kTabMisc;
+    // Whole natural pieces (coasts, cliffs, rock formations): Misc. The Terrain tab is the ground brushes only.
+    return IsCave(n) ? kTabCaves : IsLand(n) ? kTabMisc : IsCover(n) ? kTabPaint : IsPlant(n) ? kTabPlants : kTabObjects;
 }
 static bool IsPlant(const std::string& n) {
     static const char* const k[] = { "Palm", "palm", "Tree", "tree", "Bush", "bush", "Plant", "plant", "Fern", "Grass", "Flower", "Vine", "Leaf", "Banana", "Coconut", "Mangrove" };
@@ -473,17 +477,48 @@ static std::string ShipLabel(const std::string& m) {   // NAV_<kind>_<B|S>Fleet_
         : m.find("_FRG_") != std::string::npos ? "frigate" : m.find("_MOW_") != std::string::npos ? "man o' war" : "ship";
     return std::string(m.find("_BFleet") != std::string::npos ? "British " : m.find("_SFleet") != std::string::npos ? "Spanish " : "") + k;
 }
+// A spawner's name in plain words: "CAR_P_Ingredient-Patrol-British-Spawn_2_Brute_SideBySide" -> "2 brute side by side",
+// "CWL_GEN_SOC_ACGA_lean_on_wall_sleep_01" -> "lean on wall sleep", "GEN_Bulk_Amb_Crab_PlayerAware_5x5_24Units" -> "crab player aware 5x5 m 24".
+static std::string Humanize(const std::string& n) {
+    static const char* const kDrop[] = { "car", "c", "p", "gen", "cwl", "ssc", "soc", "con", "amk", "pyr", "acga", "ac3", "mer", "gcl", "ingredient", "spawn", "spawner",
+        "simplespawner", "simple", "bulk", "amb", "nav", "tav", "british", "spanish", "pirate", "patrol", "guardpost", "blockingguard", "me", "ad", "ar", "cn", "co", "fa", "a", "b", "c", "d", "e" };
+    std::vector<std::string> tok; std::string cur;
+    auto flush = [&]() { if (!cur.empty()) { tok.push_back(cur); cur.clear(); } };
+    for (size_t i = 0; i < n.size(); ++i) {
+        const char ch = n[i];
+        if (ch == '_' || ch == '-' || ch == ' ') { flush(); continue; }
+        // CamelCase splits ("SideBySide"), but not "5x5" or "24Units" yet
+        if (isupper((unsigned char)ch) && !cur.empty() && islower((unsigned char)cur.back())) flush();
+        cur += ch;
+    }
+    flush();
+    std::string out; bool manuscript = false;
+    for (auto t : tok) {
+        std::string l = t; for (auto& c : l) c = (char)tolower((unsigned char)c);
+        if (manuscript) continue;
+        if (l == "manuscript") { manuscript = true; continue; }
+        bool drop = false; for (auto d : kDrop) if (l == d) drop = true; if (drop) continue;
+        if (l.size() > 1 && l[0] == '0' && l.find_first_not_of("0123456789") == std::string::npos) continue;   // 01, 001, 000
+        if (l.size() > 5 && l.compare(l.size() - 5, 5, "units") == 0) l = l.substr(0, l.size() - 5);               // 24units -> 24
+        else if (l.find('x') != std::string::npos && isdigit((unsigned char)l[0]) && isdigit((unsigned char)l.back())) l += " m";   // 5x5 -> 5x5 m
+        else if (l.size() > 3 && l.compare(l.size() - 3, 3, "ppl") == 0) l = l.substr(0, l.size() - 3) + " people";
+        if (!out.empty()) out += ' ';
+        out += l;
+    }
+    if (out.size() > 34) { out.resize(34); const size_t sp = out.rfind(' '); if (sp > 20) out.resize(sp); }
+    return out;
+}
 static std::string LifeLabel(const std::string& kind, const std::string& n) {
     auto has = [&](const char* w) { return n.find(w) != std::string::npos; };
     std::string side = has("Spanish") ? "Spanish " : has("British") ? "British " : has("Pirate") ? "Pirate " : "";
-    std::string tail = Pretty(n); if (tail.size() > 26) tail.resize(26);
-    if (kind == "guard") return side + (has("Patrol") ? "patrol" : has("GuardPost") ? "guard post" : "soldiers") + " - " + tail;
-    if (kind == "people") return "Townsfolk - " + tail;
-    if (kind == "animal") return "Animal - " + tail;
-    if (kind == "birds") return "Birds - " + tail;
-    if (kind == "thing") return "Powder keg - " + tail;
-    if (kind == "pickup") return "Pickup - " + tail;
-    return kind + " - " + tail;
+    const std::string tail = Humanize(n), sep = tail.empty() ? "" : " \xC2\xB7 ";
+    if (kind == "guard") return side + (has("Patrol") ? "patrol" : has("GuardPost") ? "guard post" : "soldiers") + sep + tail;
+    if (kind == "people") return "Townsfolk" + sep + tail;
+    if (kind == "animal") return "Animal" + sep + tail;
+    if (kind == "birds") return "Birds" + sep + tail;
+    if (kind == "thing") return "Powder keg";
+    if (kind == "pickup") return "Pickup" + sep + tail;
+    return kind + sep + tail;
 }
 // Weather tab: time of day. The game hour is the float at 0x27485B8: TimeOfDayManager (world+0x8F0, live 2026-12-17) copies
 // *(mgr+0xB4) = 0x27485B8 into mgr+0x18C every frame (sub_414B30, writer found with the DR watch); writing 22.0 there turned the
@@ -740,6 +775,17 @@ static const std::vector<float>* Silhouette(uint64_t id) {
     }
     return it->second.empty() ? nullptr : &it->second;
 }
+// The middle of an object seen from above (its silhouette's box, object frame): placing puts this on the cursor, not
+// the object's own origin (some sit metres off their middle). 0,0 without a silhouette.
+static std::unordered_map<uint64_t, std::pair<float, float>> g_mids;
+static std::pair<float, float> Middle(uint64_t id) {
+    auto it = g_mids.find(id); if (it != g_mids.end()) return it->second;
+    std::pair<float, float> m{ 0, 0 };
+    if (auto* v = Silhouette(id)) { float lo[2] = { 1e9f, 1e9f }, hi[2] = { -1e9f, -1e9f };
+        for (size_t i = 0; i + 2 < v->size(); i += 3) for (int k = 0; k < 2; ++k) { lo[k] = (std::min)(lo[k], (*v)[i + k]); hi[k] = (std::max)(hi[k], (*v)[i + k]); }
+        if (lo[0] <= hi[0]) m = { (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2 }; }
+    return g_mids[id] = m;
+}
 // Every catalog row by id (brush pieces are placed from it whatever the library shows), and each object's colour
 // (MapCreator\colors.txt, the mean of its picture: tints its silhouette once placed).
 struct CatRow { std::string name, cell, from; bool prop = false; };
@@ -798,6 +844,7 @@ static void LoadBrushes() {
     fclose(in);
     g_ed.lib[kTabPaint].insert(g_ed.lib[kTabPaint].begin(), items.begin(), items.end());
     Log("brushes: %u, colours %u", (unsigned)g_brushes.size(), (unsigned)g_colors.size());
+    for (int T : { kTabObjects, kTabMisc, kTabPlants }) { LibItem li{}; li.kind = "erase"; li.name = "Delete tool"; g_ed.lib[T].insert(g_ed.lib[T].begin(), li); }
     LoadCaveKit(); LoadSets(); AddGroundItems(); LoadGround(); InterlockedExchange(&g_gReplay, 1); LoadPlaced(); CheckUnsaved();
     g_sessionStroke = g_stroke;   // what is older than this came from the saved map: undo stops there
 }
@@ -827,6 +874,13 @@ static const Surface kSurfaces[] = {
     { "Surface: stone", "rock", IM_COL32_(185, 185, 180) },         { "Surface: sand", "sand", IM_COL32_(235, 215, 160) },
     { "Surface: rough sand", "roughsand", IM_COL32_(210, 190, 140) }, { "Surface: wet sand", "wetsand", IM_COL32_(170, 150, 110) },
     { "Surface: mud", "mud", IM_COL32_(130, 100, 70) },              { "Surface: dead leaves", "leaves", IM_COL32_(170, 120, 60) },
+    // other islands' ground (crates/ac4map paint.rs FOREIGN): its textures come along with the map on save
+    { "Surface: eroded soil (Principe)", "eroded", IM_COL32_(185, 110, 70) },       { "Surface: forest floor (Principe)", "pleaves", IM_COL32_(200, 140, 70) },
+    { "Surface: beach sand (Principe)", "psand", IM_COL32_(225, 200, 150) },        { "Surface: wet beach sand (Principe)", "pwetsand", IM_COL32_(160, 140, 105) },
+    { "Surface: swamp moss (Charleston)", "swampmoss", IM_COL32_(95, 120, 60) },    { "Surface: moss (Charleston)", "moss2", IM_COL32_(110, 150, 70) },
+    { "Surface: lawn (Charleston)", "lawn", IM_COL32_(100, 170, 70) },              { "Surface: garden gravel (Charleston)", "gravel", IM_COL32_(165, 155, 140) },
+    { "Surface: jungle floor (Providencia)", "jungleleaves", IM_COL32_(140, 105, 60) },
+    { "Surface: cliff rock (rock formations)", "cliff", IM_COL32_(150, 140, 125) }, { "Surface: dark rough rock (rock formations)", "darkrock", IM_COL32_(90, 85, 80) },
 };
 static float g_strokeLevel, g_ringC[3]; static bool g_ringOk;
 // Rolling noise 0..1, as crates/ac4map ground.rs noise(): hills come out uneven like the island's own.
@@ -850,11 +904,22 @@ static float BaseZ(int gx, int gy) {
 // Drawing runs on the pad thread: it reads only heights found already (rays are cast on the camera thread).
 static float SeenZ(int gx, int gy) { auto it = g_gz.find({ gx, gy }); if (it != g_gz.end()) return it->second; auto jt = g_gbase.find({ gx, gy }); return jt != g_gbase.end() ? jt->second : NAN; }
 static float CurZ(int gx, int gy) { auto it = g_gz.find({ gx, gy }); return it != g_gz.end() ? it->second : BaseZ(gx, gy); }
+static bool AtTheWheel(void* pl) {   // the player Human's vehicle or ship wheel handle resolves to an object
+    __try {
+        void* h = ((void*(__cdecl*)(void*))0x013905A0)(pl); if (!h) return false;   // AIEntityHelper::GetHuman
+        for (int off : { 0x1A0, 0x1A4 }) { int* hc = *(int**)((uint8_t*)h + off); if (hc && (hc[0] & (hc[2] >> 31))) return true; }
+    } __except (1) {}
+    return false;
+}
+static void LiveDirty(int gx, int gy);
+void OverlayPaintDab(int kind, float x, float y, float r, float s); void OverlayPaintReset();
+static void StepPaint(int kind, float x, float y, float r); static void StepReset();
 static void ApplyGround(const GLine& k) {
     if (k.paint) {   // paint.rs: full strength inside half the radius, fading out to the rim
         int kind = 0; for (int i = 0; i < (int)(sizeof kSurfaces / sizeof *kSurfaces); ++i) if (k.op == kSurfaces[i].kind) kind = i;
         const int r = (int)ceilf(k.r / 2), cx = (int)floorf(k.x / 2 + 0.5f), cy = (int)floorf(k.y / 2 + 0.5f);
         for (int x = cx - r; x <= cx + r; ++x) for (int y = cy - r; y <= cy + r; ++y) if (hypotf(x * 2.0f - k.x, y * 2.0f - k.y) < k.r * 0.6f) { g_gpaint[{ x, y }] = kind; BaseZ(x, y); }
+        if (g_app == 1) { OverlayPaintDab(kind, k.x, k.y, k.r, k.s); StepPaint(kind, k.x, k.y, k.r); }   // and the ground's own look and sound, live
         return;
     }
     const int r = (int)ceilf(k.r / 2), cx = (int)floorf(k.x / 2 + 0.5f), cy = (int)floorf(k.y / 2 + 0.5f);
@@ -882,9 +947,9 @@ static void ApplyGround(const GLine& k) {
             for (auto& q : d) { const float w = CurZ(x + q[0], y + q[1]); if (!isnan(w)) { sum += w; ++n; } }
             if (!n) continue; v = z + (sum / n - z) * (std::min)(1.0f, f * k.s);
         } else continue;
-        nw.push_back({ { x, y }, v < -60 ? -60 : v > 300 ? 300 : v });
+        nw.push_back({ { x, y }, v < -60 ? -60 : v > 160 ? 160 : v });   // ground.rs LIVE_LOW / LIVE_HIGH: live ground stays in its tall tree
     }
-    for (auto& p : nw) g_gz[p.first] = p.second;
+    for (auto& p : nw) { g_gz[p.first] = p.second; LiveDirty(p.first.first, p.first.second); }
 }
 static void SaveGround() {
     Edited();
@@ -906,7 +971,7 @@ static void LoadGround() {
     g_baked = n < g_ground.size() ? n : g_ground.size();
     Log("ground: %u touches, %u of them in the installed map", (unsigned)g_ground.size(), (unsigned)g_baked);
 }
-static void ReplayGround() { g_gz.clear(); g_gpaint.clear(); if (g_baked > g_ground.size()) g_baked = g_ground.size(); for (size_t i = g_baked; i < g_ground.size(); ++i) ApplyGround(g_ground[i]); }
+static void ReplayGround() { g_gz.clear(); g_gpaint.clear(); OverlayPaintReset(); StepReset(); if (g_baked > g_ground.size()) g_baked = g_ground.size(); for (size_t i = g_baked; i < g_ground.size(); ++i) ApplyGround(g_ground[i]); }
 static bool GroundPoint(float p[3]);
 // Roads (Far Cry's road tool): A at each point; from the last point to this one the ground is levelled from one point's
 // height to the other's and painted, as ground touches every metre (the same "flatten" and paint lines a brush makes,
@@ -940,8 +1005,11 @@ static void GroundTick() {
     static float last[2]; static int frames;
     const bool pressed = InterlockedExchange(&g_gPressed, 0) != 0;
     if (!g_ringOk || !(g_gHeld || pressed)) return;
-    const bool shape = g_gKind == 1; const int i = g_gIndex;
-    if (pressed) { ++g_stroke; g_strokeLevel = shape && i == 0 ? 2.0f + g_ed.lift : gp[2]; frames = 1000; Log("ground: %s stroke %d at %.1f %.1f %.1f level %.2f", shape ? kGroundNames[i] : kSurfaces[i].name, g_stroke, gp[0], gp[1], gp[2], g_strokeLevel); }
+    const bool shape = g_gKind == 1, make = g_gKind == 3; const int i = g_gIndex;
+    // "Make ground: <material>" (krys 2026-12-19: pick dirt, press A, ground of it props up): each press raises the ground
+    // 1.5 m above where you aim (over water: an island 1.5 m high) and covers it with that material; held, it spreads at
+    // that height. The same "land" and paint touches as the separate tools, so save, undo and the built map take them.
+    if (pressed) { ++g_stroke; g_strokeLevel = make ? (std::max)(gp[2], 0.0f) + 1.5f + g_ed.lift : shape && i == 0 ? 2.0f + g_ed.lift : gp[2]; frames = 1000; Log("ground: %s stroke %d at %.1f %.1f %.1f level %.2f", shape ? kGroundNames[i] : kSurfaces[i].name, g_stroke, gp[0], gp[1], gp[2], g_strokeLevel); }
     if (++frames >= 8 || hypotf(gp[0] - last[0], gp[1] - last[1]) > g_brushR * 0.3f) {
         // Raise, lower and rough up build at a steady 1.5 m a second of holding (was 0.5 m a touch, so a held stick in
         // one spot grew a needle 8 m tall in 2 s). The amount follows the time since the last touch, capped at 0.5 m.
@@ -949,12 +1017,15 @@ static void GroundTick() {
         if (shape && (kGroundOps[i] == std::string("raise") || kGroundOps[i] == std::string("lower") || kGroundOps[i] == std::string("rough") || kGroundOps[i] == std::string("hills") || kGroundOps[i] == std::string("crags")))
             sv = pressed ? 0.25f : (std::min)(0.5f, (std::max)(0.03f, (nowT - lastAt) * 0.0015f));
         lastAt = nowT;
-        GLine k{ shape ? kGroundOps[i] : kSurfaces[i].kind, gp[0], gp[1], g_brushR, sv, g_strokeLevel, g_stroke, !shape };
+        if (make) { GLine m{ "land", gp[0], gp[1], g_brushR, 1.0f, g_strokeLevel, g_stroke, false }; g_ground.push_back(m); ApplyGround(m); }
+        GLine k{ shape ? kGroundOps[i] : kSurfaces[i].kind, gp[0], gp[1], make ? g_brushR * 0.9f : g_brushR, sv, g_strokeLevel, g_stroke, !shape };
         g_ground.push_back(k); ApplyGround(k); SaveGround(); last[0] = gp[0]; last[1] = gp[1]; frames = 0;
     }
 }
 static void AddGroundItems() {
     std::vector<LibItem> items;
+    for (int i = 0; i < (int)(sizeof kSurfaces / sizeof *kSurfaces); ++i) {   // first: one press makes ground of this material
+        LibItem li{}; li.kind = "surface"; li.name = std::string("Make ground: ") + (strchr(kSurfaces[i].name, ' ') + 1); li.src[0] = (float)i; li.src[1] = 1; items.push_back(li); }
     for (int i = 0; i < kGroundN; ++i) { LibItem li{}; li.kind = "ground"; li.name = kGroundNames[i]; li.src[0] = (float)i; items.push_back(li); }
     for (int i = 0; i < (int)(sizeof kSurfaces / sizeof *kSurfaces); ++i) { LibItem li{}; li.kind = "surface"; li.name = kSurfaces[i].name; li.src[0] = (float)i; items.push_back(li); }
     static const struct { const char* n; int s; } RD[] = { { "Road: dirt path", 1 }, { "Road: stone road", 2 }, { "Road: sand track", 3 } };
@@ -1204,7 +1275,10 @@ static std::string NearestCell(float x, float y) {
 }
 // Search (LB + RS click, or F3 on the keyboard): type a word, every tab's items with it in their name are found, the
 // first one picked; d-pad left / right go to the next and the one before; Enter, A or B end it (the pick stays).
+static bool g_libOpen; static uint16_t g_libMask;   // the full-screen Library (RS); buttons held when it closes stay out until let go
 static bool g_searching; static std::string g_query; static std::vector<std::pair<int, int>> g_hits; static int g_hitAt;
+static std::set<uint64_t> g_peopleIds;   // ids of the People tab's townsfolk (for the "too many close together" warning)
+static volatile LONG g_fakeDown;   // test aid ("press HEX" in watch.txt): buttons counted as pressed on the next editor frame
 static char g_find[64];   // test aid ("find TEXT" in watch.txt): the next frame picks the first item of the tab whose name has TEXT
 static volatile LONG g_saveState;   // 0 idle, 1 saving, 2 saved, 3 failed
 // What a save writes, copied on the game thread when the save starts (the game thread keeps editing meanwhile).
@@ -1352,6 +1426,14 @@ static DWORD WINAPI SaveThread(LPVOID) {
         if (none) { char d[MAX_PATH]; sprintf_s(d, "%sbuild", g_proj); CreateDirectoryA(d, nullptr); strcat_s(d, "\\Mods"); CreateDirectoryA(d, nullptr); sprintf_s(d, "%sbuild\\Mods\\%s", g_proj, g_mod); CreateDirectoryA(d, nullptr);
             strcat_s(d, "\\EMPTY"); FILE* e = nullptr; if (!fopen_s(&e, d, "w") && e) fclose(e); code = 0; Log("save: nothing for the add-on - the pieces kept live are saved"); }
     }
+    if (code == 0) {   // the live ground's index of the new build (ac4map live-tiles): which objects hold the solid and the tiles
+        char forge[MAX_PATH], outf[MAX_PATH], c2[2048]; sprintf_s(forge, "%sbuild\\Mods\\%s\\DataPC_%s.forge", g_proj, g_mod, g_mod); sprintf_s(outf, "%sbuild\\Mods\\%s\\livetiles.txt", g_proj, g_mod);
+        if (GetFileAttributesA(forge) != INVALID_FILE_ATTRIBUTES) {
+            sprintf_s(c2, "\"%sac4map.exe\" live-tiles \"%s\" \"%s\"", g_work, forge, outf);
+            STARTUPINFOA s2{ sizeof s2 }; PROCESS_INFORMATION p2{};
+            if (CreateProcessA(nullptr, c2, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, g_work, &s2, &p2)) { WaitForSingleObject(p2.hProcess, 120000); DWORD c3 = 1; GetExitCodeProcess(p2.hProcess, &c3); CloseHandle(p2.hProcess); CloseHandle(p2.hThread); Log("save: live tiles exit %lu", c3); }
+        }
+    }
     if (code == 0 && g_edgeClosed && g_edge.size() >= 3) {
         char f[MAX_PATH]; sprintf_s(f, "%sbuild\\Mods\\%s\\edge.txt", g_proj, g_mod); FILE* o = nullptr; void* wd = ((void*(__cdecl*)())0x54D4D0)();
         if (wd && !fopen_s(&o, f, "w") && o) { fprintf(o, "world %llX\n", (unsigned long long)WorldId(wd)); for (auto& c : g_edge) fprintf(o, "%.2f %.2f\n", c[0], c[1]); fclose(o); Log("save: play area, %u corners", (unsigned)g_edge.size()); }
@@ -1395,6 +1477,8 @@ static void InstallSavedMap(const char* proj, const char* mod) {
     CreateDirectoryA(dst, nullptr);
     { char se[MAX_PATH], de[MAX_PATH]; sprintf_s(se, "%s\\edge.txt", src); sprintf_s(de, "%s\\edge.txt", dst);
       if (GetFileAttributesA(se) != INVALID_FILE_ATTRIBUTES) MoveFileExA(se, de, MOVEFILE_REPLACE_EXISTING); else DeleteFileA(de); }
+    { char sl[MAX_PATH], dl[MAX_PATH]; sprintf_s(sl, "%s\\livetiles.txt", src); sprintf_s(dl, "%s\\livetiles.txt", dst);
+      if (GetFileAttributesA(sl) != INVALID_FILE_ATTRIBUTES) MoveFileExA(sl, dl, MOVEFILE_REPLACE_EXISTING); else DeleteFileA(dl); }
     char ss[MAX_PATH], ds[MAX_PATH]; sprintf_s(ss, "%s\\mapsettings.txt", src); sprintf_s(ds, "%s\\mapsettings.txt", dst);
     if (GetFileAttributesA(ss) != INVALID_FILE_ATTRIBUTES) MoveFileExA(ss, ds, MOVEFILE_REPLACE_EXISTING); else DeleteFileA(ds);
     if (MoveFileExA(sf, df, MOVEFILE_REPLACE_EXISTING)) { RemoveDirectoryA(src); Log("saved map installed: %s", df); }
@@ -1446,7 +1530,8 @@ static void ApplyMapSettings() {   // render-camera hook, once: a world with a p
 // Changes to the map's own objects (RE: an entity's matrix is +0x10..+0x4F, rows then position, as placed copies are written;
 // world list world+0x80/+0x84, record +0xC = the entity's file id = its id in names.txt). Saved as build-mod moves / hides; a detail
 // change is the original hidden plus a copy with its own LOD levels (Add.lod) at the same matrix. MapCreator\changes.txt.
-struct Sel { void* ent; uint64_t id; int pi = -1; };   // pi: index of one of your own placed pieces (ent may then be null: not loaded, or not saved yet)
+struct Sel { void* ent; uint64_t id; int pi = -1; };
+static bool g_eraseOn; static Sel g_hover; static std::string g_hoverName;   // pi: index of one of your own placed pieces (ent may then be null: not loaded, or not saved yet)
 static Sel g_sel{};
 static bool Selected() { return g_sel.ent || g_sel.pi >= 0; }
 static void SaveChanges() {
@@ -1495,7 +1580,7 @@ static bool IsScenery(uint32_t e) {
     }
     return vis;
 }
-static void SelectNear(void* w) {
+static void SelectNear(void* w, bool quiet = false) {
     const uint32_t arr = Rd<uint32_t>((uintptr_t)w + 0x80), cnt = Rd<uint32_t>((uintptr_t)w + 0x84);
     float best = 6.0f * 6.0f; g_sel = {};
     int bp = -1; float bpd = 6.0f * 6.0f;   // the nearest of your own placed pieces
@@ -1523,9 +1608,11 @@ static void SelectNear(void* w) {
             if (fabsf(Rd<float>(en + 0x40) - r.p[0]) < 0.05f && fabsf(Rd<float>(en + 0x44) - r.p[1]) < 0.05f && fabsf(Rd<float>(en + 0x48) - r.p[2]) < 0.05f) e = (void*)en;
         }
         g_sel = { e, 0, bp };
+        if (quiet) return;
         Log("select: placed piece %d (%s), %.1f m from the cursor, %s", bp, r.label.c_str(), sqrtf(bpd), e ? "in the world" : "not in the world (marker)");
         Toast(false, "Selected: %s  (placed by you)", r.label.c_str());
     }
+    else if (quiet) return;
     else if (g_sel.ent) { Log("select: %s (%llX) %.1f m from the cursor", g_names[g_sel.id].name.c_str(), (unsigned long long)g_sel.id, sqrtf(best)); Toast(false, "Selected: %s", Pretty(g_names[g_sel.id].name).c_str()); }
     else Toast(true, "Nothing within 6 m of the cursor to select");
 }
@@ -1722,6 +1809,7 @@ static std::vector<uint64_t> g_spawnIds;
 // loaders use it; GetObjectByID 0x00A1F160 faulted at 0x00A1DC18 on a just-loaded datablock id (live 2026-12-18) and the
 // fault left the handle lock 0x04DD6020 held, which froze the game). The reference is kept for the session (keeps it loaded).
 static std::unordered_map<uint64_t, int*> g_refs;
+bool OverlayBufferInfo(void* p, unsigned* bytes, unsigned* usage, unsigned* cpu, unsigned* bind);
 static void* ObjById(uint64_t id) {
     int* hc = nullptr; auto it = g_refs.find(id);
     if (it != g_refs.end()) hc = it->second;
@@ -2046,14 +2134,36 @@ static void EditorFrame(const Pad* p) {
     // pushes HUD mode 14 with sub_133FD70(this = *0x4DE3788, 14) and pops it with sub_1345150(this, 14). UNVERIFIED live.
     if (!g_ed.hudHidden) { void* hm = (void*)Rd<uint32_t>(0x4DE3788); if (hm) { ((void(__thiscall*)(void*, int))0x133FD70)(hm, 14); g_ed.hudHidden = true; Log("hud: hidden"); } }
     if (g_openFresh) { g_openFresh = false; g_ed.prevButtons = 0xFFFF; }
-    const uint16_t b = p ? p->buttons : 0; uint16_t down = b & ~g_ed.prevButtons; g_ed.prevButtons = b;
+    const uint16_t braw = p ? p->buttons : 0; g_libMask &= braw; const uint16_t b = braw & ~g_libMask; uint16_t down = b & ~g_ed.prevButtons; g_ed.prevButtons = b;
+    if (const uint16_t f = (uint16_t)InterlockedExchange(&g_fakeDown, 0)) { down |= f; Log("pad: test press %04X", f); }   // "press HEX" in watch.txt
     if (g_imported && (down & ~0x0010)) { down &= 0x0010; Toast(true, "A shared map was opened - restart the game to edit it (START exits)"); }   // only START (exit) still works
     int tab = g_view.tab, item = g_view.item;
+    // The Library, full screen (RS opens it): d-pad moves over the picture grid, LB / RB the kind, X the detail, A takes the
+    // piece in hand, B (or RS) closes. Nothing else acts while it is open.
+    if (g_libOpen && !g_ed.touring && !g_searching) {
+        const bool srch = (down & 0x0080) && (b & 0x0100);   // LB + RS: search, the Library stays open
+        const int cols = kLibCols, nn = (int)g_ed.lib[tab].size();
+        if (down & 0x0100) { tab = (tab + kTabs - 1) % kTabs; if (g_app == 0 && tab < kTabPlants) tab = kTabs - 1; item = 0; }
+        if (down & 0x0200) { tab = (tab + 1) % kTabs; if (g_app == 0 && tab < kTabPlants) tab = kTabPlants; item = 0; }
+        if (nn) {
+            if (down & 0x0004) item = item > 0 ? item - 1 : 0;
+            if (down & 0x0008) item = item + 1 < nn ? item + 1 : nn - 1;
+            if (down & 0x0001) item = item >= cols ? item - cols : item;
+            if (down & 0x0002) item = item + cols < nn ? item + cols : (item / cols < (nn - 1) / cols ? nn - 1 : item);
+        }
+        if (down & 0x4000) { g_ed.detail = (g_ed.detail + 1) % kDetails; Toast(false, "Detail of what you place next: %s", kDetailNames[g_ed.detail]); }
+        if (down & (0x1000 | 0x2000 | (srch ? 0 : 0x0080))) {
+            g_libOpen = false; g_libMask = b;
+            if ((down & 0x1000) && nn) Toast(false, "In hand: %s", g_ed.lib[tab][item].name.c_str());
+            Log("library: closed");
+        }
+        down = srch ? 0x0080 : 0; g_view.tab = tab; g_view.item = item;
+    }
     bool jumped = false; if (g_jumpTab >= 0) { tab = g_jumpTab; item = g_jumpItem; g_jumpTab = -1; jumped = true; }
     const bool lbHeld = (b & 0x0100) != 0;   // LB + d-pad tilts (the piece in hand or the selected one)
-    if ((down & 0x0001) && !lbHeld) { tab = (tab + kTabs - 1) % kTabs; jumped = false; }                 // d-pad up / down: tool tab
-    if ((down & 0x0002) && !lbHeld) { tab = (tab + 1) % kTabs; jumped = false; }
-    if (g_app == 0 && tab < kTabPlants) tab = (down & 0x0001) && !lbHeld ? kTabs - 1 : kTabPlants;   // the Map Editor has no ground tools
+    if ((down & 0x0004) && !lbHeld && !g_searching) { tab = (tab + kTabs - 1) % kTabs; jumped = false; }   // d-pad left / right: tool tab (the AC4 menus' tab bar)
+    if ((down & 0x0008) && !lbHeld && !g_searching) { tab = (tab + 1) % kTabs; jumped = false; }
+    if (g_app == 0 && tab < kTabPlants) tab = (down & 0x0004) && !lbHeld ? kTabs - 1 : kTabPlants;   // the Map Editor has no ground tools
     if (tab != g_view.tab && !jumped) item = 0;
     // Photo tour on first open: show each library item for a moment so the panel can take its picture.
     if (g_ed.touring) {
@@ -2064,7 +2174,7 @@ static void EditorFrame(const Pad* p) {
                 g_ed.tourFrames = 0;
                 if (++g_ed.tourItem >= (int)g_ed.lib[g_ed.tourTab].size() || !g_ed.lib[g_ed.tourTab][g_ed.tourItem].templ) {
                     g_ed.tourItem = 0;
-                    static const int order[] = { kTabObjects, kTabPlants, kTabTerrain, kTabPaint }; int nx = -1;
+                    static const int order[] = { kTabObjects, kTabPlants, kTabMisc, kTabTerrain, kTabPaint }; int nx = -1;
                     for (int o = 0; o < 3; ++o) if (order[o] == g_ed.tourTab) for (int q = o + 1; q < 4 && nx < 0; ++q) if (!g_ed.lib[order[q]].empty() && g_ed.lib[order[q]][0].templ) nx = order[q];
                     if (nx >= 0) g_ed.tourTab = nx;
                     else { g_ed.touring = false; tab = kTabObjects; item = 0; Log("tour: done"); }
@@ -2080,10 +2190,10 @@ static void EditorFrame(const Pad* p) {
     if (g_sel.pi >= 0) { EditPlaced(p, b, down); down &= ~(0x1000 | 0x2000 | 0x4000 | 0x8000 | 0x0080); }
     else if (g_sel.ent) { EditSelected(p, b, down); down &= ~(0x1000 | 0x2000 | 0x4000 | 0x8000 | 0x0080); }
     int n = (int)g_ed.lib[tab].size();
-    if (n) {                                                            // left / right: library (held: repeats; with RB: next letter)
-        const uint16_t lr = (lbHeld || g_searching) ? 0 : (b & 0x000C); static int held = 0; held = lr ? held + 1 : 0;
-        const bool step = (down & 0x000C) || (held > 18 && held % 3 == 0);
-        const int dir = (lr & 0x0004) ? -1 : 1;
+    if (n) {                                                            // up / down: library list (held: repeats; with RB: next letter)
+        const uint16_t lr = (lbHeld || g_searching || g_libOpen) ? 0 : (b & 0x0003); static int held = 0; held = lr ? held + 1 : 0;
+        const bool step = (down & 0x0003) || (held > 18 && held % 3 == 0);
+        const int dir = (lr & 0x0001) ? -1 : 1;
         if (step && lr && (b & 0x0200)) {
             // The live items from around the camera (unsorted) count as one group; the rest is sorted by name.
             auto key = [&](int i) { const LibItem& l = g_ed.lib[tab][i]; return l.templ ? '\1' : (char)toupper((unsigned char)l.name[0]); };
@@ -2109,7 +2219,7 @@ static void EditorFrame(const Pad* p) {
     else if (p && (b & 0x0200) && !Selected()) g_ed.lift += ((p->rt - p->lt) / 255.0f) * 3.0f * g_dt;   // RB + triggers: raise / lower
     // Right stick click: detail of what is placed next (its own LOD levels in the saved map); with RB: reset turn and raise.
     if ((down & 0x0080) && (b & 0x0200)) { g_ed.lift = 0; g_ed.yaw = 0; g_tiltP = g_tiltR = 0; Toast(false, "Turn, tilt and raise back to 0"); }
-    else if ((down & 0x0080) && !lbHeld && !g_searching) { g_ed.detail = (g_ed.detail + 1) % kDetails; Toast(false, "Detail of what you place next: %s", kDetailNames[g_ed.detail]); }
+    else if ((down & 0x0080) && !lbHeld && !g_searching && !g_libOpen) { g_libOpen = true; Log("library: open"); }   // RS: the Library
     {   // search
         static bool f3was; const bool f3 = (GetAsyncKeyState(VK_F3) & 0x8000) != 0; DWORD fg = 0; GetWindowThreadProcessId(GetForegroundWindow(), &fg);
         const bool f3hit = f3 && !f3was && fg == GetCurrentProcessId(); f3was = f3;
@@ -2130,11 +2240,11 @@ static void EditorFrame(const Pad* p) {
                 if (!g_hits.empty()) { tab = g_hits[0].first; item = g_hits[0].second; }
                 Log("search: '%s' %u found", g_query.c_str(), (unsigned)g_hits.size());
             }
-            if (!g_hits.empty() && (down & 0x000C)) {
-                g_hitAt = (g_hitAt + ((down & 0x0004) ? -1 : 1) + (int)g_hits.size()) % (int)g_hits.size();
+            if (!g_hits.empty() && (down & 0x0003)) {
+                g_hitAt = (g_hitAt + ((down & 0x0001) ? -1 : 1) + (int)g_hits.size()) % (int)g_hits.size();
                 tab = g_hits[g_hitAt].first; item = g_hits[g_hitAt].second;
             }
-            down &= ~(0x1000 | 0x2000 | 0x4000 | 0x8000 | 0x0080 | 0x000C);
+            down &= ~(0x1000 | 0x2000 | 0x4000 | 0x8000 | 0x0080 | 0x000F);
             if (end) { g_searching = false; Log("search: done ('%s', %u found)", g_query.c_str(), (unsigned)g_hits.size()); if (!g_query.empty()) Toast(false, g_hits.empty() ? "Nothing called \"%s\"" : "Search: %s", g_query.c_str()); }
             n = (int)g_ed.lib[tab].size();
         }
@@ -2148,6 +2258,19 @@ static void EditorFrame(const Pad* p) {
     }
     const LibItem* li = n ? &g_ed.lib[tab][item < n ? item : 0] : nullptr;
     g_setPreview = li && li->kind == "set" && !Selected() ? (int)li->src[0] : -1;
+    // The Delete tool (krys 2026-12-18): what the cursor is on lights up red; A deletes it (as select + RB + B), B undoes.
+    g_eraseOn = li && li->kind == "erase" && !Selected();
+    if (g_eraseOn) {
+        static DWORD at; if (GetTickCount() - at > 150) { at = GetTickCount(); const Sel keep = g_sel; if (g_cursor.ok) SelectNear(w, true); else g_sel = {}; g_hover = g_sel; g_sel = keep; }
+        g_hoverName.clear();
+        if (g_hover.pi >= 0 && g_hover.pi < g_ed.nPlaced) g_hoverName = g_ed.placed[g_hover.pi].label;
+        else if (g_hover.ent) { auto nm = g_names.find(g_hover.id); if (nm != g_names.end()) g_hoverName = Pretty(nm->second.name); }
+        if (down & 0x1000) {
+            if (g_hover.ent || g_hover.pi >= 0) { g_sel = g_hover; g_hover = {}; if (g_sel.pi >= 0) EditPlaced(p, 0x0200, 0x2000); else EditSelected(p, 0x0200, 0x2000); g_sel = {}; }
+            else Toast(true, "Nothing under the cursor to delete (aim at it)");
+            down &= ~0x1000;
+        }
+    } else { g_hover = {}; g_hoverName.clear(); }
     const int want = li ? tab * 100000 + item : -1;
     if (g_ed.ghost && g_ed.ghostItem != want) { RemoveEnt(g_ed.ghost); g_ed.ghost = nullptr; g_ed.ghostLive = false; g_ed.stable = 0; }
     if (!g_ed.ghost && li && !li->templ && (li->kind == "prop" || li->kind == "thing") && g_ed.libBuilt) {   // a piece from another island: load its block, then show it in hand
@@ -2163,6 +2286,10 @@ static void EditorFrame(const Pad* p) {
     float at[3] = { g_cursor.p[0], g_cursor.p[1], g_cursor.p[2] + g_ed.lift };
     if (g_view.snap) { const float gs = (float)g_view.snap; at[0] = floorf(at[0] / gs + 0.5f) * gs; at[1] = floorf(at[1] / gs + 0.5f) * gs; }
     const int sock = li && tab == kTabCaves ? (int)li->src[1] : 0;
+    if (li && !sock && li->id && li->kind != "brush" && li->kind != "ground" && li->kind != "surface") {   // its middle on the cursor
+        const auto md = Middle(li->id); const float c = cosf(g_ed.yaw), sn = sinf(g_ed.yaw);
+        at[0] -= md.first * c - md.second * sn; at[1] -= md.first * sn + md.second * c;
+    }
     g_view.chain = sock && g_chainOn && g_chain.ok; g_view.chainOn = g_chainOn;
     if (g_view.chain) { float o[3], y; Chain nx; SocketPose(kSockets[sock - 1], g_chain, o, y, nx); memcpy(at, o, 12); g_ed.yaw = y; }
     // While taking pictures the preview hangs 7 m in front of the camera, so it fills the picture.
@@ -2321,6 +2448,12 @@ static void EditorFrame(const Pad* p) {
         }
         Log("place: %s (marker) at %.2f %.2f %.2f (%d placed)", li->name.c_str(), at[0], at[1], at[2], g_ed.nPlaced); Edited();
         if ((li->kind == "guard" || li->kind == "people") && !OnNav(at)) { Toast(true, "Nobody walks here (no walking ground) - he will not come. B undoes it"); Log("place: off the walking ground"); }
+        else if (li->kind == "people") {   // the game leaves some standing stiff, arms out, when many groups are close (20 groups: most; 6: 1 of 9 - test copy 2026-12-19)
+            int n = 0; for (const LibItem& x : g_ed.lib[kTabPeople]) if (x.kind == "people") g_peopleIds.insert(x.id);   // n counts the one just placed too
+            for (int i = 0; i < g_ed.nPlaced; ++i) { const PlacedRec& r = g_ed.placed[i]; const float dx = r.p[0] - at[0], dy = r.p[1] - at[1];
+                if (!r.ent && g_peopleIds.count(r.id) && dx * dx + dy * dy < 30.0f * 30.0f) ++n; }
+            if (n >= 8) { Toast(true, "%d groups of people within 30 m: with this many, the game leaves some standing stiff", n); Log("place: %d people groups within 30 m", n); }
+        }
     }
     if ((down & 0x1000) && li && li->templ && g_cursor.ok && g_ed.nPlaced < 4096) {    // A: place a copy here
         void* e = Instantiate(li->templ);
@@ -2341,7 +2474,7 @@ static void EditorFrame(const Pad* p) {
     // A stroke starts only on a free press of A (not RB + A, not while something is selected) and lasts while A is held.
     const bool freeA = (down & 0x1000) && !Selected() && !(b & 0x0200) && !g_ed.touring;
     static bool gStroke, pStroke; if (!(b & 0x1000)) gStroke = pStroke = false;
-    g_gKind = li && li->kind == "ground" ? 1 : li && li->kind == "surface" ? 2 : 0; g_gIndex = li ? (int)li->src[0] : 0;
+    g_gKind = li && li->kind == "ground" ? 1 : li && li->kind == "surface" ? (li->src[1] > 0 ? 3 : 2) : 0; g_gIndex = li ? (int)li->src[0] : 0;
     if (g_gKind && freeA) { gStroke = true; InterlockedExchange(&g_gPressed, 1); }
     g_gHeld = gStroke && g_gKind;
     if (li && li->kind == "brush" && freeA && g_cursor.ok) { pStroke = true; ++g_stroke; Log("paint: %s stroke %d", li->name.c_str(), g_stroke); }
@@ -2350,11 +2483,13 @@ static void EditorFrame(const Pad* p) {
     }
     // Save: hold the left stick in for half a second (a click while flying does nothing).
     static DWORD lsAt; static bool lsDone; const DWORD nowT = GetTickCount();
-    if ((b & 0x0040) && !g_imported) { if (!lsAt) lsAt = nowT; } else { lsAt = 0; lsDone = false; }
+    if (((b & 0x0040) || g_wantSave) && !g_imported) { if (!lsAt) lsAt = g_wantSave ? nowT - 600 : nowT; } else { lsAt = 0; lsDone = false; }
+    if (g_wantSave && lsDone) g_wantSave = false;
     g_view.saveHold = lsAt && !lsDone ? (float)(nowT - lsAt) / 600.0f : 0.0f;
     if (lsAt && !lsDone && nowT - lsAt >= 600 && g_saveState == 1) { lsDone = true; Toast(true, "Still saving the last time - wait for it"); }
-    if (lsAt && !lsDone && nowT - lsAt >= 600 && g_saveState != 1) {   // left stick held: save the map
+    if (lsAt && !lsDone && nowT - lsAt >= 600 && g_saveState != 1) {   // left stick held: save the map (with RB: then reload the game)
         lsDone = true;
+        g_reloadAfter = (b & 0x0200) != 0 || g_wantSave == 2; if (g_reloadAfter) Log("reload: after this save");
         // Tunnels carve the ground: every 2 m square under a tunnel piece's shape (its triangles seen from above)
         // becomes a hole, so the ground does not fill the tunnel (a hill raised over it stops at the rock).
         g_tunnelHoles.clear();
@@ -2410,6 +2545,10 @@ static void EditorFrame(const Pad* p) {
         // Entity::SetGlobalMatrixInternal sub_528200 thiscall(ent, matrix*, 1), as the AC4-SDK pilot teleport (live PASS
         // 2026-11-15, there on the player frame; here on the frame function's thread - UNVERIFIED until this run).
         void* pl = g_cursor.ok ? ((void*(__thiscall*)(void*))0x70E810)(w) : nullptr;
+        // At the ship's wheel (Human m_Data.m_Vehicle +0x1A0 / m_DrivableShipWheel +0x1A4, AC4-SDK scimitar Human.h offsets
+        // measured with offsetof): moving him then leaves the game in ship controls on land (krys 2026-12-18: "B becomes
+        // brace"). He stays at the wheel; the editor just closes.
+        if (pl && AtTheWheel(pl)) { Toast(true, "Edward is at the ship's wheel - let go of it first, then play-test from the editor"); Log("play-test: at the wheel, not moved"); pl = nullptr; }
         if (pl) {
             alignas(16) float m[16]; memcpy(m, (void*)((uintptr_t)pl + 0x10), 64);
             m[12] = g_cursor.p[0]; m[13] = g_cursor.p[1]; m[14] = g_cursor.p[2] + 0.05f;
@@ -2485,11 +2624,13 @@ static void EditorFrame(const Pad* p) {
         }
     }
     EnterCriticalSection(&g_viewCs);
+    g_view.libOpen = g_libOpen; for (int T = 0; T < kTabs; ++T) g_view.tabCount[T] = (int)g_ed.lib[T].size();
     g_view.app = g_app == 1; g_view.open = true; g_view.tab = tab; g_view.item = n ? (item < n ? item : 0) : 0; g_view.nItems = n;
     g_view.winFirst = g_view.item - kWin / 2 < 0 ? 0 : g_view.item - kWin / 2;
     for (int i = g_view.winFirst; i < n && i < g_view.winFirst + kWin; ++i) {
         const LibItem& l = g_ed.lib[tab][i]; const int j = i - g_view.winFirst;
-        strncpy_s(g_view.items[j], l.name.c_str(), _TRUNCATE); g_view.keys[j] = tab * 100000 + i; g_view.ids[j] = l.kind == "quest" && !l.look.empty() ? _strtoui64(l.look.c_str(), nullptr, 16) : l.id;   // a quest item's picture is of its look g_view.live[j] = l.templ != 0;
+        strncpy_s(g_view.items[j], l.name.c_str(), _TRUNCATE); g_view.keys[j] = tab * 100000 + i; g_view.ids[j] = l.kind == "quest" && !l.look.empty() ? _strtoui64(l.look.c_str(), nullptr, 16) : l.id;   // a quest item's picture is of its look
+        g_view.live[j] = l.templ != 0 && tab != kTabWeather && tab != kTabQuests && l.kind != "brush" && l.kind != "ground" && l.kind != "surface" && l.kind != "edge" && l.kind != "road";   // loaded near the camera: it shows the moment it is placed
         g_view.tileCol[j] = l.kind == "surface" ? kSurfaces[(int)l.src[0]].rgb | 0xFF000000u : 0;
     }
     g_view.previewKey = g_ed.ghost ? want : -1; g_view.stable = g_ed.stable; g_view.touring = g_ed.touring;
@@ -2502,16 +2643,17 @@ static void EditorFrame(const Pad* p) {
         int nl = 0; auto L = [&](const char* g, const char* t) { if (nl < kLegend) { strcpy_s(g_view.legend[nl].g, g); strcpy_s(g_view.legend[nl].t, t); ++nl; } };
         const bool brushL = li && li->kind == "brush", groundL = li && (li->kind == "ground" || li->kind == "surface"), weatherL = tab == kTabWeather;
         if (g_ed.touring) L("A", "any button: skip the pictures");
+        else if (g_libOpen) { L("A", "Take in hand"); L("B", "Close"); L("+", "Move"); L("LB", "Kind"); L("RB", "Kind"); L("X", "Detail"); L("LB", "+ RS: search"); }
         else if (g_naming) { L("A", "Done"); L("B", "Done"); }
-        else if (g_searching) { L("LEFT", "Found before"); L("RIGHT", "Next found"); L("A", "Done"); L("B", "Done"); }
+        else if (g_searching) { L("UP", "Found before"); L("DOWN", "Next found"); L("A", "Done"); L("B", "Done"); }
         else if (g_sel.pi >= 0 && g_sel.pi < g_ed.nPlaced && Walker(g_ed.placed[g_sel.pi])) { L("A", "Move here"); L("X", "Turn"); L("RB", "+ X: walk to here"); L("RB", "+ RS: his own walk"); L("B", "Done"); L("RB", "+ Y: copy"); L("RB", "+ B: delete"); }
         else if (Selected()) { L("A", "Move here"); L("X", "Turn -15\xC2\xB0"); L("Y", "Turn +15\xC2\xB0"); L("RB", "+ triggers: raise"); L("RS", "Detail"); L("B", "Done"); L("RB", "+ X: gather"); L("RB", g_gather.empty() && g_gatherObj.empty() ? "+ Y: copy" : "+ Y: make set"); L("RB", "+ B: delete"); L("LB", "+ X/Y: fine turn"); L("LB", "+ pad: tilt"); }
-        else if (weatherL) { L("A", li && li->kind == "name" ? "Type the name" : "Use"); L("B", "Undo"); L("LS", "hold: Save"); L("BACK", "Play here"); L("START", "Exit"); }
-        else if (brushL || groundL) { L("A", groundL ? "hold: Shape" : "hold: Paint"); L("B", "Undo stroke"); L("RB", "+ triggers: size"); if (brushL) { L("X", "Turn"); L("RS", "Detail"); } L("LB", "Fly fast"); L("LS", "hold: Save"); L("BACK", "Play here"); L("START", "Exit"); }
-        else if (li && li->kind == "edge") { L("A", g_edgeClosed ? "(closed)" : g_edge.size() >= 3 ? "Next corner / first: close" : "Next corner"); L("B", "Take back a corner"); L("RB", "+ B: remove the edge"); L("LB", "Fly fast"); L("LS", "hold: Save"); L("BACK", "Play here"); L("START", "Exit"); }
-        else if (li && li->kind == "road") { L("A", g_roadOk ? "Lay the road to here" : "Start a road"); L("B", "Undo"); L("LB", "Fly fast"); L("LS", "hold: Save"); L("BACK", "Play here"); L("START", "Exit"); }
-        else if (li && li->kind == "set") { L("A", "Put the set down"); L("B", "Undo"); L("X", "Turn -15\xC2\xB0"); L("Y", "Turn +15\xC2\xB0"); L("RB", "+ B: throw the set away"); L("LB", "Fly fast"); L("LS", "hold: Save"); L("BACK", "Play here"); L("START", "Exit"); }
-        else { L("A", "Place"); L("B", "Undo"); L("X", "Turn -15\xC2\xB0"); L("Y", "Turn +15\xC2\xB0"); L("RB", "+ triggers: raise"); L("RB", "+ X: snap"); L("RB", "+ A: select"); L("RB", "+ B: redo"); L("RS", "Detail"); L("LB", "Fly fast"); L("LB", "+ X/Y: fine turn"); L("LB", "+ pad: tilt"); L("LS", "hold: Save"); L("BACK", "Play here"); L("START", "Exit"); }
+        else if (weatherL) { L("A", li && li->kind == "name" ? "Type the name" : "Use"); L("B", "Undo"); L("LS", "hold: Save"); L("RB", "+ LS: save + reload"); L("BACK", "Play here"); L("START", "Exit"); }
+        else if (brushL || groundL) { L("A", groundL ? "hold: Shape" : "hold: Paint"); L("B", "Undo stroke"); L("RB", "+ triggers: size"); if (brushL) { L("X", "Turn"); } L("RS", "Library"); L("LB", "Fly fast"); L("LS", "hold: Save"); L("RB", "+ LS: save + reload"); L("BACK", "Play here"); L("START", "Exit"); }
+        else if (li && li->kind == "edge") { L("A", g_edgeClosed ? "(closed)" : g_edge.size() >= 3 ? "Next corner / first: close" : "Next corner"); L("B", "Take back a corner"); L("RB", "+ B: remove the edge"); L("LB", "Fly fast"); L("LS", "hold: Save"); L("RB", "+ LS: save + reload"); L("BACK", "Play here"); L("START", "Exit"); }
+        else if (li && li->kind == "road") { L("A", g_roadOk ? "Lay the road to here" : "Start a road"); L("B", "Undo"); L("LB", "Fly fast"); L("LS", "hold: Save"); L("RB", "+ LS: save + reload"); L("BACK", "Play here"); L("START", "Exit"); }
+        else if (li && li->kind == "set") { L("A", "Put the set down"); L("B", "Undo"); L("RS", "Library"); L("X", "Turn -15\xC2\xB0"); L("Y", "Turn +15\xC2\xB0"); L("RB", "+ B: throw the set away"); L("LB", "Fly fast"); L("LS", "hold: Save"); L("RB", "+ LS: save + reload"); L("BACK", "Play here"); L("START", "Exit"); }
+        else { L("A", "Place"); L("B", "Undo"); L("X", "Turn -15\xC2\xB0"); L("Y", "Turn +15\xC2\xB0"); L("RB", "+ triggers: raise"); L("RB", "+ X: snap"); L("RB", "+ A: select"); L("RB", "+ B: redo"); L("RS", "Library"); L("LB", "Fly fast"); L("LB", "+ X/Y: fine turn"); L("LB", "+ pad: tilt"); L("LS", "hold: Save"); L("RB", "+ LS: save + reload"); L("BACK", "Play here"); L("START", "Exit"); }
         g_view.nLegend = nl;
     }
     // Markers: every People / Ships / Quests placement projected with the editor camera (fwd = local fwd axis, up = +Z
@@ -2521,6 +2663,19 @@ static void EditorFrame(const Pad* p) {
         float lf[3] = { 0, 0, 0 }, lr[3] = { 0, 0, 0 }, lu[3] = { 0, 0, 1 }, F[3], R[3], U[3];
         lf[g_cam.fwdAxis] = g_cam.fwdSign; lr[g_cam.fwdAxis == 0 ? 1 : 0] = 1;
         QRot(g_camQ, lf, F); QRot(g_camQ, lr, R); QRot(g_camQ, lu, U);
+        // the mini map (Map Creator only): land as sand discs, surfaces in their colour, pieces as gold dots
+        g_view.nMini = 0; g_view.nEdge = 0;
+        if (g_app == 1) {
+            auto dot = [&](float x, float y, float r, unsigned c) { if (g_view.nMini < 1024) g_view.mini[g_view.nMini++] = { x, y, r, c }; };
+            for (auto& k : g_ground) {
+                if (!k.paint) { if (k.op == "land" || k.op == "raise" || k.op == "hills" || k.op == "crags") dot(k.x, k.y, k.r, IM_COL32_(200, 176, 122)); }
+                else { unsigned c = IM_COL32_(120, 190, 90); for (auto& sf : kSurfaces) if (k.op == sf.kind) c = sf.rgb; dot(k.x, k.y, k.r * 0.8f, c); }
+            }
+            for (int i = 0; i < g_ed.nPlaced; ++i) dot(g_ed.placed[i].p[0], g_ed.placed[i].p[1], -1, IM_COL32_(227, 194, 122));
+            for (auto& c : g_edge) if (g_view.nEdge < 64) { g_view.edge[g_view.nEdge][0] = c[0]; g_view.edge[g_view.nEdge][1] = c[1]; ++g_view.nEdge; }
+            g_view.edgeClosed = g_edgeClosed; g_view.camXY[0] = g_cam.pos[0]; g_view.camXY[1] = g_cam.pos[1];
+            const float hl = hypotf(F[0], F[1]); g_view.camDir[0] = hl > 1e-4f ? F[0] / hl : 0; g_view.camDir[1] = hl > 1e-4f ? F[1] / hl : 1;
+        }
         const float t = tanf(g_camFov * 0.5f), t_ = t;
         g_view.pv = false;
         auto sz = li && !li->templ && !g_ed.ghostLive ? g_sizes.find(li->id) : g_sizes.end();
@@ -2551,6 +2706,14 @@ static void EditorFrame(const Pad* p) {
                 for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) jb.rows[i * 3 + j] = m[i * 4 + j];
             }
             jobs.push_back(jb); g_view.pvSil = true; }
+        if (g_eraseOn && (g_hover.ent || g_hover.pi >= 0)) {   // the Delete tool's target: its silhouette in red, where it stands
+            uint64_t sid = 0; float rows[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 }, pos[3] = {};
+            if (g_hover.pi >= 0) { const PlacedRec& r = g_ed.placed[g_hover.pi]; sid = r.id; memcpy(pos, r.p, 12); if (r.tilted) memcpy(rows, r.rot, 36); else yawRows(r.yaw, rows); }
+            if (g_hover.ent) { const float* m = (const float*)((uintptr_t)g_hover.ent + 0x10); for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) rows[i * 3 + j] = m[i * 4 + j]; memcpy(pos, m + 12, 12);
+                if (!sid) { std::string lb; auto nm = g_names.find(g_hover.id); sid = nm != g_names.end() ? CatalogIdFor(nm->second.name, lb) : 0; if (!sid) sid = g_hover.id; } }
+            if (auto* sh = sid ? Silhouette(sid) : nullptr) { Job jb{ sh, { pos[0], pos[1], pos[2] }, {}, IM_COL32_(235, 60, 50), 200, 3000 }; memcpy(jb.rows, rows, 36); jobs.push_back(jb); }
+            g_view.hoverOk = true; g_view.hoverPos[0] = pos[0]; g_view.hoverPos[1] = pos[1]; g_view.hoverPos[2] = pos[2]; strncpy_s(g_view.hoverName, g_hoverName.c_str(), _TRUNCATE);
+        } else g_view.hoverOk = false;
         for (int i = 0; i < g_ed.nPlaced; ++i) {
             const PlacedRec& r = g_ed.placed[i]; if (r.ent || !r.id || r.baked) continue;
             const float dd = hypotf(r.p[0] - g_cam.pos[0], r.p[1] - g_cam.pos[1]); if (dd > 400) continue;
@@ -2821,18 +2984,29 @@ static CamShakeFn g_camShakeOrig;
 // Frame timing ("perf N" in watch.txt): the render camera runs once a frame, so the time between its calls is the frame time.
 // Logs average fps, the median and the 99th-percentile frame over N seconds. Also logs once how long the first world took to load.
 static volatile LONG g_perfSecs = 0;
+long long OverlayPresentTicks(); void OverlayGpuStats(bool on); void OverlayUnsync(bool on);
 static void PerfTick() {
-    static LARGE_INTEGER f, last, start; static std::vector<float> ms; static bool on = false;
+    static LARGE_INTEGER f, last, start; static std::vector<float> ms, busy; static bool on = false;
     LARGE_INTEGER now; QueryPerformanceCounter(&now); if (!f.QuadPart) QueryPerformanceFrequency(&f);
     static bool loaded = false;
     if (!loaded) { void* w = ((void*(__cdecl*)())0x54D4D0)(); if (w && ((void*(__thiscall*)(void*))0x70E810)(w)) { loaded = true; Log("perf: first world with a player after %.1f s", GetTickCount() / 1000.0 - g_startTick / 1000.0); } }
-    if (!on && g_perfSecs > 0) { on = true; ms.clear(); start = now; last = now; return; }
+    // CPU used per frame: this (game) thread, and the whole process (render, loader and job threads too). Both leave out
+    // sleeping, so they show the real cost even under the frame cap (the hidden test copy is held at 30 fps).
+    static ULONGLONG thr0, proc0; auto cpu = [](HANDLE h, bool thread) { FILETIME c, e, k, u; ULARGE_INTEGER a, b;
+        if (!(thread ? GetThreadTimes(h, &c, &e, &k, &u) : GetProcessTimes(h, &c, &e, &k, &u))) return 0ULL;
+        a.LowPart = k.dwLowDateTime; a.HighPart = k.dwHighDateTime; b.LowPart = u.dwLowDateTime; b.HighPart = u.dwHighDateTime; return a.QuadPart + b.QuadPart; };
+    if (!on && g_perfSecs > 0) { on = true; ms.clear(); busy.clear(); OverlayPresentTicks(); start = now; last = now; thr0 = cpu(GetCurrentThread(), true); proc0 = cpu(GetCurrentProcess(), false); OverlayGpuStats(true); return; }
     if (!on) return;
     ms.push_back((float)((now.QuadPart - last.QuadPart) * 1000.0 / f.QuadPart)); last = now;
+    busy.push_back(ms.back() - (float)(OverlayPresentTicks() * 1000.0 / f.QuadPart));
     if ((now.QuadPart - start.QuadPart) / f.QuadPart >= g_perfSecs) {
         std::vector<float> v = ms; std::sort(v.begin(), v.end()); double sum = 0; for (float x : v) sum += x;
         Log("perf: %u frames in %ld s: avg %.1f fps, median %.2f ms, p99 %.2f ms, worst %.2f ms", (unsigned)v.size(), g_perfSecs,
             v.size() * 1000.0 / sum, v[v.size() / 2], v[(size_t)(v.size() * 0.99)], v.back());
+        std::vector<float> bz = busy; std::sort(bz.begin(), bz.end()); double bs = 0; for (float x : bz) bs += x;
+        Log("perf: work per frame (frame minus waiting in Present): avg %.2f ms, median %.2f ms, p99 %.2f ms", bs / bz.size(), bz[bz.size() / 2], bz[(size_t)(bz.size() * 0.99)]);
+        const double thr = (cpu(GetCurrentThread(), true) - thr0) / 10000.0 / v.size(), proc = (cpu(GetCurrentProcess(), false) - proc0) / 10000.0 / v.size();
+        Log("perf: cpu per frame: game thread %.2f ms, whole process %.2f ms", thr, proc); OverlayGpuStats(false); OverlayUnsync(false);
         on = false; g_perfSecs = 0;
     }
 }
@@ -2877,9 +3051,225 @@ static void BootLive(void* w) {
     Log("boot: Map Editor world, %d placed, %d of them come live from their islands", g_ed.nPlaced, n);
     (void)w;
 }
+// ---- Live ground (krys 2026-12-18: "the moment i use the tool, it should generate and appear") ----
+// The own map's ground is one solid (MeshShape, Cozumel's "_Terrain_..._LargeMesh_") on a 2 m grid, built by ground.rs with a
+// tall tree (mopp::build_tall, LIVE_LOW..LIVE_HIGH) and the sea floor near the land included, so its points can move up and
+// down while the game runs. Mods\MapCreatorMap\livetiles.txt (ac4map live-tiles, written at save) names it and the tiles.
+// The points array is found in the loaded object by its look (a pointer + count whose points lie on the 2 m grid), logged.
+struct LiveTile { uint64_t mesh, ent; float p[3], size; int corners, tris; };
+// live paint (overlay.cpp): the 64 m squares of paint and the kinds of their four layers, as livetiles.txt names them
+static std::vector<int> g_lpSx, g_lpSy, g_lpKinds;
+void OverlayPaintSquares(const int* sx, const int* sy, const int* kinds, int n); void OverlayPaintTiles(void* const* vbs, const int* squares, int n);
+void OverlayPaintDab(int kind, float x, float y, float r, float s); void OverlayPaintReset(); unsigned OverlayPaintMissing(); unsigned OverlayPaintGaveWay(); void* OverlayTileVB(void* mesh);
+static uint64_t g_liveSolid; static std::vector<LiveTile> g_liveTiles; static bool g_liveRead, g_liveTall;
+static std::set<std::pair<int, int>> g_liveDirtyPts; static SRWLOCK g_liveL = SRWLOCK_INIT;
+static float* g_livePts; static std::vector<float> g_liveOrigZ; static unsigned g_liveN; static std::unordered_map<uint64_t, unsigned> g_liveIdx; static uint8_t* g_liveObj;
+static unsigned g_liveMoved, g_liveMissed;
+static uint16_t* g_liveTri; static uint8_t* g_liveMat; static unsigned g_liveT; static int g_stepMats; static int g_stepOf[64];   // live footsteps
+static std::unordered_map<uint64_t, std::vector<unsigned>> g_liveSqTri;   // 2 m square -> its triangles
+struct StepDab { int kind; float x, y, r; }; static std::vector<StepDab> g_stepQ, g_stepAll; static volatile LONG g_stepReset; static std::vector<uint8_t> g_liveMatOrig; static SRWLOCK g_stepL = SRWLOCK_INIT;
+static void LiveDirty(int gx, int gy) { if (g_app != 1) return; AcquireSRWLockExclusive(&g_liveL); g_liveDirtyPts.insert({ gx, gy }); ReleaseSRWLockExclusive(&g_liveL); }
+static void LiveRead() {
+    g_liveRead = true; char f[MAX_PATH]; strcpy_s(f, g_work); f[strlen(f) - strlen("MapCreator\\")] = 0; strcat_s(f, "Mods\\MapCreatorMap\\livetiles.txt");
+    FILE* in = nullptr; if (fopen_s(&in, f, "r") || !in) { Log("live ground: no livetiles.txt (save once with this version)"); return; }
+    char ln[512]; while (fgets(ln, sizeof ln, in)) {
+        char h1[24], h2[24];
+        char tall[16] = "";
+        if (!strncmp(ln, "solid ", 6) && sscanf_s(ln + 6, "%23s %15s", h1, (unsigned)sizeof h1, tall, (unsigned)sizeof tall) == 2) {
+            g_liveSolid = _strtoui64(h1, nullptr, 16); g_liveTall = !strcmp(tall, "tall");
+            if (!g_liveTall) Log("live ground: this map's solid was built before live ground - save once to shape it live"); }
+        else if (!strncmp(ln, "solidmats ", 10)) g_stepMats = atoi(ln + 10);
+        else if (!strncmp(ln, "stepmat ", 8)) { char kw[16] = ""; int ix = -1; if (sscanf_s(ln + 8, "%15s %d", kw, 16u, &ix) == 2)
+            for (int i = 0; i < (int)(sizeof kSurfaces / sizeof *kSurfaces) && i < 64; ++i) if (!strcmp(kw, kSurfaces[i].kind)) g_stepOf[i] = ix + 1; }
+        else if (!strncmp(ln, "square ", 7)) { int sx, sy; char w4[4][16] = {}; char mt[24], mk[24];
+            if (sscanf_s(ln + 7, "%d %d %23s %23s %15s %15s %15s %15s", &sx, &sy, mt, (unsigned)sizeof mt, mk, (unsigned)sizeof mk, w4[0], 16u, w4[1], 16u, w4[2], 16u, w4[3], 16u) == 8) {
+                g_lpSx.push_back(sx); g_lpSy.push_back(sy);
+                for (auto& wd : w4) { int k = -1; for (int i = 0; i < (int)(sizeof kSurfaces / sizeof *kSurfaces); ++i) if (!strcmp(wd, kSurfaces[i].kind)) k = i; g_lpKinds.push_back(k); } } }
+        else { LiveTile t{}; if (sscanf_s(ln, "tile %23s %23s %f %f %f %f %d %d", h1, (unsigned)sizeof h1, h2, (unsigned)sizeof h2, &t.p[0], &t.p[1], &t.p[2], &t.size, &t.corners, &t.tris) == 8) { t.mesh = _strtoui64(h1, nullptr, 16); t.ent = _strtoui64(h2, nullptr, 16); g_liveTiles.push_back(t); } }
+    }
+    fclose(in); Log("live ground: solid %llX, %u tiles, %u squares of paint", g_liveSolid, (unsigned)g_liveTiles.size(), (unsigned)g_lpSx.size());
+    if (!g_lpSx.empty()) OverlayPaintSquares(g_lpSx.data(), g_lpSy.data(), g_lpKinds.data(), (int)g_lpSx.size());
+}
+static uint64_t LiveKey(int gx, int gy) { return ((uint64_t)(uint32_t)gx << 32) | (uint32_t)gy; }
+static bool LiveFindPoints(uint8_t* o) {   // the solid's points: a pointer + count at some offset, points on the 2 m grid
+    for (int k = 0x20; k <= 0x88; k += 4) {
+        float* p = nullptr; unsigned n = 0;
+        __try { p = *(float**)(o + k); n = *(unsigned*)(o + k + 4) & 0xFFFFFF; } __except (1) { return false; }
+        if ((uintptr_t)p < 0x10000 || n < 64 || n > 70000) continue;
+        bool ok = true;
+        __try { for (unsigned i = 0; i < 32 && ok; ++i) { const float x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2];
+            ok = fabsf(x / 2 - roundf(x / 2)) < 0.001f && fabsf(y / 2 - roundf(y / 2)) < 0.001f && z > -200 && z < 400 && fabsf(x) < 5000 && fabsf(y) < 5000; } } __except (1) { ok = false; }
+        if (!ok) continue;
+        g_livePts = p; g_liveN = n; Log("live ground: solid %p points at +%X: %u points", o, k, n);
+        // live footsteps: the triangles (u16 x 3 each) and their collision material (a byte each) follow as pointer + count,
+        // as in the file (ground.rs shape()). Found by their look: indices below the point count, materials below solidmats.
+        g_liveTri = nullptr; g_liveMat = nullptr; g_liveT = 0;
+        for (int a = k + 8; a <= k + 0x60 && !g_liveMat; a += 4) {
+            uint16_t* tp = nullptr; unsigned tn = 0; __try { tp = *(uint16_t**)(o + a); tn = *(unsigned*)(o + a + 4) & 0xFFFFFF; } __except (1) { break; }
+            if ((uintptr_t)tp < 0x10000 || tn < 3 || tn > 400000) continue;
+            unsigned T = tn % 3 == 0 ? tn / 3 : 0; bool ok = T != 0;
+            __try { for (unsigned i = 0; i < 300 && ok; ++i) ok = tp[i] < n; } __except (1) { ok = false; }
+            if (!ok) continue;
+            for (int b = a + 8; b <= a + 0x30; b += 4) {
+                uint8_t* mp = nullptr; unsigned mn = 0; __try { mp = *(uint8_t**)(o + b); mn = *(unsigned*)(o + b + 4) & 0xFFFFFF; } __except (1) { break; }
+                if ((uintptr_t)mp < 0x10000 || mn != T) continue;
+                bool mo = true; __try { for (unsigned i = 0; i < T && mo; ++i) mo = mp[i] < (unsigned)(std::max)(1, g_stepMats); } __except (1) { mo = false; }
+                if (mo) { g_liveTri = tp; g_liveMat = mp; g_liveT = T; Log("live ground: triangles at +%X (%u), their materials at +%X", a, T, b); break; }
+            }
+        }
+        if (!g_liveMat) Log("live ground: triangle materials not found - footsteps change after a save");
+        return true;
+    }
+    return false;
+}
+static uint8_t* TerrObj(uint64_t id);
+// The look: every loaded tile over a moved point gets new corners (overlay.cpp TilesFrame puts them in its vertex buffer).
+// A corner is 20 bytes (terrain.rs / ground.rs tile()): i16 x y z = -(world - tile entity) * 256, 2 bytes, normal xyz +
+// a byte, tangent xyz + a byte (each 127 + 126 v), then map coordinates. Only z, normal and tangent change.
+bool OverlayTileOrig(void* mesh, std::vector<uint8_t>& out); void OverlayTileUpload(void* mesh, std::vector<uint8_t>&& data);
+void OverlayTileForget(void* mesh); bool OverlayTileIsMine(void* mesh); void OverlayTileStats(unsigned* swaps, unsigned* updates, unsigned* fails);
+static std::set<size_t> g_liveTilePending, g_liveTileEdited; static std::unordered_map<size_t, void*> g_liveTileObj;
+// What a shaping stroke changed at a point: its height now less the height first found there. The first height is a ray
+// straight down, which can land on a rock or a prop above the ground (seen: 21 to 55 m over sea at -10), so the ground's
+// own saved height plus this change is used, never the height itself.
+static float LiveDelta(int gx, int gy) { auto it = g_gz.find({ gx, gy }); if (it == g_gz.end()) return 0; const float b = BaseZ(gx, gy); return isnan(b) || isnan(it->second) ? 0 : it->second - b; }
+static void LiveTiles(const std::set<std::pair<int, int>>& pts) {
+    for (size_t i = 0; i < g_liveTiles.size(); ++i) {
+        const LiveTile& t = g_liveTiles[i]; const float h = t.size / 2 + 0.1f;
+        for (auto& q : pts) if (fabsf(q.first * 2.0f - t.p[0]) <= h && fabsf(q.second * 2.0f - t.p[1]) <= h) { g_liveTilePending.insert(i); g_liveTileEdited.insert(i); break; }
+    }
+    {   // a shaped tile the game (re)loaded with its saved shape, or that wasn't drawn yet: shape it again (once a second)
+        static DWORD at; if (GetTickCount() - at > 1000) { at = GetTickCount();
+            for (size_t i : g_liveTileEdited) if (!g_liveTilePending.count(i)) { uint8_t* m = TerrObj(g_liveTiles[i].mesh); if (m && !OverlayTileIsMine(m)) g_liveTilePending.insert(i); } }
+    }
+    unsigned done = 0;
+    for (auto it = g_liveTilePending.begin(); it != g_liveTilePending.end() && done < 24;) {
+        const LiveTile& t = g_liveTiles[*it]; uint8_t* mesh = TerrObj(t.mesh);
+        if (!mesh) { it = g_liveTilePending.erase(it); continue; }   // not loaded here: it loads from the file as saved
+        auto ob = g_liveTileObj.find(*it); if (ob != g_liveTileObj.end() && ob->second != mesh) OverlayTileForget(ob->second); g_liveTileObj[*it] = mesh;
+        std::vector<uint8_t> v; if (!OverlayTileOrig(mesh, v)) {   // asked for: ready a frame later
+            static std::unordered_map<size_t, int> tries;
+            if (++tries[*it] > 60) { tries.erase(*it); it = g_liveTilePending.erase(it); continue; }   // not drawn now: the once-a-second check brings it back
+            ++it; continue; }
+        if (v.size() % 20) { it = g_liveTilePending.erase(it); continue; }
+        std::unordered_map<uint64_t, float> corner;   // saved heights of this tile's corners by grid point
+        for (size_t o = 0; o + 20 <= v.size(); o += 20) { int16_t c[3]; memcpy(c, &v[o], 6);
+            corner[LiveKey((int)floorf((t.p[0] - c[0] / 256.0f) / 2 + 0.5f), (int)floorf((t.p[1] - c[1] / 256.0f) / 2 + 0.5f))] = t.p[2] - c[2] / 256.0f; }
+        for (size_t o = 0; o + 20 <= v.size(); o += 20) {
+            int16_t c[3]; memcpy(c, &v[o], 6);
+            const float wx = t.p[0] - c[0] / 256.0f, wy = t.p[1] - c[1] / 256.0f, wz = t.p[2] - c[2] / 256.0f;
+            const int gx = (int)floorf(wx / 2 + 0.5f), gy = (int)floorf(wy / 2 + 0.5f);
+            const float d = LiveDelta(gx, gy), z = wz + d;
+            auto nz = [&](int dx, int dy) {   // a neighbour corner's new height: its saved height (this tile's corners, else this one's) plus its change
+                auto k = corner.find(LiveKey(gx + dx, gy + dy)); return (k != corner.end() ? k->second : wz) + LiveDelta(gx + dx, gy + dy); };
+            const float zl = nz(-1, 0), zr = nz(1, 0), zd = nz(0, -1), zu = nz(0, 1);
+            float n[3] = { (zl - zr) / 4.0f, (zd - zu) / 4.0f, 1.0f }; const float nl = sqrtf(n[0] * n[0] + n[1] * n[1] + 1); for (float& k : n) k /= nl;
+            float tg[3] = { n[2], 0, -n[0] }; const float tl = sqrtf(tg[0] * tg[0] + tg[2] * tg[2]); if (tl > 1e-4f) { tg[0] /= tl; tg[2] /= tl; } else { tg[0] = 1; tg[2] = 0; }
+            const int16_t iz = (int16_t)(std::max)(-32767.0f, (std::min)(32767.0f, roundf((z - t.p[2]) * -256.0f))); memcpy(&v[o + 4], &iz, 2);
+            auto b = [](float k) { return (uint8_t)lroundf(127 + 126 * k); };
+            v[o + 8] = b(n[0]); v[o + 9] = b(n[1]); v[o + 10] = b(n[2]); v[o + 12] = b(tg[0]); v[o + 13] = b(tg[1]); v[o + 14] = b(tg[2]);
+        }
+        { static int n; if (n++ < 12) { int16_t z0, z1; memcpy(&z0, &v[4], 2); memcpy(&z1, &v[v.size() / 2 / 20 * 20 + 4], 2); Log("live ground: tile %llX (%.0f %.0f, %u m) %u corners, mid corner z %.2f", t.mesh, t.p[0], t.p[1], (unsigned)t.size, (unsigned)(v.size() / 20), t.p[2] - z1 / 256.0f); (void)z0; } }
+        OverlayTileUpload(mesh, std::move(v)); ++done; it = g_liveTilePending.erase(it);
+    }
+}
+static std::vector<GLine> g_testStrokes; static SRWLOCK g_testL = SRWLOCK_INIT;   // test aid (watch "stroke op x y r s level")
+static bool EnsureSolid() {   // the loaded solid of the ground, its points and triangles found
+    uint8_t* o = TerrObj(g_liveSolid); if (!o) return false;
+    if (o != g_liveObj) { g_liveObj = o; g_livePts = nullptr; g_liveIdx.clear(); g_liveOrigZ.clear(); g_liveMatOrig.clear(); if (!LiveFindPoints(o)) { Log("live ground: solid points not found"); return false; }
+        for (unsigned i = 0; i < g_liveN; ++i) g_liveIdx[LiveKey((int)roundf(g_livePts[i * 3] / 2), (int)roundf(g_livePts[i * 3 + 1] / 2))] = i;
+        g_liveSqTri.clear(); if (g_liveMat) for (unsigned t = 0; t < g_liveT; ++t) { float cx = 0, cy = 0; for (int c = 0; c < 3; ++c) { const unsigned pi = g_liveTri[t * 3 + c]; cx += g_livePts[pi * 3]; cy += g_livePts[pi * 3 + 1]; }
+            g_liveSqTri[LiveKey((int)floorf(cx / 3 / 2), (int)floorf(cy / 3 / 2))].push_back(t); } }
+    return g_livePts != nullptr;
+}
+static void StepPaint(int kind, float x, float y, float r) { AcquireSRWLockExclusive(&g_stepL); g_stepQ.push_back({ kind, x, y, r }); ReleaseSRWLockExclusive(&g_stepL); }
+static void StepReset() { AcquireSRWLockExclusive(&g_stepL); g_stepQ.clear(); InterlockedExchange(&g_stepReset, 1); ReleaseSRWLockExclusive(&g_stepL); }
+static void LiveTick() {
+    if (g_app != 1) return;
+    { std::vector<GLine> t; AcquireSRWLockExclusive(&g_testL); t.swap(g_testStrokes); ReleaseSRWLockExclusive(&g_testL);
+      for (auto& k : t) { k.stroke = ++g_stroke; g_ground.push_back(k); ApplyGround(k); Log("stroke (watch): %s at %.1f %.1f r %.1f", k.op.c_str(), k.x, k.y, k.r); } if (!t.empty()) SaveGround(); }
+    if (!g_liveRead) LiveRead();
+    if (g_liveTiles.empty()) return;
+    if (!g_lpSx.empty()) { static DWORD at; if (GetTickCount() - at > 1000) { at = GetTickCount();   // live paint: the loaded tiles' vertex buffers, by square
+        std::vector<void*> vb; std::vector<int> sq;
+        for (auto& t : g_liveTiles) { if (t.size > 64) continue;   // 128 m far pieces: not seen with a square's picture
+            uint8_t* m = TerrObj(t.mesh); if (!m) continue; void* b = OverlayTileVB(m); if (!b) continue;
+            const int sx = (int)floorf(t.p[0] / 64), sy = (int)floorf(t.p[1] / 64);
+            for (size_t i = 0; i < g_lpSx.size(); ++i) if (g_lpSx[i] == sx && g_lpSy[i] == sy) { vb.push_back(b); sq.push_back((int)i); break; } }
+        OverlayPaintTiles(vb.data(), sq.data(), (int)vb.size());
+        { static unsigned gw; const unsigned g = OverlayPaintGaveWay(); if (g != gw) { const bool more = g > gw; gw = g; if (more && !InterlockedCompareExchange(&g_gReplay, 0, 0)) Toast(false, "This 64 m piece of ground already had 4 materials: the least used one turned into the new one"); } }
+        static unsigned miss; const unsigned mm = OverlayPaintMissing(); if (mm != miss) { miss = mm; Log("live paint: %u dabs of a material no ground on screen has shown yet (it shows after a save)", mm); } } }
+    std::set<std::pair<int, int>> pts; AcquireSRWLockExclusive(&g_liveL); pts.swap(g_liveDirtyPts); ReleaseSRWLockExclusive(&g_liveL);
+    { static DWORD at; static unsigned last; unsigned sw, up, fl; OverlayTileStats(&sw, &up, &fl);
+      if (sw + up + fl + g_liveMoved != last && GetTickCount() - at > 2000) { at = GetTickCount(); last = sw + up + fl + g_liveMoved; Log("live ground: %u points moved, %u not in the solid; tiles: %u new buffers, %u updates, %u failed", g_liveMoved, g_liveMissed, sw, up, fl); } }
+    {   // live footsteps: painted 2 m squares take that kind's collision material (ground.rs step_sounds: middle within 0.7 r)
+        std::vector<StepDab> q; AcquireSRWLockExclusive(&g_stepL); q.swap(g_stepQ); const bool reset = InterlockedExchange(&g_stepReset, 0) != 0; if (reset) g_stepAll.clear(); g_stepAll.insert(g_stepAll.end(), q.begin(), q.end()); ReleaseSRWLockExclusive(&g_stepL);
+        if (g_liveTall && EnsureSolid() && g_liveMat) {
+            if (g_liveMatOrig.size() != g_liveT) g_liveMatOrig.assign(g_liveMat, g_liveMat + g_liveT);
+            if (reset) { memcpy(g_liveMat, g_liveMatOrig.data(), g_liveT); q = g_stepAll; }
+            unsigned n = 0;
+            for (auto& d : q) { if (d.kind < 0 || d.kind >= 64 || !g_stepOf[d.kind]) continue; const uint8_t m = (uint8_t)(g_stepOf[d.kind] - 1);
+                const int r = (int)ceilf(d.r / 2) + 1, cx = (int)floorf(d.x / 2), cy = (int)floorf(d.y / 2);
+                for (int x = cx - r; x <= cx + r; ++x) for (int y = cy - r; y <= cy + r; ++y) {
+                    if (hypotf((x + 0.5f) * 2 - d.x, (y + 0.5f) * 2 - d.y) > d.r * 0.7f) continue;
+                    auto it = g_liveSqTri.find(LiveKey(x, y)); if (it == g_liveSqTri.end()) continue;
+                    for (unsigned t : it->second) if (t < g_liveT && g_liveMat[t] != m) { g_liveMat[t] = m; ++n; } } }
+            if (n) { static int k; if (k++ < 20) Log("live ground: %u triangles walk like the new paint", n); }
+        }
+    }
+    if (pts.empty()) { if (!g_liveTileEdited.empty()) LiveTiles(pts); return; }
+    LiveTiles(pts);
+    if (!g_liveTall) return;   // the walkable part only on a solid built tall (else raised ground would be missed by its tree)
+    if (!EnsureSolid()) return; uint8_t* o = g_liveObj; (void)o;
+    if (!g_livePts) return;
+    for (auto& q : pts) { auto it = g_liveIdx.find(LiveKey(q.first, q.second)); if (it == g_liveIdx.end()) { ++g_liveMissed; continue; }
+        if (g_liveOrigZ.size() != g_liveN) { g_liveOrigZ.resize(g_liveN); for (unsigned i = 0; i < g_liveN; ++i) g_liveOrigZ[i] = g_livePts[i * 3 + 2]; }
+        g_livePts[it->second * 3 + 2] = g_liveOrigZ[it->second] + LiveDelta(q.first, q.second); ++g_liveMoved; }
+}
+// Save and reload (RB + hold LS): a saved map is only read when the game starts (its forge is open while it runs). After
+// the save the game writes MapCreator\resume.txt (app, editor camera), starts a helper that waits for this process to end and
+// starts the game again, and ends. The helper starts it with CreateProcess (UseShellExecute off): through the shell
+// (Start-Process) the new game hung at start with 2 threads and no plug-ins loaded (2026-12-18, test copy; cause not found),
+// and one start of two ended before any plug-in loaded: it tries up to 4 times, 30 s each. On the next start, once a world has stood 12 s with Edward in it, the editor opens again
+// (the Map Creator travels to the own map first) and the camera goes back where it was.
+static int g_resumeApp = -1; static float g_resumeCam[5]; static bool g_resumeCamOn; static DWORD g_resumeSince;
+static void ReloadNow() {
+    char f[MAX_PATH]; sprintf_s(f, "%sresume.txt", g_work); FILE* o = nullptr;
+    if (!fopen_s(&o, f, "w") && o) { fprintf(o, "%d %.3f %.3f %.3f %.5f %.5f\n", g_app, g_cam.pos[0], g_cam.pos[1], g_cam.pos[2], g_cam.yaw, g_cam.pitch); fclose(o); }
+    char exe[MAX_PATH]; GetModuleFileNameA(nullptr, exe, MAX_PATH); char dir[MAX_PATH]; strcpy_s(dir, exe); if (char* sl = strrchr(dir, '\\')) *sl = 0;
+    char cmd[2048]; sprintf_s(cmd, "powershell.exe -NoProfile -WindowStyle Hidden -Command \"$l = '%sreload.log'; 'helper up' | Out-File $l; Wait-Process -Id %lu -EA SilentlyContinue; 'game ended' | Out-File $l -Append; Start-Sleep -Seconds 2; "
+        "for ($i = 1; $i -le 4; $i++) { try { $s = New-Object Diagnostics.ProcessStartInfo '%s'; $s.WorkingDirectory = '%s'; $s.UseShellExecute = $false; $p = [Diagnostics.Process]::Start($s); ('start ' + $i + ': ' + $p.Id) | Out-File $l -Append; "
+        "if ($p.WaitForExit(30000)) { ('  ended at once, code ' + $p.ExitCode) | Out-File $l -Append; Start-Sleep -Seconds 3 } else { 'running' | Out-File $l -Append; break } } catch { ('failed: ' + $_) | Out-File $l -Append; Start-Sleep -Seconds 3 } }\"", g_work, GetCurrentProcessId(), exe, dir);
+    STARTUPINFOA si{ sizeof si }; si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE; PROCESS_INFORMATION pi{};
+    // Out of the game's job, if it has one (a job that ends with the game would end the helper too).
+    if (!CreateProcessA(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB, nullptr, dir, &si, &pi) &&
+        !CreateProcessA(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir, &si, &pi)) { Log("reload: helper did not start (%lu)", GetLastError()); Toast(true, "Saved, but the reload could not start - restart the game yourself"); return; }
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    Log("reload: game ends now, helper restarts it"); Sleep(300);
+    TerminateProcess(GetCurrentProcess(), 0);
+}
+static void LoadResume() {
+    char f[MAX_PATH]; sprintf_s(f, "%sresume.txt", g_work); FILE* in = nullptr; if (fopen_s(&in, f, "r") || !in) return;
+    int app = -1; float c[5]; if (fscanf_s(in, "%d %f %f %f %f %f", &app, &c[0], &c[1], &c[2], &c[3], &c[4]) == 6 && (app == 0 || app == 1)) { g_resumeApp = app; memcpy(g_resumeCam, c, sizeof c); }
+    fclose(in); DeleteFileA(f); Log("reload: resume %d at %.1f %.1f %.1f", g_resumeApp, g_resumeCam[0], g_resumeCam[1], g_resumeCam[2]);
+}
+static void ResumeTick(DWORD now) {
+    if (g_reloadAfter && g_saveState == 2) { g_reloadAfter = false; ReloadNow(); return; }
+    if (g_reloadAfter && g_saveState == 3) { g_reloadAfter = false; Toast(true, "The save failed, so no reload"); }
+    if (g_resumeCamOn && g_cam.on && g_cam.init) { g_resumeCamOn = false; memcpy(g_cam.pos, g_resumeCam, 12); g_cam.yaw = g_resumeCam[3]; g_cam.pitch = g_resumeCam[4]; Log("reload: camera back"); }
+    if (g_resumeApp < 0) return;
+    void* w = ((void*(__cdecl*)())0x54D4D0)();
+    if (!w || WorldId(w) == 0 || !((void*(__thiscall*)(void*))0x70E810)(w)) { g_resumeSince = 0; return; }
+    if (!g_resumeSince) { g_resumeSince = now ? now : 1; return; }
+    if (now - g_resumeSince < 12000) return;
+    const int app = g_resumeApp; g_resumeApp = -1;
+    if (app == 1 && WorldId(w) != kOwnWorld) { g_wantApp = 1; g_wantAt = now - 2000; g_resumeCamOn = true; Log("reload: back to the own map"); return; }
+    g_resumeCamOn = true; if (!g_cam.on) OpenEditor(); Log("reload: editor open again");
+}
 static void AppTick() {
     const DWORD now = GetTickCount();
-    VtReport();
+    VtReport(); ResumeTick(now);
+    if (g_cam.on && !g_openOnArrive) LiveTick();   // only with the editor open in a standing world. (The 0xA064A4 travel crash of 2026-12-18 was blamed on this first; it came from the test copy's co-op Mode=host instead - see docs/HANDOFF notes.)
     if (g_watchEnt) { static DWORD last; const DWORD age = now - g_watchAt; if (age < 60000 && now - last >= 500) { last = now; char t[32]; sprintf_s(t, "+%u ms", age); EntInfo(-1, t, g_watchEnt); for (auto& kv : g_refs) { int* hc = kv.second; __try { Log("   ref %llX hc %p [%08X %08X %08X]", kv.first, hc, hc[0], hc[1], hc[2]); } __except (1) {} } } else if (age >= 60000) g_watchEnt = nullptr; }
     {   static DWORD since;
         void* w = !g_booted && !g_ed.libBuilt && !g_cam.on ? ((void*(__cdecl*)())0x54D4D0)() : nullptr;
@@ -2962,6 +3352,29 @@ static void ArmAll(uintptr_t addr) {
     CloseHandle(s);
     Log("watch: %s %08X on %d threads", addr ? "armed" : "off", (unsigned)addr, n);
 }
+static uint8_t* TerrObj(uint64_t id) { AcquireSRWLockExclusive(&g_loadL); uint8_t* o = (uint8_t*)ObjById(id); ReleaseSRWLockExclusive(&g_loadL); return o; }
+int OverlayTexInfo(void* p, unsigned* w, unsigned* h, unsigned* mips, unsigned* fmt, unsigned* usage);
+static void ProbeLog(const char* at, void* p) {   // a pointer that is a D3D11 buffer or texture: what it is
+    unsigned by, us, cpu, bind, w, h, mp, f;
+    if (OverlayBufferInfo(p, &by, &us, &cpu, &bind)) { Log("  buffer at %s: %u bytes usage %u cpu %X bind %X", at, by, us, cpu, bind); return; }
+    if (const int k = OverlayTexInfo(p, &w, &h, &mp, &f, &us)) Log("  %s at %s: %p %ux%u mips %u format %u usage %u", k == 1 ? "texture" : "view", at, p, w, h, mp, f, us);
+}
+void OverlayPaintProbe(void* const* vbs, const int* tiles, int n); void OverlayPaintDump(int sx, int sy, const char* path); void* OverlayTileVB(void* mesh);
+static void TerrProbe(uint64_t id) {   // live ground/paint probe: an object's dwords, and D3D11 buffers/textures among its pointers (three levels)
+    if (!id) return; uint8_t* o = TerrObj(id); Log("terrprobe %llX -> %p", id, o); if (!o) return;
+    __try { for (int k = 0; k < 0x200; k += 16) Log("  +%03X %08X %08X %08X %08X", k, *(uint32_t*)(o + k), *(uint32_t*)(o + k + 4), *(uint32_t*)(o + k + 8), *(uint32_t*)(o + k + 12)); } __except (1) { Log("  (unreadable)"); }
+    char at[64];
+    for (int k = 0; k < 0x200; k += 4) {
+        void* p1 = nullptr; __try { p1 = *(void**)(o + k); } __except (1) { break; }
+        sprintf_s(at, "+%03X", k); ProbeLog(at, p1);
+        if ((uintptr_t)p1 < 0x10000) continue;
+        for (int j = 0; j < 0x100; j += 4) { void* p2 = nullptr; __try { p2 = *(void**)((uint8_t*)p1 + j); } __except (1) { break; }
+            sprintf_s(at, "+%03X -> +%02X", k, j); ProbeLog(at, p2);
+            if ((uintptr_t)p2 < 0x10000) continue;
+            for (int i = 0; i < 0x40; i += 4) { void* p3 = nullptr; __try { p3 = *(void**)((uint8_t*)p2 + i); } __except (1) { break; }
+                sprintf_s(at, "+%03X -> +%02X -> +%02X", k, j, i); ProbeLog(at, p3); } }
+    }
+}
 static DWORD WINAPI WatchThread(LPVOID) {
     AddVectoredExceptionHandler(1, WatchVeh);
     char f[MAX_PATH]; sprintf_s(f, "%swatch.txt", g_work);
@@ -2971,16 +3384,31 @@ static DWORD WINAPI WatchThread(LPVOID) {
         char word[32] = ""; fscanf_s(w, "%31s", word, (unsigned)sizeof word);
         float gx = 0, gy = 0, gz = 0; const bool go = !strcmp(word, "goto") && fscanf_s(w, "%f %f %f", &gx, &gy, &gz) == 3;
         int wxn = -1; if (!strcmp(word, "wx")) fscanf_s(w, "%d", &wxn);
-        if (!strcmp(word, "perf")) { int sec = 20; fscanf_s(w, "%d", &sec); g_perfSecs = sec; }
+        if (!strcmp(word, "stroke")) { char op[24] = ""; GLine k{}; if (fscanf_s(w, "%23s %f %f %f %f %f", op, (unsigned)sizeof op, &k.x, &k.y, &k.r, &k.s, &k.level) == 6) { k.op = op; AcquireSRWLockExclusive(&g_testL); g_testStrokes.push_back(k); ReleaseSRWLockExclusive(&g_testL); } }
+        if (!strcmp(word, "save")) g_wantSave = 1;
+        if (!strcmp(word, "savereload")) g_wantSave = 2;
+        if (!strcmp(word, "creator")) Command(L"ac4map_creator");
+        if (!strcmp(word, "editor")) Command(L"ac4map_editor");
+        if (!strcmp(word, "lib")) { g_libOpen = !g_libOpen; Log("library: %s (watch)", g_libOpen ? "open" : "closed"); }
+        if (!strcmp(word, "perf")) { int sec = 20; fscanf_s(w, "%d", &sec); char m[16] = ""; fscanf_s(w, "%15s", m, (unsigned)sizeof m);
+            OverlayUnsync(!strcmp(m, "free")); g_perfSecs = sec; }
         char fnd[64] = ""; if (!strcmp(word, "find")) fscanf_s(w, " %63[^\r\n]", fnd, (unsigned)sizeof fnd);
         if (!strcmp(word, "type")) { char t[64] = ""; fscanf_s(w, " %63[^\r\n]", t, (unsigned)sizeof t); for (char* c = t; *c; ++c) if (*c == '|') *c = '\n'; TypeIn(t); fclose(w); DeleteFileA(f); continue; }   // test aid: as if typed ('|' = Enter)
         if (!strcmp(word, "navq")) { float q[3] = {}; AcquireSRWLockExclusive(&g_navQL); while (fscanf_s(w, "%f %f %f", &q[0], &q[1], &q[2]) == 3) g_navQ.push_back({ q[0], q[1], q[2] }); ReleaseSRWLockExclusive(&g_navQL); fclose(w); DeleteFileA(f); continue; }   // test aid: walking ground at points (main thread)
         if (!strcmp(word, "loadid")) { char h[32]; while (fscanf_s(w, "%31s", h, (unsigned)sizeof h) == 1) { LoadJob* j = new LoadJob{}; j->id = _strtoui64(h, nullptr, 16); AcquireSRWLockExclusive(&g_loadL); g_loads.push_back(j); ReleaseSRWLockExclusive(&g_loadL); } fclose(w); DeleteFileA(f); continue; }
+        if (!strcmp(word, "press")) { char h[16] = {}; if (fscanf_s(w, "%15s", h, (unsigned)sizeof h) == 1) InterlockedExchange(&g_fakeDown, (LONG)strtoul(h, nullptr, 16)); fclose(w); DeleteFileA(f); continue; }
         if (!strcmp(word, "spawnid")) { char h[32]; AcquireSRWLockExclusive(&g_loadL); while (fscanf_s(w, "%31s", h, (unsigned)sizeof h) == 1) g_spawnIds.push_back(_strtoui64(h, nullptr, 16)); ReleaseSRWLockExclusive(&g_loadL); fclose(w); DeleteFileA(f); continue; }
         if (!strcmp(word, "openforge")) { char h[64]; AcquireSRWLockExclusive(&g_loadL); while (fscanf_s(w, "%63s", h, (unsigned)sizeof h) == 1) g_forgeOpen.push_back(h); ReleaseSRWLockExclusive(&g_loadL); fclose(w); DeleteFileA(f); continue; }
         if (!strcmp(word, "loadin")) { int g = 0; char h[32]; if (fscanf_s(w, "%d", &g) == 1) { AcquireSRWLockExclusive(&g_loadL); while (fscanf_s(w, "%31s", h, (unsigned)sizeof h) == 1) { DirectLoad* d = new DirectLoad{}; d->id = _strtoui64(h, nullptr, 16); d->group = g; g_dloads.push_back(d); } ReleaseSRWLockExclusive(&g_loadL); } fclose(w); DeleteFileA(f); continue; }
         if (!strcmp(word, "ents")) { for (int i = 0; i < g_ed.nPlaced; ++i) { const PlacedRec& r = g_ed.placed[i]; if (!r.ent) continue; EntInfo(i, r.label.c_str(), r.ent); } fclose(w); DeleteFileA(f); continue; }
         if (!strcmp(word, "objid")) { char h[32]; while (fscanf_s(w, "%31s", h, (unsigned)sizeof h) == 1) { const uint64_t id = _strtoui64(h, nullptr, 16); AcquireSRWLockExclusive(&g_loadL); void* o = ObjById(id); ReleaseSRWLockExclusive(&g_loadL); Log("objid %llX: %p", id, o); } fclose(w); DeleteFileA(f); continue; }
+        if (!strcmp(word, "lppass")) { fclose(w); DeleteFileA(f); extern volatile LONG g_lpPass; InterlockedExchange(&g_lpPass, 1); continue; }
+        if (!strcmp(word, "lpdump")) { int sx = 0, sy = 0; fscanf_s(w, "%d %d", &sx, &sy); fclose(w); DeleteFileA(f); char p[MAX_PATH]; sprintf_s(p, "%slpdump.bin", g_work); OverlayPaintDump(sx, sy, p); continue; }
+        if (!strcmp(word, "paintprobe")) { fclose(w); DeleteFileA(f);   // the ground tiles loaded now: their vertex buffers, for the draw watch
+            std::vector<void*> vb; std::vector<int> ti; for (size_t i = 0; i < g_liveTiles.size(); ++i) { uint8_t* m = TerrObj(g_liveTiles[i].mesh); if (!m) continue; void* b = OverlayTileVB(m); if (b) { vb.push_back(b); ti.push_back((int)i); }
+                if (vb.size() <= 400 && b) Log("paintprobe: tile %d (%.0f %.0f, %.0f m) buffer %p", (int)i, g_liveTiles[i].p[0], g_liveTiles[i].p[1], g_liveTiles[i].size, b); }
+            OverlayPaintProbe(vb.data(), ti.data(), (int)vb.size()); continue; }
+        if (!strcmp(word, "terrprobe")) { char h1[32] = "", h2[32] = ""; fscanf_s(w, "%31s %31s", h1, (unsigned)sizeof h1, h2, (unsigned)sizeof h2); TerrProbe(_strtoui64(h1, nullptr, 16)); TerrProbe(_strtoui64(h2, nullptr, 16)); fclose(w); DeleteFileA(f); continue; }
         if (!strcmp(word, "fogdump")) { FogDump(); fclose(w); DeleteFileA(f); continue; }
         if (!strcmp(word, "fogset")) { unsigned o = 0; float v = 0; if (fscanf_s(w, "%x %f", &o, &v) == 2 && o < 256 && !(o & 3)) { g_fogPoke[o / 4] = v; g_fogPokeOn[o / 4] = true; } else if (o < 256) g_fogPokeOn[o / 4] = false; Log("fogset %X %g", o, v); fclose(w); DeleteFileA(f); continue; }
         if (!strcmp(word, "fogoff")) { memset(g_fogPokeOn, 0, sizeof g_fogPokeOn); fclose(w); DeleteFileA(f); continue; }
@@ -3000,8 +3428,9 @@ static DWORD WINAPI WatchThread(LPVOID) {
         if (go) { g_cam.pos[0] = gx; g_cam.pos[1] = gy; g_cam.pos[2] = gz; Log("goto %.1f %.1f %.1f", gx, gy, gz); continue; }   // test aid: editor camera to a spot
         if (!strcmp(word, "cam")) { Command(L"ac4map_freecam"); continue; }
         if (!strcmp(word, "shot")) { char sp[MAX_PATH]; sprintf_s(sp, "%sshot.bmp", g_work); OverlayShot(sp); continue; }
-        unsigned a = strtoul(word, nullptr, 16);
-        if (!a) continue;
+        if (!strcmp(word, "cleanshot")) { char sp[MAX_PATH]; sprintf_s(sp, "%sshot.bmp", g_work); OverlayCleanShot(sp); continue; }   // test aid: no panel (people pictures)
+        char* wend = nullptr; unsigned a = strtoul(word, &wend, 16);
+        if (!a || !wend || *wend) continue;   // only a whole hex word arms the watch ("creator" once armed 0xC and crashed)
         g_watchHits = 0; ArmAll(a); for (int i = 0; i < 30; ++i) { Sleep(100); ArmAll(a); } ArmAll(0);
         Log("watch: %ld hits", g_watchHits);
     }
@@ -3023,12 +3452,12 @@ BOOL APIENTRY DllMain(HMODULE h, DWORD r, LPVOID) {
     static const uint8_t camPro[] = {0x53, 0x8B, 0xDC, 0x83, 0xEC, 0x08};
     Log("main thread %u", GetCurrentThreadId());
     if (Detour(kCamShake, camPro, sizeof camPro, (void*)&CamShakeHook, (void**)&g_camShakeOrig)) Log("render camera hooked"); else Log("render camera 0x40C1E0 differs - editor camera off");
-    { static const uint8_t rp[] = { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x0C }; if (!Detour(0x5A8AC0, rp, sizeof rp, (void*)&RemoveHook, (void**)&g_removeOrig)) Log("remove hook: 0x5A8AC0 differs"); }
+    (void)&RemoveHook;   // debug only (logs who removes a placed copy): Detour(0x5A8AC0, {55 8B EC 8B 45 0C}, RemoveHook, &g_removeOrig)
     FindXInput();
     InitializeCriticalSection(&g_viewCs);
     MigrateProjects();
     { char c[MAX_PATH], e[MAX_PATH]; sprintf_s(c, "%smaps\\creator\\", g_work); sprintf_s(e, "%smaps\\editor\\CaribbeanSea\\", g_work); InstallSavedMap(c, "MapCreatorMap"); InstallSavedMap(e, "MapEditorWorld"); }
-    UseApp(1); LoadMapSettings();
+    UseApp(1); LoadMapSettings(); LoadResume();
     { char pd[MAX_PATH]; sprintf_s(pd, "%spics\\", g_work); OverlayPicDir(pd); }
     OverlayStart();
     CreateThread(nullptr, 0, Watch, nullptr, 0, nullptr);

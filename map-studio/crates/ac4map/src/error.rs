@@ -56,7 +56,7 @@ impl std::fmt::Display for Error {
             ),
             Error::UnsupportedVersion { found, expected } => write!(
                 f,
-                "unsupported forge version {found} (this project targets {expected})"
+                "forge version {found}: its header does not fit the version {expected} layout this reader knows"
             ),
             Error::BadContainerMagic { offset, found } => write!(
                 f,

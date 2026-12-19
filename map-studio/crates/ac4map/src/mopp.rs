@@ -18,17 +18,25 @@ pub struct Mopp {
 type Span = ([f64; 3], [f64; 3]);
 
 pub fn build(points: &[[f32; 3]], triangles: &[[u16; 3]]) -> Result<Mopp, String> {
+    build_tall(points, triangles, None)
+}
+
+/// As `build`, but with `tall` = (low, high) every triangle's box reaches from `low` to `high` metres up, whatever its
+/// own height: the in-game editor then moves the ground's points up and down while the game runs (ground being
+/// shaped live) and the tree still finds every triangle in its column.
+pub fn build_tall(points: &[[f32; 3]], triangles: &[[u16; 3]], tall: Option<(f32, f32)>) -> Result<Mopp, String> {
     if triangles.is_empty() || triangles.len() > 0xFFFF {
         return Err(format!("{} triangles", triangles.len()));
     }
-    let all = span(&triangles.iter().map(|t| bounds(points, t, [0.0; 3], 1.0)).collect::<Vec<_>>());
+    let stretch = |mut b: Span, off: f64, by: f64| { if let Some((lo, hi)) = tall { b.0[2] = (lo as f64 - off) * by; b.1[2] = (hi as f64 - off) * by; } b };
+    let all = span(&triangles.iter().map(|t| stretch(bounds(points, t, [0.0; 3], 1.0), 0.0, 1.0)).collect::<Vec<_>>());
     let wide = (0..3).map(|k| all.1[k] - all.0[k]).fold(0.0, f64::max);
     if !wide.is_finite() || wide <= 0.0 {
         return Err("ground without size".into());
     }
     let place = [all.0[0] as f32, all.0[1] as f32, all.0[2] as f32, (254.0 * 65536.0 / wide) as f32];
     let off = [place[0] as f64, place[1] as f64, place[2] as f64];
-    let boxes: Vec<Span> = triangles.iter().map(|t| bounds(points, t, off, (place[3] / STEP) as f64)).collect();
+    let boxes: Vec<Span> = triangles.iter().map(|t| stretch(bounds(points, t, off, (place[3] / STEP) as f64), off[2], (place[3] / STEP) as f64)).collect();
     let mut order: Vec<u16> = (0..triangles.len() as u16).collect();
     let mut code = Vec::new();
     node(&boxes, &mut order, [0.0; 3], 0, &mut code);

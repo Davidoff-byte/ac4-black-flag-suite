@@ -164,6 +164,22 @@ These are inherited from the co-op project's `RULES-RE.md` and are binding here.
 8. **An implementer's claim must be independently checked** by a different agent before it is
    treated as fact.
 
+## Forge v26 (`multi/`) read support (2026-12-19)
+
+The reader also handles **forge version 26** archives (`multi/*.forge`, e.g. the five
+`DataPC_AC3MP_*` maps), **read-only**:
+
+- `layout.rs`: v26 header fields (`max_entries_per_set` @+0x18, `fileset_count` @+0x1C,
+  `first_fileset_offset` @+0x20), 16-byte index records (`u64 offset, u32 file_id, u32 size`),
+  0xBC-byte info records, and entry sizes reported as the on-disk span `index size + 0x1B8`.
+- `v26.rs`: v26 datafile payload (`FILEDATA` header 0x1BC, two containers, 9-byte body header,
+  32-bit ids) normalised to the v27-style `Resource`, so `entities`, `export`, `view`, `entries`,
+  `diff`, `overlap` and `verify` work on v26 maps. `entity.rs` reads the v26 direct `GlobalMatrix`
+  at object-data offset 0 (no Hierarchy field).
+- **Writing v26 is not supported.** `repack`, `verify-repack`, `move`, `apply` and `build-mod`
+  refuse a v26 source with `v26 read-only: writing not supported`; `sibling-check` is v27-only.
+  v27 behaviour is unchanged.
+
 ## Licensing caution
 
 Two reference artifacts carry licence obligations that constrain how we may use them:

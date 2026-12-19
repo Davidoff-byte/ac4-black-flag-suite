@@ -32,6 +32,10 @@ fn entries(b: &[u8]) -> Option<Vec<&[u8]>> {
     (b.len() == HEAD + n * ONE + TAIL).then(|| b[HEAD..HEAD + n * ONE].chunks(ONE).collect())
 }
 
+fn entry_tag(e: &[u8]) -> u32 {
+    u32::from_le_bytes(e[24..28].try_into().unwrap())
+}
+
 fn template(e: &[u8]) -> u64 {
     u64::from_le_bytes(e[30..38].try_into().unwrap())
 }
@@ -46,12 +50,24 @@ pub(crate) enum Guests {
 }
 
 /// Make `to` load the guests `from` loads, under new ids from `own`. Returns how many came along.
-pub(crate) fn animals(to: &mut Datafile, from: &Datafile, who: Guests, mut own: impl FnMut() -> u64) -> Result<usize, String> {
+///
+/// A map with no "_Animals" / "_Characters" loader (the Caribbean Sea: its townspeople and crews are in loaders named by
+/// faction, "Loader_Character_GamePlay_...", and "..._Extras_LoadOnDemand") gives the entries of any character loader whose
+/// tag one of the placed spawners asks for (`need`).
+pub(crate) fn animals(to: &mut Datafile, from: &Datafile, who: Guests, need: &HashSet<u32>, mut own: impl FnMut() -> u64) -> Result<usize, String> {
     let is = |r: &Record| r.class == TAG_RULES && r.name.starts_with("Loader_") && (r.name.ends_with("_Animals") || r.name.ends_with("_Characters"));
     let ships = |r: &Record| r.class == TAG_RULES && ["Loader_Ship_Gameplay_Enemy_British", "Loader_Ship_Gameplay_Enemy_Spanish", "Loader_Ship_Civilian"].contains(&r.name.as_str());
-    let want = from.records.iter().filter(|r| if who == Guests::Ships { ships(r) } else { is(r) }).filter_map(|r| entries(&r.body)).flatten().map(|e| e.to_vec()).collect::<Vec<_>>();
+    let mut want = from.records.iter().filter(|r| if who == Guests::Ships { ships(r) } else { is(r) }).filter_map(|r| entries(&r.body)).flatten().map(|e| e.to_vec()).collect::<Vec<_>>();
+    if want.is_empty() && who == Guests::Life {
+        let any = |r: &Record| r.class == TAG_RULES && r.name.starts_with("Loader_") && !r.name.starts_with("Loader_Ship") && r.name != "Loader_DEBUG";
+        want = from.records.iter().filter(|r| any(r)).filter_map(|r| entries(&r.body)).flatten().filter(|e| need.contains(&entry_tag(e))).map(|e| e.to_vec()).collect();
+        let mut seen = HashSet::new();
+        want.retain(|e| seen.insert(template(e)));
+    }
     if want.is_empty() {
-        return Err("that map has no list of animals I can read".into());
+        // The Caribbean Sea's townspeople are crowd life (their tags sit in its "WorldTagRules_Crowdlife..." rules, not in a
+        // loader): nothing to bring. The save still builds; their spawners stand there empty.
+        return Ok(0);
     }
     let flags: BTreeMap<u64, u8> = companion_flags(&from.prefetch)?.into_iter().collect();
     let mut listed: HashSet<u64> = companion_flags(&to.prefetch)?.into_iter().map(|f| f.0).collect();
@@ -60,7 +76,9 @@ pub(crate) fn animals(to: &mut Datafile, from: &Datafile, who: Guests, mut own: 
     let mut n = 0;
     for mut e in want {
         let id = template(&e);
-        if have.contains(&id) {
+        // Nassau's "Loader_Nassau_Characters" names templates its world does not list among its files (2026-12-18):
+        // those stay home, the rest come along.
+        if have.contains(&id) || id == 0 || !listed.contains(&id) && !flags.contains_key(&id) {
             continue;
         }
         e[..8].copy_from_slice(&own().to_le_bytes());

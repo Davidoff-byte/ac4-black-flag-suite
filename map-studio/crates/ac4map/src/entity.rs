@@ -65,6 +65,9 @@ pub enum Located {
     AfterNullHierarchy,
     /// Found by scanning, because the hierarchy is present.
     Scanned,
+    /// Forge-v26 Entity object data: the matrix starts at offset 0 (v26 has no Hierarchy field;
+    /// body = `01 id class` + matrix at body[9:73], T-011 §2 / U-001 §4.6).
+    V26Direct,
 }
 
 impl EntityTransform {
@@ -183,6 +186,22 @@ pub fn parse_transform(data: &[u8]) -> Result<Option<EntityTransform>> {
         }
     }
 
+    // Forge-v26 Entity object data starts directly with the authored GlobalMatrix (there is no
+    // Hierarchy field; the matrix is at v26 body[9:73], which is data()[0:64] here). Accept a
+    // valid matrix at offset 0 before falling back to the v27 scan.
+    if let Some(m) = read_matrix(data, 0) {
+        let check = check_matrix(&m);
+        if check != MatrixCheck::NotAMatrix {
+            return Ok(Some(EntityTransform {
+                offset_in_data: 0,
+                matrix: m,
+                check,
+                hierarchy_tag: 3, // no Hierarchy field in v26; reported as null
+                located: Located::V26Direct,
+            }));
+        }
+    }
+
     // Otherwise scan for the first structurally valid matrix. Pick the best candidate rather than
     // the first: prefer fully valid, then suspect.
     let mut best: Option<(MatrixCheck, usize, [[f32; 4]; 4])> = None;
@@ -264,5 +283,34 @@ mod tests {
     fn rejects_non_matrix_data() {
         // All zeros: m[3][3] is 0, so it is not a matrix.
         assert!(parse_transform(&[0u8; 128]).unwrap().is_none());
+    }
+
+    #[test]
+    fn finds_the_matrix_directly_at_offset_zero_in_v26_data() {
+        // Forge-v26 Entity object data starts directly with the GlobalMatrix (no Hierarchy tag).
+        let mut d = Vec::new();
+        for v in [
+            1f32, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 10.0, 20.0, 30.0, 1.0,
+        ] {
+            d.extend_from_slice(&v.to_le_bytes());
+        }
+        let t = parse_transform(&d).unwrap().expect("a matrix");
+        assert_eq!(t.offset_in_data, 0);
+        assert_eq!(t.located, Located::V26Direct);
+        assert_eq!(t.check, MatrixCheck::Valid);
+        assert_eq!(t.translation(), [10.0, 20.0, 30.0]);
+
+        // A v26 identity matrix starts with a 0x00 byte (m00 = 1.0f32) and must still parse as
+        // Some(matrix) — the identity flag is reported by is_identity(), not by parse_transform.
+        let mut id = Vec::new();
+        for v in [
+            1f32, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ] {
+            id.extend_from_slice(&v.to_le_bytes());
+        }
+        let ti = parse_transform(&id).unwrap().expect("identity matrix still parsed");
+        assert_eq!(ti.located, Located::V26Direct);
+        assert!(ti.is_identity());
+        assert_eq!(ti.translation(), [0.0, 0.0, 0.0]);
     }
 }

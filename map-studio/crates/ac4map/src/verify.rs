@@ -136,6 +136,11 @@ impl ForgeReport {
             .map(|h| h.entry_count as usize == self.entries_read)
             .unwrap_or(false);
         let p05 = self.type_hashes_seen > 0 && self.unresolved_examples.is_empty();
+        let exempt_label = if self.header.as_ref().is_some_and(|h| h.is_v26()) {
+            "GlobalMetaFile/placeholder"
+        } else {
+            "GlobalMetaFile"
+        };
 
         vec![
             OracleResult {
@@ -143,7 +148,7 @@ impl ForgeReport {
                 passed: p01,
                 evaluated: true,
                 detail: format!(
-                    "{}/{} datafiles end exactly at offset+size_on_disk, {} failed, {} exempt (GlobalMetaFile)",
+                    "{}/{} datafiles end exactly at offset+size_on_disk, {} failed, {} exempt ({exempt_label})",
                     self.entries_exact,
                     self.entries_walked,
                     self.entries_walked - self.entries_exact,
@@ -238,6 +243,7 @@ pub fn verify_forge(
             return Ok(report);
         }
     };
+    let header_version = header.version;
 
     let sets = match layout::walk_filesets(&mut reader, &header) {
         Ok(s) => s,
@@ -248,7 +254,7 @@ pub fn verify_forge(
         }
     };
 
-    let entries = match layout::walk_entries(&mut reader, &sets) {
+    let entries = match layout::walk_entries(&mut reader, &sets, header_version) {
         Ok(e) => e,
         Err(e) => {
             report.header = Some(header);
@@ -289,7 +295,7 @@ pub fn verify_forge(
 
     let walk_count = limit_entries.unwrap_or(entries.len());
     for entry in entries.iter().take(walk_count) {
-        walk_one(&mut reader, entry, &mut report);
+        walk_one(&mut reader, entry, &mut report, header_version);
     }
 
     Ok(report)
@@ -303,19 +309,25 @@ fn record_entry_identity(report: &mut ForgeReport, entry: &EntryRecord) {
 }
 
 /// Walk one entry's datafile and fold the outcome into the report.
-fn walk_one(reader: &mut FileReader, entry: &EntryRecord, report: &mut ForgeReport) {
+fn walk_one(reader: &mut FileReader, entry: &EntryRecord, report: &mut ForgeReport, version: u32) {
     // Slot 0 is special by spec: `file_id` 16 / `GlobalMetaFile`, 280 bytes, type hash 0, and *not*
     // a prefetch+containers datafile. Confirmed on retail bytes three ways — name "GlobalMetaFile",
     // `file_id` 16, `size_on_disk` 280, `type_hash` 0 — so exempt it EXPLICITLY. A silent skip would
     // be worse than a failure: it would hide a real regression behind a special case.
-    if entry.is_global_meta_file() {
+    //
+    // Forge v26 also has zero-id/zero-size placeholder slots in some archives (file_id 0, size 0,
+    // uninitialised info bytes; T-003/T-011); they carry no datafile, so they are exempt the same
+    // explicit way (counted in `entries_exempt`, never walked and never silently dropped).
+    let is_v26 = version == layout::FORGE_VERSION_V26;
+    let is_placeholder = is_v26 && entry.is_placeholder();
+    if entry.is_global_meta_file() || is_placeholder {
         report.entries_exempt += 1;
         return;
     }
 
     report.entries_walked += 1;
 
-    match layout::walk_entry(reader, entry.offset, entry.size_on_disk) {
+    match layout::walk_entry(reader, entry.offset, entry.size_on_disk, version) {
         Ok(w) => {
             if w.ends_exactly() {
                 report.entries_exact += 1;

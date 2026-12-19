@@ -11,7 +11,7 @@ use crate::modmap::{add_companion, companion_flags, TEXTURE_MAP};
 use crate::ground::{position, tile_size};
 use crate::terrain::TERRAIN_CHUNK_MESH;
 
-const MATERIAL: u32 = 0x85C8_17C3;
+pub(crate) const MATERIAL: u32 = 0x85C8_17C3;
 /// The ground material's size, and where it names its textures: normal, diffuse and specular of each layer.
 const SIZE: usize = 1061;
 const LAYERS: [[usize; 3]; 4] = [[0xBD, 0x202, 0x419], [0xFE, 0x243, 0x3D8], [0x13F, 0x298, 0x397], [0x180, 0x2D9, 0x356]];
@@ -32,7 +32,7 @@ const SQUARE: f32 = 64.0;
 const TILE_MATERIAL: usize = 122 - 0x1F;
 
 /// What the brush can paint: our word, the diffuse texture's name, its id in the game's files.
-pub const KINDS: [(&str, &str, u64); 8] = [
+pub const KINDS: [(&str, &str, u64); 19] = [
     ("dirt", "SEL_SoilMudPebble", 0x5_37DA_997B),
     ("mud", "GEN_Mud", 0x6_7EB9_A8C2),
     ("moss", "SEL_Jungle_MossPlant", 0x5_37DA_997D),
@@ -41,7 +41,176 @@ pub const KINDS: [(&str, &str, u64); 8] = [
     ("sand", "GEN_BeachSandFlat", 0x4_609A_6CA6),
     ("roughsand", "GEN_BeachSandDirty", 0x5_16D9_AA8E),
     ("wetsand", "SEL_BeachSandWet", 0x5_37DA_99C9),
+    // Principe's own ground (DataPC_Principe.forge): its layers and textures come from there (`foreign`).
+    ("eroded", "PRI_SoilEroded", 0x8_5566_8367),
+    ("pleaves", "PRI_DeadLeaves", 0x8_5566_8389),
+    ("psand", "PRI_BeachSandDirty", 0x8_4AD3_67B9),
+    ("pwetsand", "PRI_BeachSandWet", 0x8_4AD3_6797),
+    // Charleston's swamp and gardens, Providencia's jungle floor
+    ("swampmoss", "CHA_Swamp_MossGround_01", 0x6_9AD9_5789),
+    ("moss2", "CHA_Swamp_Moss_01", 0x6_9AD9_5986),
+    ("lawn", "CHA_ALL_Garden_Grass", 0x6_E859_29BA),
+    ("gravel", "CHA_ALL_Garden_DirtGravel", 0x6_E859_290D),
+    ("jungleleaves", "SEL_Jungle_LeaveDead", 0x5_37DA_98A7),
+    // rock formations' own textures (no ground anywhere uses them: `MADE`)
+    ("cliff", "NAV_RockFlatCliff", 0x5_37DA_A8E7),
+    ("darkrock", "NAV_RockRoughDark", 0x6_94F8_9A06),
 ];
+/// The kinds a map takes from another map's ground, and which map.
+const FOREIGN: [(&str, &str); 11] = [
+    ("eroded", "Principe"),
+    ("pleaves", "Principe"),
+    ("psand", "Principe"),
+    ("pwetsand", "Principe"),
+    ("swampmoss", "Charleston"),
+    ("moss2", "Charleston"),
+    ("lawn", "Charleston"),
+    ("gravel", "Charleston"),
+    ("jungleleaves", "ProvidenciaIsland"),
+    ("cliff", "Principe"),
+    ("darkrock", "Principe"),
+];
+/// Kinds no ground layer uses, made from another kind's layer of the same map with the textures swapped:
+/// (kind, its normal map, the kind whose layer and texture set it copies). The set gets an id of its own (`MADE_SET`).
+const MADE: [(&str, u64, &str); 2] = [("cliff", 0x5_37DA_A8ED, "eroded"), ("darkrock", 0x6_94F8_9A0F, "eroded")];
+/// A made kind's texture set: a made-up id (no file has it) that the build renames like the copied sets.
+fn made_set(diffuse: u64) -> u64 {
+    diffuse | 0x7E << 40
+}
+
+/// Texture files of another map that painting put into this map's ground: the build adds them to the mod forge.
+pub static CARRY: std::sync::Mutex<Vec<crate::forgeout::OutEntry>> = std::sync::Mutex::new(Vec::new());
+/// The `TextureSet` records (class 0xD70E6670, crc32 "TextureSet") their layers point at: the 8 bytes before each
+/// texture of a layer are the id of a set in the material's own file, which holds the layer's three textures. Without
+/// it in the world the copied ground showed flat and blurry, while a copy of this island's own mud (whose set the
+/// world has) was sharp (in game 2026-12-18).
+pub const TEXTURE_SET: u32 = 0xD70E_6670;
+pub static SETS: std::sync::Mutex<Vec<crate::datafile::Record>> = std::sync::Mutex::new(Vec::new());
+/// Their far-away pictures: (texture id, ProxyTextures entry of the other map).
+pub static PROXIES: std::sync::Mutex<Vec<(u64, Vec<u8>)>> = std::sync::Mutex::new(Vec::new());
+
+/// A foreign kind's layer (from a ground material of its map), how that map lists its textures, and the textures' files.
+fn foreign(asked_for: &BTreeSet<usize>) -> Result<(BTreeMap<usize, Layer>, BTreeMap<u64, u8>, BTreeMap<u64, crate::forgeout::OutEntry>), String> {
+    let (mut layers, mut flags, mut files) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+    let kind = |w: &str| KINDS.iter().position(|k| k.0 == w).unwrap();
+    let mut kinds = asked_for.clone();
+    kinds.extend(MADE.iter().filter(|m| asked_for.contains(&kind(m.0))).map(|m| kind(m.2)));
+    let kinds = &kinds;
+    let maps: BTreeSet<&str> = FOREIGN.iter().filter(|f| kinds.iter().any(|&k| KINDS[k].0 == f.0)).map(|f| f.1).collect();
+    for m in maps {
+        let f = crate::paths::game_dir().join(format!("DataPC_{m}.forge"));
+        let es = crate::query::load_entries(&f).map_err(|e| e.to_string())?.entries;
+        let by: BTreeMap<u64, &crate::layout::EntryRecord> = es.iter().map(|e| (e.file_id, e)).collect();
+        let want: Vec<usize> = kinds.iter().copied().filter(|&k| FOREIGN.iter().any(|f| f.1 == m && f.0 == KINDS[k].0) && !MADE.iter().any(|x| x.0 == KINDS[k].0)).collect();
+        let mut elsewhere: BTreeSet<u64> = BTreeSet::new();
+        for e in es.iter().filter(|e| e.info.name.contains("_Terrain_") && e.info.name.contains("_Chunk_")) {
+            if want.iter().all(|k| layers.contains_key(k)) {
+                break;
+            }
+            let Ok(raw) = crate::query::read_entry_bytes(&f, e.offset, e.size_on_disk as u32) else { continue };
+            let Ok(d) = Datafile::parse(&raw) else { continue };
+            let asked: BTreeMap<u64, u8> = companion_flags(&d.prefetch)?.into_iter().collect();
+            for r in d.records.iter().filter(|r| r.class == MATERIAL && r.body.len() == SIZE) {
+                for s in 0..4 {
+                    let Some(&k) = want.iter().find(|&&k| id(&r.body, LAYERS[s][1]) == KINDS[k].2) else { continue };
+                    if layers.contains_key(&k) {
+                        continue;
+                    }
+                    let l = layer(&r.body, s);
+                    let set = id(&r.body, LAYERS[s][1] - BEFORE);
+                    // (a set kept in another file of its map is looked for below)
+                    if let Some(sr) = d.records.iter().find(|x| x.id == set && x.class == TEXTURE_SET) {
+                        SETS.lock().map_err(|_| "paint: lock")?.push(sr.clone());
+                    } else {
+                        elsewhere.insert(set);
+                    }
+                    for &o in &LAYERS[s] {
+                        let t = id(&r.body, o);
+                        if t == 0 {
+                            continue;
+                        }
+                        // a file that does not list it itself: 2, as every ground texture is listed (2026-12-18, Cozumel and Principe)
+                        let flag = asked.get(&t).copied().unwrap_or(2);
+                        flags.insert(t, flag);
+                        let te = by.get(&t).ok_or_else(|| format!("{m}: no texture file {t:#x}"))?;
+                        let stored = crate::query::read_entry_bytes(&f, te.offset, te.size_on_disk as u32).map_err(|e| e.to_string())?;
+                        files.insert(t, crate::forgeout::OutEntry { file_id: t, type_hash: te.info.type_hash, name: te.info.name.clone(), stored });
+                    }
+                    layers.insert(k, l);
+                }
+            }
+        }
+        if let Some(k) = want.iter().find(|k| !layers.contains_key(k)) {
+            return Err(format!("{m} has no ground of {}", KINDS[*k].0));
+        }
+        if !elsewhere.is_empty() {
+            let mut sets = SETS.lock().map_err(|_| "paint: lock")?;
+            for e in es.iter().filter(|e| e.info.name.contains("_Terrain_") || e.info.type_hash == crate::modmap::GRID_CELL_DATA_BLOCK) {
+                if elsewhere.is_empty() {
+                    break;
+                }
+                let Ok(raw) = crate::query::read_entry_bytes(&f, e.offset, e.size_on_disk as u32) else { continue };
+                let Ok(d) = Datafile::parse(&raw) else { continue };
+                for r in &d.records {
+                    if r.class == TEXTURE_SET && elsewhere.remove(&r.id) {
+                        sets.push(r.clone());
+                    }
+                }
+            }
+            if let Some(s) = elsewhere.first() {
+                return Err(format!("{m}: no texture set {s:#x} for its ground"));
+            }
+        }
+        // the made kinds of this map: the template's layer and set, with its textures swapped for theirs
+        for &(w, normal, from) in MADE.iter().filter(|x| kinds.contains(&kind(x.0)) && FOREIGN.iter().any(|f| f.0 == x.0 && f.1 == m)) {
+            let (k, diffuse) = (kind(w), KINDS[kind(w)].2);
+            let t = layers.get(&kind(from)).ok_or_else(|| format!("{m}: no {from} to make {w} from"))?;
+            let tid = |i: usize| u64::from_le_bytes(t.textures[i][10..18].try_into().unwrap());
+            let (tset, tnormal, tdiffuse, tspec) = (u64::from_le_bytes(t.textures[1][..8].try_into().unwrap()), tid(0), tid(1), tid(2));
+            if tspec != 0 {
+                return Err(format!("{m}: {from} has a specular map, {w} has none"));
+            }
+            let set = made_set(diffuse);
+            let mut l = Layer { textures: t.textures, scale: t.scale };
+            for (i, new) in [(0, normal), (1, diffuse)] {
+                l.textures[i][10..18].copy_from_slice(&new.to_le_bytes());
+            }
+            for r in l.textures.iter_mut() {
+                r[..8].copy_from_slice(&set.to_le_bytes());
+            }
+            let mut sets = SETS.lock().map_err(|_| "paint: lock")?;
+            let mut sr = sets.iter().find(|r| r.id == tset).cloned().ok_or_else(|| format!("{m}: no texture set for {from}"))?;
+            sr.id = set;
+            sr.body[1..9].copy_from_slice(&set.to_le_bytes());
+            crate::datafile::replace_u64(&mut sr.body, tnormal, normal);
+            crate::datafile::replace_u64(&mut sr.body, tdiffuse, diffuse);
+            sets.push(sr);
+            for tex in [normal, diffuse] {
+                let te = by.get(&tex).ok_or_else(|| format!("{m}: no texture file {tex:#x}"))?;
+                let stored = crate::query::read_entry_bytes(&f, te.offset, te.size_on_disk as u32).map_err(|e| e.to_string())?;
+                files.insert(tex, crate::forgeout::OutEntry { file_id: tex, type_hash: te.info.type_hash, name: te.info.name.clone(), stored });
+                flags.insert(tex, 2);
+            }
+            layers.insert(k, l);
+        }
+        // their far-away pictures (keyed by the id), from the map's ProxyTextures
+        let keys: BTreeSet<u64> = files.keys().copied().collect();
+        let mut px = PROXIES.lock().map_err(|_| "paint: lock")?;
+        'cells: for e in es.iter().filter(|e| e.info.type_hash == crate::modmap::GRID_CELL_DATA_BLOCK && e.info.name.starts_with("Cell")) {
+            let Ok(raw) = crate::query::read_entry_bytes(&f, e.offset, e.size_on_disk as u32) else { continue };
+            let Ok(d) = Datafile::parse(&raw) else { continue };
+            for r in d.records.iter().filter(|r| r.class == crate::tiles::PROXY_TEXTURES) {
+                for (k, entry) in crate::tiles::proxy_entries(&r.body)? {
+                    if keys.contains(&k) {
+                        px.push((k, entry));
+                    }
+                }
+                break 'cells;
+            }
+        }
+    }
+    Ok((layers, flags, files))
+}
 
 /// One touch of the paint brush.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -112,6 +281,23 @@ fn read(files: &[Datafile]) -> Result<(Squares, BTreeMap<usize, Layer>), String>
     Ok((squares, layers))
 }
 
+/// For the in-game editor's live paint: each 64 m square's material and mask ids and the kind of each of its four layers
+/// ("square SX SY MATERIAL MASK k0 k1 k2 k3", kinds as our words), and the layer textures of every kind seen
+/// ("layer KIND NORMAL DIFFUSE SPECULAR SCALE", ids as the material names them).
+pub fn live_squares(files: &[Datafile]) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let Ok((squares, layers)) = read(files) else { return out };
+    for ((sx, sy), q) in &squares {
+        let _ = writeln!(out, "square {sx} {sy} {:X} {:X} {}", q.material, q.mask, q.kinds.map(|k| KINDS[k].0).join(" "));
+    }
+    for (k, l) in &layers {
+        let t = |i: usize| u64::from_le_bytes(l.textures[i][BEFORE..BEFORE + 8].try_into().unwrap());
+        let _ = writeln!(out, "layer {} {:X} {:X} {:X} {}", KINDS[*k].0, t(0), t(1), t(2), f32::from_le_bytes(l.scale));
+    }
+    out
+}
+
 /// The layers of the ground at a place and the bytes that mix them, for looking into a file.
 pub fn at(files: &[Datafile], x: f32, y: f32) -> Result<String, String> {
     let (squares, _) = read(files)?;
@@ -151,7 +337,10 @@ pub fn paint(files: &mut [Datafile], dabs: &[Dab]) -> Result<usize, String> {
     if dabs.is_empty() {
         return Ok(0);
     }
-    let (squares, layers) = read(files)?;
+    let (squares, mut layers) = read(files)?;
+    let used: BTreeSet<usize> = dabs.iter().filter_map(|d| KINDS.iter().position(|k| k.0 == d.kind)).filter(|k| !layers.contains_key(k)).collect();
+    let (far_layers, far_flags, mut far_files) = if used.is_empty() { Default::default() } else { foreign(&used)? };
+    layers.extend(far_layers);
     let kinds = dabs.iter().map(|d| KINDS.iter().position(|k| k.0 == d.kind).ok_or_else(|| format!("no ground called {}", d.kind))).collect::<Result<Vec<_>, _>>()?;
     if let Some(d) = dabs.iter().find(|d| ![d.x, d.y, d.radius, d.strength].iter().all(|v| v.is_finite()) || d.radius <= 0.0) {
         return Err(format!("a paint stroke at {}, {} can't be used", d.x, d.y));
@@ -198,6 +387,9 @@ pub fn paint(files: &mut [Datafile], dabs: &[Dab]) -> Result<usize, String> {
         let mut much: Vec<(f32, usize)> = (0..KINDS.len()).map(|k| (all.iter().map(|w| w[k]).sum(), k)).filter(|m| m.0 > 0.0).collect();
         much.sort_by(|a, b| painted.contains(&b.1).cmp(&painted.contains(&a.1)).then(b.0.total_cmp(&a.0)));
         let keep: Vec<usize> = much.iter().take(4).map(|m| m.1).collect();
+        if std::env::var("AC4MAP_PAINTDEBUG").is_ok() && painted.iter().any(|k| *k >= 8) {
+            eprintln!("square {sx},{sy}: painted {:?} keep {:?} much {:?}", painted.iter().map(|k| KINDS[*k].0).collect::<Vec<_>>(), keep.iter().map(|k| KINDS[*k].0).collect::<Vec<_>>(), much.iter().map(|m| (KINDS[m.1].0, m.0 as u32)).collect::<Vec<_>>());
+        }
         let mut slots = [None; 4];
         for (s, k) in slots.iter_mut().zip(sq.kinds) {
             *s = Some(k).filter(|k| keep.contains(k));
@@ -244,10 +436,11 @@ pub fn paint(files: &mut [Datafile], dabs: &[Dab]) -> Result<usize, String> {
         done += 1;
     }
     // A file lists what has to be loaded with it: textures a material did not have before come with how another file asks for them.
-    let mut asked: BTreeMap<u64, u8> = BTreeMap::new();
+    let mut asked: BTreeMap<u64, u8> = far_flags;
     for f in files.iter() {
         asked.extend(companion_flags(&f.prefetch)?);
     }
+    let mut listed: BTreeSet<u64> = BTreeSet::new();
     for f in files.iter_mut() {
         let have: BTreeSet<u64> = companion_flags(&f.prefetch)?.into_iter().map(|c| c.0).collect();
         let mut more = BTreeSet::new();
@@ -261,9 +454,13 @@ pub fn paint(files: &mut [Datafile], dabs: &[Dab]) -> Result<usize, String> {
         for i in more {
             if let Some(&flag) = asked.get(&i) {
                 add_companion(&mut f.prefetch, i, flag)?;
+                listed.insert(i);
             }
         }
     }
+    // The other map's textures a material now names go into the mod forge with it (the own map's forge has none of them).
+    let mut carry = CARRY.lock().map_err(|_| "paint: lock")?;
+    carry.extend(listed.iter().filter_map(|i| far_files.remove(i)));
     Ok(done)
 }
 
@@ -288,7 +485,7 @@ mod tests {
         let mut files: Vec<Datafile> = l.entries.iter().filter(|e| e.info.name.contains("_DataBlock") || e.info.name.contains("COZ_Terrain_000")).map(|e| Datafile::parse(&query::read_entry_bytes(&f, e.offset, e.size_on_disk as u32).unwrap()).unwrap()).collect();
         let (squares, layers) = read(&files).unwrap();
         println!("{} squares, kinds {:?}", squares.len(), layers.keys().collect::<Vec<_>>());
-        assert!(squares.len() > 25 && layers.len() == KINDS.len());
+        assert!(squares.len() > 25 && layers.len() == KINDS.len() - FOREIGN.len());
         let body = |files: &[Datafile], id| files.iter().flat_map(|f| &f.records).find(|r| r.id == id).unwrap().body.clone();
         for s in squares.values() {
             assert!(body(&files, s.mask)[PIXELS..PIXELS + WIDE * WIDE * 4].chunks(4).all(|p| (253..=257).contains(&p.iter().map(|&v| v as u32).sum::<u32>())));

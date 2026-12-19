@@ -331,7 +331,7 @@ const CROWD_SETTINGS: u32 = 0x3CAE_DBA5;
 const NO_CROWD: u64 = 0x8_BDBC_5A01;
 
 /// The files of a map of its own made of `places`, and the part its content pack needs (see [`quest::content_pack`]).
-pub(crate) fn finish(forge: &Path, entries: &[Entry], lent: &crate::modmap::Lent, places: Vec<(&Entry, Datafile)>, map: &OwnMap, animals: &[(Datafile, crate::guests::Guests)], tag: u16, name: &str, log: &mut Vec<String>) -> Result<(Vec<OutEntry>, (u64, u64, u64)), String> {
+pub(crate) fn finish(forge: &Path, entries: &[Entry], lent: &crate::modmap::Lent, places: Vec<(&Entry, Datafile)>, map: &OwnMap, animals: &[(Datafile, crate::guests::Guests, std::collections::HashSet<u32>)], tag: u16, name: &str, log: &mut Vec<String>) -> Result<(Vec<OutEntry>, (u64, u64, u64)), String> {
     let game = forge.parent().ok_or("no game folder")?;
     let b = &COZUMEL;
     if forge.file_name().is_none_or(|f| f != b.forge) {
@@ -359,8 +359,8 @@ pub(crate) fn finish(forge: &Path, entries: &[Entry], lent: &crate::modmap::Lent
         r.body[14 + 4 * i..18 + 4 * i].copy_from_slice(&v.to_le_bytes());
     }
     let mut next = 0xF100;
-    for (from, who) in animals {
-        let n = crate::guests::animals(&mut w, from, *who, || {
+    for (from, who, need) in animals {
+        let n = crate::guests::animals(&mut w, from, *who, need, || {
             next += 1;
             own(next)
         })?;

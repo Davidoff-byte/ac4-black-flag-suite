@@ -114,7 +114,12 @@ pub struct Square {
 pub struct Ground {
     pub z: BTreeMap<At, f32>,
     pub squares: BTreeMap<At, Square>,
+    /// Shaped live by the in-game editor: the collision tree is built tall.
+    pub live: bool,
 }
+/// Heights the in-game editor may shape live ground between (metres).
+pub const LIVE_LOW: f32 = -60.0;
+pub const LIVE_HIGH: f32 = 160.0;
 
 struct Reader<'a>(&'a [u8], usize);
 impl<'a> Reader<'a> {
@@ -166,6 +171,40 @@ pub fn solid_mesh(b: &[u8]) -> Result<(Vec<[f32; 3]>, Vec<[u16; 3]>), String> {
     }
     Ok((s.points, s.triangles))
 }
+
+/// The collision materials a ground's solid names, in the order its triangles number them: each is a
+/// `MeshShapeTriangleMaterialData` (0x8F8039AF) after the triangle list, two bytes and then the id of an `ACGA_*`
+/// material (class 0x74F7311D; Cozumel: Sand 0x1917A2A8, Pebbles 0x1917A298, Mud 0x1917A296, Veg_Grass_Long
+/// 0x1917A286, embedded in the same cell file as the solid). That material is what footsteps (and landing) sound like.
+pub fn solid_materials(b: &[u8]) -> Vec<u64> {
+    let Ok(s) = shape(b) else { return vec![] };
+    let h = 0x8F80_39AFu32.to_le_bytes();
+    (0..s.tail.len().saturating_sub(14)).filter(|&k| s.tail[k..k + 4] == h).map(|k| u64::from_le_bytes(s.tail[k + 6..k + 14].try_into().unwrap())).collect()
+}
+
+/// Which collision material each paint kind walks like (ids as in `solid_materials`; first one the solid has wins).
+const STEP_SOUND: [(&str, &[u64]); 19] = [
+    ("sand", &[0x1917_A2A8]),
+    ("roughsand", &[0x1917_A2A8]),
+    ("wetsand", &[0x1917_A2A8]),
+    ("mud", &[0x1917_A296]),
+    ("dirt", &[0x1917_A298]),
+    ("rock", &[0x1917_A2AE, 0x1917_A2AA, 0x1917_A298]),
+    ("moss", &[0x1917_A286, 0x1917_A288]),
+    ("leaves", &[0x1917_A28A, 0x1917_A286]),
+    // the kinds from other islands (paint.rs FOREIGN)
+    ("eroded", &[0x1917_A27A, 0x1917_A2AE, 0x1917_A298]),
+    ("pleaves", &[0x1917_A28A, 0x1917_A286]),
+    ("psand", &[0x1917_A2A8]),
+    ("pwetsand", &[0x1917_A2A8]),
+    ("swampmoss", &[0x1917_A296, 0x1917_A286]),
+    ("moss2", &[0x1917_A286, 0x1917_A288]),
+    ("lawn", &[0x1917_A288, 0x1917_A286]),
+    ("gravel", &[0x1917_A298, 0x1917_A27A]),
+    ("jungleleaves", &[0x1917_A28A, 0x1917_A286]),
+    ("cliff", &[0x1917_A2AA, 0x1917_A2AE, 0x1917_A298]),
+    ("darkrock", &[0x1917_A2AA, 0x1917_A2AE, 0x1917_A298]),
+];
 
 /// Whether a record is the solid half of a map's ground.
 pub fn is_solid(r: &Record) -> bool {
@@ -419,6 +458,21 @@ impl Ground {
         n.try_normalize().unwrap_or(glam::Vec3::Z)
     }
 
+    /// Painted ground walks like what it shows: every square whose middle a paint dab covers (well inside its rim, the
+    /// last dab wins) takes the collision material of that kind, if the solid names one. Returns squares changed.
+    pub fn step_sounds(&mut self, solid: &[u8], dabs: &[crate::paint::Dab]) -> usize {
+        let mats = solid_materials(solid);
+        let pick: Vec<Option<u8>> = dabs.iter().map(|d| STEP_SOUND.iter().find(|k| k.0 == d.kind).and_then(|k| k.1.iter().find_map(|id| mats.iter().position(|m| m == id))).map(|i| i as u8)).collect();
+        let mut n = 0;
+        for (at, q) in self.squares.iter_mut() {
+            let (x, y) = ((at.0 as f32 + 0.5) * STEP, (at.1 as f32 + 0.5) * STEP);
+            if let Some(m) = dabs.iter().zip(&pick).rev().find(|(d, p)| p.is_some() && (x - d.x).hypot(y - d.y) <= d.radius * 0.7).and_then(|(_, p)| *p) {
+                if q.material != m { q.material = m; n += 1; }
+            }
+        }
+        n
+    }
+
     /// The `MeshShape` body for this ground; everything that is not shape comes from `old`.
     pub fn solid(&self, old: &[u8]) -> Result<Vec<u8>, String> {
         let s = shape(old)?;
@@ -427,7 +481,18 @@ impl Ground {
         // land can spread over every ground tile.
         // Only when it does not fit otherwise, so ground that fits comes back as it was.
         let deep = |q: At| corners(q).iter().all(|c| self.z.get(c).is_none_or(|&z| z <= DEEP));
-        let solid: Vec<(&At, &Square)> = self.squares.iter().filter(|(&q, _)| self.squares.len() * 2 <= 0xFFFF || !deep(q)).collect();
+        let mut solid: Vec<(&At, &Square)> = self.squares.iter().filter(|(&q, _)| self.squares.len() * 2 <= 0xFFFF || !deep(q)).collect();
+        // Live ground: deep sea squares go in too, nearest the land first, as many as fit, so new land raised from the
+        // sea floor while the game runs is solid at once.
+        if self.live && solid.len() < self.squares.len() && !solid.is_empty() {
+            let (n, sx, sy) = solid.iter().fold((0f32, 0f32, 0f32), |a, (q, _)| (a.0 + 1.0, a.1 + q.0 as f32, a.2 + q.1 as f32));
+            let (cx, cy) = (sx / n, sy / n);
+            let mut rest: Vec<(&At, &Square)> = self.squares.iter().filter(|(&q, _)| deep(q)).collect();
+            rest.sort_by(|a, b| ((a.0 .0 as f32 - cx).hypot(a.0 .1 as f32 - cy)).total_cmp(&(b.0 .0 as f32 - cx).hypot(b.0 .1 as f32 - cy)));
+            let room = 0xFFFF / 2 - solid.len();
+            solid.extend(rest.into_iter().take(room));
+            solid.sort_by_key(|(q, _)| **q);
+        }
         let used: BTreeSet<At> = solid.iter().flat_map(|(&s, _)| corners(s)).collect();
         if used.len() > 0xFFFF {
             return Err("too much ground".into());
@@ -441,7 +506,8 @@ impl Ground {
                 mats.push(q.material);
             }
         }
-        let tree = mopp::build(&points, &tris)?;
+        // Own maps (a blank sea floor) are shaped live in the game: their tree is built tall (see mopp::build_tall).
+        let tree = mopp::build_tall(&points, &tris, self.live.then_some((LIVE_LOW, LIVE_HIGH)))?;
         let mut o = s.head.to_vec();
         let n = |o: &mut Vec<u8>, n: usize| o.extend((n as u32).to_le_bytes());
         n(&mut o, tree.code.len());
@@ -455,9 +521,11 @@ impl Ground {
         n(&mut o, mats.len());
         o.extend(&mats);
         o.extend(&s.tail[..s.tail.len() - 32]);
-        for (pick, start) in [(f32::min as fn(f32, f32) -> f32, f32::INFINITY), (f32::max, f32::NEG_INFINITY)] {
+        for (j, (pick, start)) in [(f32::min as fn(f32, f32) -> f32, f32::INFINITY), (f32::max, f32::NEG_INFINITY)].into_iter().enumerate() {
             for k in 0..3 {
-                o.extend(points.iter().fold(start, |a, p| pick(a, p[k])).to_le_bytes());
+                let v = points.iter().fold(start, |a, p| pick(a, p[k]));
+                let v = if self.live && k == 2 { if j == 0 { v.min(LIVE_LOW) } else { v.max(LIVE_HIGH) } } else { v };
+                o.extend(v.to_le_bytes());
             }
             o.extend(1f32.to_le_bytes());
         }
@@ -606,6 +674,7 @@ pub fn tiles(files: &[Datafile]) -> Result<Vec<(i32, i32)>, String> {
 pub fn reshape(files: &mut [Datafile], edits: &GroundEdits, own: u64) -> Result<usize, String> {
     let solid = files.iter().flat_map(|f| &f.records).find(|r| is_solid(r)).ok_or("this map has no ground to shape")?.body.clone();
     let mut g = Ground::read(&solid)?;
+    g.live = edits.flood.is_some();
     let mut at: BTreeMap<String, [f32; 3]> = BTreeMap::new();
     for r in files.iter().flat_map(|f| &f.records).filter(|r| r.class == ENTITY_CLASS && tile_size(&r.name).is_some()) {
         at.insert(r.name.clone(), position(&r.body)?);
@@ -627,8 +696,9 @@ pub fn reshape(files: &mut [Datafile], edits: &GroundEdits, own: u64) -> Result<
     let touched = g.apply(edits)?;
     let hit = |p: [f32; 3], size: f32| touched.iter().any(|t| (t.0 as f32 * STEP - p[0]).abs() <= size / 2.0 && (t.1 as f32 * STEP - p[1]).abs() <= size / 2.0);
     let changed: BTreeSet<&String> = at.iter().filter(|(n, p)| hit(**p, tile_size(n).unwrap())).map(|a| a.0).collect();
+    let steps = g.step_sounds(&solid, &edits.paint);
     let body = g.solid(&solid)?;
-    let mut n = crate::paint::paint(files, &edits.paint)?;
+    let mut n = crate::paint::paint(files, &edits.paint)? + steps.min(1);
     for r in files.iter_mut().flat_map(|f| &mut f.records) {
         if is_solid(r) {
             r.body = body.clone();
@@ -790,4 +860,45 @@ mod tests {
         println!("{tiles} tiles, {points} points, {off} look another way");
         assert!(tiles == 75 && gone == 1 && off * 10 < points, "{off} of {points}");
     }
+}
+
+/// For the in-game editor's live ground: the solid's id ("solid ID NAME") and every ground tile ("tile MESHID ENTITYID x y
+/// z size corners triangles NAME", the tile entity's place in metres) of a built map's forge.
+pub fn live_tiles(forge: &std::path::Path) -> Result<String, String> {
+    use std::fmt::Write;
+    let mut ents: BTreeMap<String, (u64, [f32; 3])> = BTreeMap::new();
+    let mut meshes: Vec<(u64, String, usize, usize)> = vec![];
+    let mut out = String::new();
+    let mut all: Vec<Datafile> = vec![];
+    for e in &crate::query::load_entries(forge).map_err(|e| e.to_string())?.entries {
+        let Ok(b) = crate::query::read_entry_bytes(forge, e.offset, e.size_on_disk as u32) else { continue };
+        let Ok(d) = Datafile::parse(&b) else { continue };
+        if d.records.iter().any(|r| r.class == TERRAIN_CHUNK_MESH || r.class == crate::paint::MATERIAL || r.class == crate::modmap::TEXTURE_MAP) { all.push(d.clone()); }
+        for r in &d.records {
+            if is_solid(r) {
+                // built tall (live ground) when its box reaches LIVE_HIGH: the last 32 bytes are min xyz 1, max xyz 1
+                let b = &r.body;
+                let top = b.len().checked_sub(8).and_then(|o| b.get(o..o + 4)).map_or(0.0, |v| f32::from_le_bytes(v.try_into().unwrap()));
+                let _ = writeln!(out, "solid {:X} {} {}", r.id, if top >= LIVE_HIGH { "tall" } else { "short" }, r.name);
+                // live footsteps: which of this solid's collision materials each paint kind walks like ("stepmat KIND INDEX")
+                let mats = solid_materials(&r.body);
+                for (kind, ids) in STEP_SOUND.iter() {
+                    if let Some(i) = ids.iter().find_map(|id| mats.iter().position(|m| m == id)) { let _ = writeln!(out, "stepmat {kind} {i}"); }
+                }
+                let _ = writeln!(out, "solidmats {}", mats.len());
+            }
+            if r.class == TERRAIN_CHUNK_MESH {
+                let (p, t) = crate::terrain::tile(&r.body).map(|(p, t)| (p.len(), t.len() / 3)).unwrap_or((0, 0));
+                meshes.push((r.id, r.name.clone(), p, t));
+            } else if r.class == ENTITY_CLASS && tile_size(&r.name).is_some() {
+                if let Ok(p) = position(&r.body) { ents.insert(r.name.clone(), (r.id, p)); }
+            }
+        }
+    }
+    for (id, n, p, t) in meshes {
+        let Some((eid, at)) = ents.get(&n) else { continue };
+        let _ = writeln!(out, "tile {id:X} {eid:X} {} {} {} {} {p} {t} {n}", at[0], at[1], at[2], tile_size(&n).unwrap());
+    }
+    out.push_str(&crate::paint::live_squares(&all));
+    Ok(out)
 }

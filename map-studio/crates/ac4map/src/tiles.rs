@@ -298,7 +298,37 @@ fn share(from: &[Datafile], mesh: &Datafile, to: &mut Datafile) -> Result<(usize
 /// that many bytes, and 12 more (sizes). A new mask without one looked dark from far away; with a copy it looks like
 /// its original (in game 2026-12-17, evidence/far_look.png). The copy is not repainted: far away a painted new square
 /// shows the paint it was copied from.
-const PROXY_TEXTURES: u32 = 0x8DEE_B8AD;
+pub(crate) const PROXY_TEXTURES: u32 = 0x8DEE_B8AD;
+/// Every entry of a `ProxyTextures` body: (key, the entry's bytes).
+pub(crate) fn proxy_entries(body: &[u8]) -> Result<Vec<(u64, Vec<u8>)>, String> {
+    const MARK: [u8; 4] = 0xE9DF_284Au32.to_le_bytes();
+    let mut o = 0x11;
+    let count = u32::from_le_bytes(body.get(0x0D..0x11).ok_or("proxy pictures too short")?.try_into().unwrap());
+    let mut out = Vec::new();
+    for _ in 0..count {
+        if body.get(o + 8..o + 12) != Some(&MARK[..]) {
+            return Err(format!("proxy pictures not understood at {o:#x}"));
+        }
+        let at = |k: usize| u32::from_le_bytes(body[o + k..o + k + 4].try_into().unwrap());
+        let end = o + 25 + at(21) as usize + 12;
+        if end > body.len() {
+            return Err("proxy pictures too short".into());
+        }
+        out.push((u64::from_le_bytes(body[o + 13..o + 21].try_into().unwrap()), body[o..end].to_vec()));
+        o = end;
+    }
+    Ok(out)
+}
+/// Adds an entry (from `proxy_entries`, maybe of another map) under a new key.
+/// The key is the texture's whole id (8 bytes; a copy made by `proxy_copy` keeps its original's upper half).
+pub(crate) fn proxy_add(body: &mut Vec<u8>, entry: &[u8], key: u64) -> Result<(), String> {
+    let count = u32::from_le_bytes(body.get(0x0D..0x11).ok_or("proxy pictures too short")?.try_into().unwrap());
+    let mut e = entry.to_vec();
+    e[13..21].copy_from_slice(&key.to_le_bytes());
+    body.extend_from_slice(&e);
+    body[0x0D..0x11].copy_from_slice(&(count + 1).to_le_bytes());
+    Ok(())
+}
 fn proxy_copy(body: &mut Vec<u8>, old: u32, new: u32) -> Result<bool, String> {
     const MARK: [u8; 4] = 0xE9DF_284Au32.to_le_bytes();
     let mut o = 0x11;

@@ -103,6 +103,13 @@ fn main() -> ExitCode {
         Some("view") => cmd_view(&args[1..]),
         Some("apply") => cmd_apply(&args[1..]),
         Some("build-mod") => cmd_build_mod(&args[1..]),
+        Some("live-tiles") => match (args.get(1), args.get(2)) {
+            (Some(f), Some(o)) => match ac4map::ground::live_tiles(std::path::Path::new(f)).and_then(|t| std::fs::write(o, t).map_err(|e| e.to_string())) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => { eprintln!("live-tiles: {e}"); ExitCode::FAILURE }
+            },
+            _ => { eprintln!("usage: ac4map live-tiles <forge> <out.txt>"); ExitCode::from(64) }
+        },
         Some("sibling-check") => cmd_sibling_check(&args[1..]),
         Some("version") | Some("--version") | Some("-V") => {
             println!("ac4map {} (AC4BFSP.exe target)", ac4map::VERSION);
@@ -453,7 +460,7 @@ fn cmd_diff(args: &[String]) -> ExitCode {
     );
 
     for ea in &a.entries {
-        if ea.file_id == ac4map::layout::GLOBAL_META_FILE_ID {
+        if ea.file_id == ac4map::layout::GLOBAL_META_FILE_ID || ea.is_placeholder() {
             continue;
         }
         let Some(eb) = b_by_id.get(&ea.file_id) else {
@@ -1038,6 +1045,10 @@ fn cmd_export(args: &[String]) -> ExitCode {
     let mut out = String::from("datafile,resource_id,entity_name,x,y,z,tag,check\n");
     let mut n = 0usize;
     for e in &entries {
+        // v26 zero-size placeholder slot: no datafile.
+        if e.is_placeholder() {
+            continue;
+        }
         let resources = match query::read_entry_resources(src, e) {
             Ok(r) => r,
             Err(_) => continue,
@@ -1152,6 +1163,10 @@ fn cmd_entities(args: &[String]) -> ExitCode {
     let mut printed = 0usize;
 
     for e in &selected {
+        // v26 zero-size placeholder slot: no datafile, not an error.
+        if e.is_placeholder() {
+            continue;
+        }
         let resources = match query::read_entry_resources(&path, e) {
             Ok(r) => r,
             Err(err) => {
@@ -1438,7 +1453,11 @@ fn cmd_sibling_check(args: &[String]) -> ExitCode {
     };
     let run = || -> Result<(usize, usize), String> {
         let dict = Dictionary::load(&paths::hashes_hl()).map_err(|e| e.to_string())?;
-        let entries = query::load_entries(src.as_ref()).map_err(|e| e.to_string())?.entries;
+        let fe = query::load_entries(src.as_ref()).map_err(|e| e.to_string())?;
+        if fe.header.is_v26() {
+            return Err("forge v26 is read-only: sibling-check is not supported on v26 (v27 datafile parser only)".into());
+        }
+        let entries = fe.entries;
         let e = entries.iter().find(|e| &e.info.name == df).ok_or("no such datafile")?;
         let raw = query::read_entry_bytes(src.as_ref(), e.offset, e.size_on_disk as u32).map_err(|e| e.to_string())?;
         let d = ac4map::datafile::Datafile::parse(&raw)?;

@@ -48,7 +48,7 @@ pub fn load_entries(path: &Path) -> Result<ForgeEntries> {
     let mut reader = FileReader::open(path)?;
     let header = layout::forge_header(&mut reader)?;
     let sets = layout::walk_filesets(&mut reader, &header)?;
-    let entries = layout::walk_entries(&mut reader, &sets)?;
+    let entries = layout::walk_entries(&mut reader, &sets, header.version)?;
     Ok(ForgeEntries { header, entries })
 }
 
@@ -149,11 +149,24 @@ impl Overlap {
 pub fn overlap(a_label: &str, a: &ForgeEntries, b_label: &str, b: &ForgeEntries, max_examples: usize) -> Overlap {
     let mut b_by_id: HashMap<u64, &EntryRecord> = HashMap::with_capacity(b.entries.len());
     for e in &b.entries {
+        if e.is_placeholder() {
+            continue;
+        }
         b_by_id.entry(e.file_id).or_insert(e);
     }
 
-    let a_ids: std::collections::HashSet<u64> = a.entries.iter().map(|e| e.file_id).collect();
-    let b_ids: std::collections::HashSet<u64> = b.entries.iter().map(|e| e.file_id).collect();
+    let a_ids: std::collections::HashSet<u64> = a
+        .entries
+        .iter()
+        .filter(|e| !e.is_placeholder())
+        .map(|e| e.file_id)
+        .collect();
+    let b_ids: std::collections::HashSet<u64> = b
+        .entries
+        .iter()
+        .filter(|e| !e.is_placeholder())
+        .map(|e| e.file_id)
+        .collect();
 
     let mut shared = 0usize;
     let mut same_type = 0usize;
@@ -164,6 +177,9 @@ pub fn overlap(a_label: &str, a: &ForgeEntries, b_label: &str, b: &ForgeEntries,
     let mut global_meta_in_both = false;
 
     for e in &a.entries {
+        if e.is_placeholder() {
+            continue;
+        }
         // Count each shared id once, even if A lists it more than once.
         if !seen.insert(e.file_id) {
             continue;
@@ -231,6 +247,15 @@ pub fn read_entry_bytes(path: &Path, offset: u64, size: u32) -> Result<Vec<u8>> 
 /// Reading the stored bytes ourselves keeps the comparison honest.
 pub fn read_entry_resources(path: &Path, e: &EntryRecord) -> Result<Vec<bf_assets::container::Resource>> {
     let raw = read_entry_bytes(path, e.offset, e.size_on_disk.max(0) as u32)?;
+    if crate::v26::is_v26_datafile(&raw) {
+        // Forge-v26 datafile (`FILEDATA` header, 9-byte body headers, 32-bit ids); normalised to
+        // v27-style Resources so the entity/transform consumers below work unchanged.
+        return crate::v26::read_datafile_v26(&raw).map_err(|detail| Error::Layout {
+            what: "v26 datafile",
+            offset: e.offset,
+            detail,
+        });
+    }
     bf_assets::container::read_datafile(&raw).map_err(|detail| Error::Layout {
         what: "datafile",
         offset: e.offset,
