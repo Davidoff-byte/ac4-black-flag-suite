@@ -86,25 +86,8 @@ The same two pointers are immediately fed to `sub_FB3220`, and the results are s
 
 `sub_FB3220` (`FB3220.c`) walks **a's own component list** and returns a *different* object:
 
-```c
-// FB3220.c:28-29 (a2 == 0 path: enumerate components of a1)
-    v3 = sub_79B5E0();
-    sub_525590(a1, (int)v3, (int *)&v14);
-...
-// FB3220.c:32-33   bounds of the component array
-  v16 = v14 + 4 * HIWORD(v15);
-  if ( v14 == v16 ) ...
-...
-// FB3220.c:54-69   per-component type test, then a derived object
-      v5 = *(_DWORD *)v4,                       // component
-      v7 = (*(int (__thiscall **)(int))(*(_DWORD *)v5 + 20))(v5),
-      ...
-        v9 = (*(int (__thiscall **)(int))(*(_DWORD *)(*(_DWORD *)v4 + 12) + 12))(*(_DWORD *)v4 + 12);
-        v10 = *(_DWORD *)(v9 + 100);
-        if ( v10 ) { if ( sub_F92210(*(void **)(v9 + 100)) ) break; }
-...
-  return v10;                                    // FB3220.c:88
-```
+> *Decompiler listing (17 lines) left out: it is the game's code. Open these addresses in your own database: 0x00525590, 0x0079B5E0, 0x00F92210.*
+
 
 The returned value is `*(v9 + 100)` where `v9` is obtained from a component's `+0x0C` field — `a1` never
 appears in the return expression. **Two consequences, both load-bearing:**

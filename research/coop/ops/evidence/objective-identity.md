@@ -144,25 +144,8 @@ quoted objective accessors — see UNPROVEN.
 
 `0x780B70` walks a registry entry and reads the id as **two dwords**:
 
-```c
-// 0x780B70  sub_780B70  size=188
-  for ( i = result; v1 != i; v1 += 4 )
-  {
-    v3 = *(_DWORD *)(*(_DWORD *)v1 + 4);
-    _InterlockedExchangeAdd((volatile signed __int32 *)(v3 + 4), 1u);
-    v4 = *(_DWORD *)(v3 + 12);        // +0x0C  id low
-    v5 = *(_DWORD *)(v3 + 16);        // +0x10  id high
-    if ( v4 == -1135174182 && v5 == 7
-      || v4 == 909628803 && v5 == 7
-      || v4 == -1977148111 && v5 == 7
-      || v4 == 1386019263 && v5 == 7
-      || v4 == -841556674 && v5 == 7 )
-    {
-      v6 = (*(int *)(*(_DWORD *)(*(_DWORD *)v1 + 4) + 8) >> 31) & **(_DWORD **)(*(_DWORD *)v1 + 4);
-      if ( v6 )
-        sub_5B7820(v6);
-    }
-```
+> *Decompiler listing (17 lines) left out: it is the game's code. Open these addresses in your own database: 0x005B7820, 0x00780B70.*
+
 
 **This is the key structural result.** The "u64 UID" is not an opaque 64-bit hash: it is a
 **(high dword, low dword) pair**, and here the high dword is the constant `7` for all five ids matched.
@@ -197,43 +180,8 @@ that ships the same asset.
 
 ### 2.2 Where the id comes from — `sub_A200D0`
 
-```c
-// 0xA200D0  sub_A200D0  size=204     (Hex-Rays output; live decompile failed, see header)
-int __thiscall sub_A200D0(int this, int a2, char a3, char a4)
-{
-  if ( a2 )
-  {
-    sub_D587F0(&unk_4DD601C);
-    if ( byte_27F4AC6 )
-    {
-      if ( a4 )
-      {
-        v5 = sub_A1E8D0(this, a2, 0, 0);          // try the registry first, id not yet known
-        if ( v5 )
-        {
-          v6 = *v5;                               // id low dword straight out of the entry
-LABEL_6:
-          sub_AC6580(&unk_4DD601C);
-          return v6;
-        }
-        v8 = *(_DWORD *)(a2 + 4);
-        if ( (v8 & 0x3FFFF) != 0 && (v8 & 0x10000000) != 0 )
-        {
-          v6 = sub_A076A0(byte_4DD5FA0, a2);      // type-descriptor path
-          goto LABEL_6;
-        }
-      }
-      LODWORD(v9) = sub_A1EC40((_DWORD *)(this + 4), a2);
-      v6 = v9;
-      if ( !v9 )
-      {
-        if ( a3 )                                  // <-- mint flag
-        {
-          v6 = _InterlockedIncrement((volatile signed __int32 *)(this + 8));
-          sub_A1F2F0((_DWORD *)this, a2, (unsigned int)v6, 0, 0);
-        }
-      }
-```
+> *Decompiler listing (35 lines) left out: it is the game's code. Open these addresses in your own database: 0x00A076A0, 0x00A1E8D0, 0x00A1EC40, 0x00A1F2F0, 0x00A200D0, 0x00AC6580, 0x00D587F0, 0x10000000.*
+
 
 Three facts fall out, all quoted:
 
@@ -253,26 +201,8 @@ The mint-capable accessor is a different entry point: `9EE920.c` → `return sub
 the object inside the loaded buffer, finds the id recorded for it, **unregisters the old address and
 re-registers the new one under the same id**:
 
-```c
-// 0xA2F500  sub_A2F500  size=698
-          v22 = *(_DWORD *)(v8 + 8);
-          if ( (HIWORD(*(_DWORD *)(v21 + v22 + 12)) & 0x3F) == 0x13 )
-          {
-            v23 = sub_A33F00(*(_DWORD *)(v21 + v22 + 8));
-            if ( v23 )
-            {
-              if ( sub_A1FBA0(v23, -1147772803) )
-              {
-                v24 = a2[1] + ((*(_DWORD *)(v21 + *(_DWORD *)(v8 + 8) + 16) >> 5) & 0x7FF);
-                LODWORD(v25) = sub_A200D0((int)dword_4DD9824, v24, 0, 0);
-                v26 = v25;
-                if ( v25 )
-                {
-                  sub_A1C9E0(v25);
-                  sub_A201F0(dword_4DD9824, v24);
-                  sub_A1F2F0(dword_4DD9824, (int)&v31[v24], v26, -1147772803, 0);
-                }
-```
+> *Decompiler listing (18 lines) left out: it is the game's code. Open these addresses in your own database: 0x00A1C9E0, 0x00A1F2F0, 0x00A1FBA0, 0x00A200D0, 0x00A201F0, 0x00A2F500, 0x00A33F00.*
+
 
 Read literally: look up the id for the object at `v24` (**an address**, i.e. its position in the
 buffer just read), release it, drop the address-keyed entry, then register `&v31[v24]` (the *new*

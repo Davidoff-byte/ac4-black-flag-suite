@@ -68,32 +68,8 @@ bit in the high bit of `block+0x08`, object pointer in `block+0x00`. Quoted in `
 
 ### 2.1 The writer that binds a mission — `0x6288B0`
 
-```c
-// 0x6288B0  sub_6288B0  size=208
-int __thiscall sub_6288B0(int this, int a2, __int32 *a3, __int32 *a4, char a5)
-{
-  if ( a5
-    || (((*(int *)(*(_DWORD *)(this + 12) + 8) >> 31) & **(_DWORD **)(this + 12)) == 0
-      ? (result = 0)
-      : (result = sub_67E760()),
-        a2 == result || a2 == *(_DWORD *)(this + 40)) )
-  {
-    v7 = *a3;
-    _InterlockedExchangeAdd((volatile signed __int32 *)(*a3 + 4), 1u);
-    v8 = _InterlockedExchange((volatile __int32 *)(this + 292), v7);
-    ...
-    v9 = *a4;
-    _InterlockedExchangeAdd((volatile signed __int32 *)(*a4 + 4), 1u);
-    v10 = _InterlockedExchange((volatile __int32 *)(this + 296), v9);
-    ...
-    v11 = *(_BYTE *)(this + 304) ^ (8 * a5);
-    *(_DWORD *)(this + 300) = a2;
-    *(_BYTE *)(this + 304) ^= v11 & 8;
-    return a2;
-  }
-  return result;
-}
-```
+> *Decompiler listing (24 lines) left out: it is the game's code. Open these addresses in your own database: 0x006288B0, 0x0067E760.*
+
 
 Decoded: `+292`=0x124, `+296`=0x128, `+300`=0x12C, `+304`=0x130, `*a3`=block at `instance+0x50`,
 `*a4`=block at `instance+0x74` (see the caller in §2.2). `a5` is "force", and it also toggles
@@ -149,28 +125,8 @@ int __thiscall sub_623C90(_DWORD *this)
 the tail call receives **the instance as `this`** (`ecx = block[0]`; the 23-byte body only loads
 `ecx` and jumps).
 
-```c
-// 0x67E760  sub_67E760  size=47
-int __thiscall sub_67E760(int this)
-{
-  unsigned int v1; // edx
-  int v2; // eax
-  int v3; // esi
-  int i; // ecx
+> *Decompiler listing (20 lines) left out: it is the game's code. Open these addresses in your own database: 0x0067E760.*
 
-  v1 = *(unsigned __int16 *)(this + 38);
-  v2 = 0;
-  if ( !*(_WORD *)(this + 38) )
-    return 0;
-  v3 = *(_DWORD *)(this + 32);
-  for ( i = v3; !*(_BYTE *)(*(_DWORD *)i + 24); i += 4 )
-  {
-    if ( ++v2 >= v1 )
-      return 0;
-  }
-  return *(_DWORD *)(*(_DWORD *)(v3 + 4 * v2) + 20);
-}
-```
 
 | mission-instance off | type | meaning (structural, proven) |
 |---|---|---|
@@ -187,28 +143,8 @@ therefore exposes the *current* objective, not the whole list.
 
 ### 3.2 The keyed registry — `+0x10` array, key at `entry+0x08`
 
-```c
-// 0x623BF0  sub_623BF0  size=58
-int __thiscall sub_623BF0(int this, int a2)
-{
-  unsigned int v2; // edx
-  int v3; // eax
-  int v4; // esi
-  int i; // ecx
+> *Decompiler listing (20 lines) left out: it is the game's code. Open these addresses in your own database: 0x00623BF0.*
 
-  v2 = *(unsigned __int16 *)(this + 22);
-  v3 = 0;
-  if ( !*(_WORD *)(this + 22) )
-    return 0;
-  v4 = *(_DWORD *)(this + 16);
-  for ( i = v4; *(_DWORD *)(*(_DWORD *)i + 8) != a2; i += 4 )
-  {
-    if ( ++v3 >= v2 )
-      return 0;
-  }
-  return *(_DWORD *)(v4 + 4 * v3);
-}
-```
 
 | off | type | meaning |
 |---|---|---|

@@ -174,34 +174,8 @@ i.e. the 31 call sites are **option ids**, not frames. `sub_15123E0`'s single ca
 each member of this family has **1 or a handful of callers** and none is a loop head over the ship list.
 
 ### 3.4 `sub_11FE840` — the helm enter/exit transition (**the answer to "what sets `CaptainAtWheel`"**)
-```c
-int __thiscall sub_11FE840(int this, int a2)          // 0x11fe840, 0xd6 bytes
-{
-  if ( (_BYTE)a2 != *(_BYTE *)(this + 922) )          // 0x11fe84f   change guard, 922 = +0x39A
-  {
-    v4 = *(_BYTE *)(this + 920) == 0;                 // 0x11fe855   920 = +0x398
-    *(_BYTE *)(this + 922) = a2;                      // 0x11fe85c   THE WRITE
-    if ( !v4 || *(_BYTE *)(this + 921) )              // 0x11fe864   gate: +0x398 == 0 || drivable(+0x399)
-    {
-      if ( *(_DWORD *)(this + 1392) ) sub_10974B0(a2);
-      sub_6F5F70(*(_DWORD *)(this + 164));
-      sub_15448C0(1, 1);
-      sub_1544250(*(unsigned __int8 *)(this + 922));
-      if ( *(_BYTE *)(this + 922) )                   // 0x11fe8af  ENTER the wheel
-        sub_A014A0((void *)this, dword_4DEADF8, 0);    // 0x11fe8fc  posts an event on a channel global
-      else {                                          //            LEAVE the wheel
-        v5 = *(_DWORD *)(this + 1896);
-        _InterlockedExchangeAdd((volatile signed __int32 *)(v5 + 4), 1u);   // 0x11fe8db  release lock
-        sub_691690(v5, 1, 0);
-        sub_11F7260(this);                            // 0x11fe8e6  clears helm state (also called by sub_12350A0)
-        *(_BYTE *)(this + 2282) = 0;                  // 0x11fe8eb
-      }
-    }
-    return sub_A014A0((void *)this, dword_4DEAEA0, 0); // 0x11fe90c  posts "changed" event either way
-  }
-  return result;
-}
-```
+> *Decompiler listing (26 lines) left out: it is the game's code. Open these addresses in your own database: 0x00691690, 0x006F5F70, 0x00A014A0, 0x010974B0, 0x011F7260, 0x011FE840, 0x011FE84F, 0x011FE855, 0x011FE85C, 0x011FE864, 0x011FE8AF, 0x011FE8DB.*
+
 **Both directions go through this one function** (`a2 = 1` enter, `a2 = 0` leave), guarded on change,
 with an event post + lock release. `xrefs_to 0x11fe840` → **2 code xrefs, `more:false`**:
 

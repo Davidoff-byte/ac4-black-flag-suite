@@ -165,44 +165,8 @@ char __stdcall sub_1766BC0(int a1, int a2)
 
 #### (c) `0x17255D0` — the proximity test (gate 3), with the only geometry in the whole job
 
-```c
-char __userpurge sub_17255D0@<al>(int a1@<ecx>, int a2@<ebp>, int a3)
-{
-  v3 = *(_DWORD *)(a1 + 12);                                     // perception-filter object
-  v4 = (int *)(a3 + 12);                                         // target handle at a3+0x0C
-  if ( sub_15DFF10((unsigned __int16 *)(v3 + 100), (int *)(a3 + 12)) )     // "target already known" -> out
-    goto LABEL_10;
-  LOBYTE(v5) = sub_15DFF10((unsigned __int16 *)(*(_DWORD *)(v19 + 8) + 48), v4);  // second known-set
-  if ( (_BYTE)v5 ) goto LABEL_10;
-  if ( !*(_DWORD *)(v3 + 116) && *(int **)(v3 + 144) != &dword_4DD5F8C )   // secondary source present
-  {
-    v5 = *(_DWORD *)*v4 & (*(int *)(*v4 + 8) >> 31);             // resolve target entity
-    v6 = (__int32 *)v5;
-    if ( v5 )
-    {
-      LOBYTE(v5) = sub_1719FF0(v5);                              // target is enemy of my owner
-      if ( (_BYTE)v5 )
-      {
-        sub_413460(v6, &v18);                                    // target position
-        v7 = *(_DWORD **)(v3 + 92);                              // observer position source
-        v20 = (float)(*(float *)(v3 + 112) + 1.0) * (float)(*(float *)(v3 + 112) + 1.0);  // (r+1)^2
-        v8 = sub_413460(v7, &v17);                               // observer position
-        v9 = _mm_sub_ps(v18, *v8); v10 = _mm_mul_ps(v9, v9);
-        v11 = _mm_add_ps(_mm_shuffle_ps(v10, v10, 78), v10);
-        v17 = _mm_add_ps(_mm_shuffle_ps(v11, v11, 17), v11);      // squared distance
-        if ( v20 > v17.m128_f32[0]
-          || (v12 = *(_DWORD **)(v3 + 144), v5 = (int)v12[2] >> 31, (v5 & *v12) != 0)
-          && (v5 = (int)sub_413460((_DWORD *)(v5 & *v12), &v17), ... v20 > v17.m128_f32[0]) )
-        {
-LABEL_10:
-          LOBYTE(v5) = sub_A014A0(*(void **)(v19 + 12), dword_4E1785C, 0);   // profiler marker
-        }
-      }
-    }
-  }
-  return v5;
-}
-```
+> *Decompiler listing (36 lines) left out: it is the game's code. Open these addresses in your own database: 0x00413460, 0x00A014A0, 0x015DFF10, 0x01719FF0, 0x017255D0.*
+
 
 Read literally: **`distance²(A_pos, B_pos) < (r + 1.0)²`** where `r = *(float*)(obj+0x70)` (offset 112)
 and `obj = *(perceptionCtx + 12)`. Positions come from `sub_413460(posSource)`. If the primary source at
@@ -214,30 +178,8 @@ test on the pair is radial distance. That is quotable; whether a cone is applied
 
 #### (d) `0x17241C0` — the exclusion test (returns false to reject a candidate)
 
-```c
-bool __thiscall sub_17241C0(void *this, int a2, int a3)
-{
-  result = false;
-  if ( sub_14C3C90((int)this, a2, a3) ) {
-    if ( !a2
-      || ((v4 = *(_DWORD *)(a2 + 92)) == 0 ? (v5 = 0) : (v5 = *(_DWORD *)(v4 + 2272)), !v5 || sub_101CE90(v5, a2 + 200)) )
-    {
-      v6 = *(_DWORD *)(a2 + 156);          // entity state dword
-      if ( (v6 & 7) != 2 )  return true;
-      if ( (v6 & 0x1F8) != 0x98 ) return true;
-      v7 = sub_133EFF0(a2);  if ( !v7 ) return true;
-      if ( (v7[32] & 3) != 0 ) return true;
-      v8 = (*(int *)(*(_DWORD *)(a3 + 8) + 8) >> 31) & **(_DWORD **)(a3 + 8);
-      if ( !v8 ) return true;
-      if ( (*(_DWORD *)((*(int *)(*(_DWORD *)(a3 + 8) + 8) >> 31) & **(_DWORD **)(a3 + 8)) + 0x9C) & 7) != 1 )
-        return true;
-      v9 = sub_18460E0(v8);
-      if ( !v9 || !sub_169B2E0(v9) ) return true;
-    }
-  }
-  return result;
-}
-```
+> *Decompiler listing (22 lines) left out: it is the game's code. Open these addresses in your own database: 0x0101CE90, 0x0133EFF0, 0x014C3C90, 0x0169B2E0, 0x017241C0, 0x018460E0.*
+
 
 The negative branch is a **narrow exception** (state `(e+0x9C)&7 == 2` **and** `(e+0x9C)&0x1F8 == 0x98`
 **and** two more sub-object conditions). Everything else passes. This is the "do not perceive *this*

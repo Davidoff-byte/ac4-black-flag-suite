@@ -170,36 +170,8 @@ handler**: it switches on `msg[16]` (`case 3,4,5,6,7,8,9,12,14,16,17`) after gat
 `msg[15]`'s handle vs `*(this+96)`. Case 8 is the tower-destroyed message — its body removes the tower from
 `TowersAlive`:
 
-```c
-case 8:
-  v29 = deref(msg[14]);                                   /*0x18a3108  the destroyed tower handle */
-  if ( v29 == deref(*(this+276)) ) { … sub_A014A0(this, dword_4E1F0C8, 0); }   /*0x18a3116..3b */
-  /* find it in TowersAlive (+0x118) */
-  v31 = *(_DWORD *)(v2 + 280);                           /*0x18a314d  +0x118 array */
-  while ( deref(*(v31)) != v29 ) { ++v30; v31 += 4; if (v30 >= *(u16*)(v2+286)) goto LABEL_60; }
-  sub_11B44C0(v30);                                      /*0x18a3179  SmallArray::RemoveAt(index) */
-LABEL_60:
-  if ( (*(_DWORD *)(v2 + 268))-- == 1 )                   /*0x18a317e  remaining towers 1 -> 0 */
-      sub_A014A0((void *)v2, dword_4E1F0DC, 0);           /*0x18a3197  LAST TOWER GONE */
-  else { … sub_FA5450(*(v2+112), v34, *(u16*)(v2+170), 1); }   /*0x18a31c8  progress update */
-  /* phase advance */
-  v4 = *(_DWORD *)(v2 + 116);                             /*0x18a31d7  FortPhaseCounter */
-  if ( v4 < *(unsigned __int16 *)(v2 + 482) ) {
-      v35 = *(_DWORD *)(v2 + 476) + 24 * v4;              /*0x18a31ea  phase entry */
-      *(float *)(v2 + 288) = *(float *)v35;               /*0x18a31ed  CurrentFortPhase (+0x120) */
-      *(_DWORD *)(v2 + 292) = *(_DWORD *)(v35 + 4);       /*0x18a31f9 */
-      sub_18896C0(v35 + 8);
-      *(_BYTE *)(v2 + 308) = *(_BYTE *)(v35 + 20);
-      v36 = deref(*(v2 + 300));
-      if ( v36 && *(_BYTE *)(v2 + 308) ) {
-          *(_DWORD *)(v2 + 120) = v36;                    /*0x18a3238  +0x78 slot */
-          sub_A014A0((void *)v2, dword_4E1F0E0, 0);       /*0x18a3246  PHASE CHANGED */
-      }
-  }
-  v37 = *(float *)(v2 + 124) - *(float *)(v2 + 288);      /*0x18a3250 timer */
-  *(float *)(v2 + 124) = v37; if ( v37 < 0.0 ) *(float*)(v2+124) = 0;
-  ++*(_DWORD *)(v2 + 116);                                /*0x18a326a  FortPhaseCounter++ */
-```
+> *Decompiler listing (28 lines) left out: it is the game's code. Open these addresses in your own database: 0x00A014A0, 0x00FA5450, 0x011B44C0, 0x018896C0, 0x018A3108, 0x018A3116, 0x018A314D, 0x018A3179, 0x018A317E, 0x018A3197, 0x018A31C8, 0x018A31D7.*
+
 
 `sub_11B44C0` (`0x011B44C0`) is verified to be **`SmallArray::RemoveAt(unsigned index)`**: swap-with-last
 (`_InterlockedExchange` at `0x11b44ec`), release the evicted ref, then `--*(this+3)` (count at `+0xC` of the

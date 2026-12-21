@@ -231,53 +231,8 @@ independent call sites.
 
 All three bodies below are verbatim from `C:\Users\Administrator\ac4-decomp`.
 
-```c
-// 0x11A23A0  sub_11A23A0
-char __cdecl sub_11A23A0(int a1, unsigned int a2, _DWORD *a3, unsigned int *a4)
-{
-  int v4; // eax
-  unsigned int v5; // esi
-  unsigned int v6; // ecx
-  unsigned int v7; // eax
-  unsigned int v9; // eax
+> *Decompiler listing (45 lines) left out: it is the game's code. Open these addresses in your own database: 0x011A23A0, 0x0193D8F0.*
 
-  v4 = sub_193D8F0(a1);
-  if ( v4 )
-  {
-    v5 = (__int64)(*(float *)(v4 + 1376) * 100.0);   // B*100  (0x560)
-    v6 = (__int64)(100.0 * *(float *)(v4 + 1372));   // A*100  (0x55C)
-  }
-  else
-  {
-    v5 = 33;
-    v6 = 66;
-  }
-  v7 = a2;
-  if ( a2 >= 0x64 )
-    v7 = 100;
-  if ( v7 > v5 )
-  {
-    if ( v7 > v6 )
-    {
-      *a3 = 2;
-      v9 = 100 * (v7 - v6) / (100 - v6);
-    }
-    else
-    {
-      *a3 = 1;
-      v9 = 100 * (v7 - v5) / (v6 - v5);
-    }
-    *a4 = v9;
-    return 1;
-  }
-  else
-  {
-    *a3 = 0;
-    *a4 = 100 * v7 / v5;
-    return 1;
-  }
-}
-```
 
 This is a **3-band bar mapper**: given a percentage `a2` (clamped to 100) it returns a band index
 0/1/2 and a 0..100 position inside the band. The fallbacks `v5 = 33`, `v6 = 66` when the object is
@@ -300,29 +255,8 @@ LABEL_8:
 }
 ```
 
-```c
-// 0x1220B60  sub_1220B60   (this + 1400 = +0x578 holds the same object)
-void __thiscall sub_1220B60(int this)
-{
-  ...
-  if ( *(_BYTE *)(this + 920) )
-  {
-    v2 = *(_DWORD *)(this + 1400);
-    v3 = *(float *)(this + 180);
-    v4 = *(float *)(this + 208);
-    v5 = *(_DWORD *)(this + 216);
-    v6 = *(float *)(v2 + 1376) * v3;          // 0x560 * scale
-    if ( v6 < v4 )
-    {
-      v6 = *(float *)(v2 + 1372) * v3;        // 0x55C * scale
-      if ( v6 < v4 ) { v6 = -1.0; *(_DWORD *)(this + 216) = 0; }
-      else           { *(_DWORD *)(this + 216) = 1; }
-    }
-    else { *(_DWORD *)(this + 216) = 2; }
-    ...
-  }
-}
-```
+> *Decompiler listing (21 lines) left out: it is the game's code. Open these addresses in your own database: 0x01220B60.*
+
 
 Both readers compute a **0/1/2 tri-state** with the same ordering (`0x560` first, `0x55C` second),
 matching the band index produced by `sub_11A23A0`. Combined with `sub_11A23A0`'s `33`/`66` fallback

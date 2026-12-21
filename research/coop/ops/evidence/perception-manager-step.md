@@ -117,55 +117,8 @@ calls the factory: **not resolved** (see UNPROVEN 1).
 
 ### 1.5 Cadence — what `0x174AF70` does per call (tree `174AF70.c`, size 366)
 
-```c
-void __thiscall sub_174AF70(int this)
-{
-  v2 = *(_DWORD *)(this + 12);                      // ctx
-  *(_DWORD *)(this + 52) = this;
-  *(_DWORD *)(this + 56) = sub_17255D0;             // per-pair predicate installed
-  sub_796370((void *)(this + 60), (int (__thiscall ***)(_DWORD))(this + 48));   // register callbacks
-  v3 = sub_7B0BA0();
-  sub_777350((void *)(this + 60), v3);              // register query with the global broad-phase
-  if ( !*(_DWORD *)(v2 + 120) )                     // ctx+0x78 == 0 -> bail
-    goto LABEL_16;
-  v4 = *(_DWORD *)(v2 + 100);                                 // ctx+0x64 : handle array
-  v10 = v4 + 4 * *(unsigned __int16 *)(v2 + 106);             // ctx+0x6A : u16 count
-  if ( v4 != v10 )
-  {
-    while ( !sub_133FA50(v4) )                                // skip entries that fail the test
-    {
-      v4 += 4;
-      if ( v4 == v10 )
-        goto LABEL_5;
-    }
-    goto LABEL_16;                                            // a "passing" entry -> bail
-  }
-LABEL_5:
-  if ( ((*(int *)(*(_DWORD *)(v2 + 132) + 8) >> 31) & **(_DWORD **)(v2 + 132)) == 0 || *(float *)(v2 + 128) == 0.0 )
-  {
-LABEL_16:
-    sub_A014A0(*(void **)(this + 12), dword_4E1785C, 0);
-    return;
-  }
-  v5 = *(_DWORD *)(v2 + 92);                        // ctx+0x5C = observer entity
-  if ( v5 )
-    v6 = (int *)(*(_DWORD *)(v5 + 92) + 2184);      // (entity+0x5C)+0x888 = position pair
-  else
-    v6 = nullptr;
-  *(_DWORD *)(this + 44) = v6;
-  v7 = *v6;  *(_DWORD *)(this + 16) = *v6;
-  v8 = v6[1]; *(_DWORD *)(this + 20) = v8;
-  *(_DWORD *)(this + 24) = v7;  *(_DWORD *)(this + 28) = v8;
-  sub_408D70((unsigned int *)(this + 16), *(float *)(v2 + 128));   // sphere = observer pos, r = ctx+0x80
-  if ( *(_WORD *)(v2 + 106) )
-  {
-    v9 = sub_412340(0, *(unsigned __int16 *)(v2 + 106));           // rand(0, count)
-    sub_1432710((volatile __int32 *)(this + 76), (__int32 *)(*(_DWORD *)(v2 + 100) + 4 * v9));
-  }
-  sub_1725720(this, (int)&savedregs, 1);            // -> CLCourtesanFlirt
-  ...
-}
-```
+> *Decompiler listing (47 lines) left out: it is the game's code. Open these addresses in your own database: 0x00408D70, 0x00412340, 0x00777350, 0x00796370, 0x007B0BA0, 0x00A014A0, 0x0133FA50, 0x01432710, 0x017255D0, 0x01725720, 0x0174AF70.*
+
 
 What the cadence is, quoted rather than inferred:
 
@@ -215,44 +168,8 @@ least six places.
 
 ## 2. The predicate `sub_17255D0` — full body (tree `17255D0.c`, size 333)
 
-```c
-// 0x17255D0  sub_17255D0  size=333
-char __userpurge sub_17255D0@<al>(int a1@<ecx>, int a2@<ebp>, int a3)
-{
-  v3 = *(_DWORD *)(a1 + 12);                       // ctx
-  v4 = (int *)(a3 + 12);                           // candidate record -> handle at +0x0C
-  if ( sub_15DFF10((unsigned __int16 *)(v3 + 100), (int *)(a3 + 12)) )   // known-set #1
-    goto LABEL_10;
-  LOBYTE(v5) = sub_15DFF10((unsigned __int16 *)(*(_DWORD *)(v19 + 8) + 48), v4);  // known-set #2
-  if ( (_BYTE)v5 )
-    goto LABEL_10;
-  if ( !*(_DWORD *)(v3 + 116) && *(int **)(v3 + 144) != &dword_4DD5F8C )   // ctx+0x74 == 0, ctx+0x90 != default
-  {
-    v5 = *(_DWORD *)*v4 & (*(int *)(*v4 + 8) >> 31);          // handle mask (low-bit sign trick)
-    v6 = (__int32 *)v5;
-    if ( v5 )
-    {
-      LOBYTE(v5) = sub_1719FF0(v5);                            // faction test
-      if ( (_BYTE)v5 )
-      {
-        sub_413460(v6, &v18);                                  // candidate position
-        v7 = *(_DWORD **)(v3 + 92);                            // observer entity
-        v20 = (float)(*(float *)(v3 + 112) + 1.0) * (float)(*(float *)(v3 + 112) + 1.0);   // (r+1)^2, r = ctx+0x70
-        v8 = sub_413460(v7, &v17);                             // observer position
-        ...                                                    // |cand - observer|^2 -> v17.m128_f32[0]
-        if ( v20 > v17.m128_f32[0]
-          || (v12 = *(_DWORD **)(v3 + 144), v5 = (int)v12[2] >> 31, (v5 & *v12) != 0)
-          && ( ... sub_413460((_DWORD *)(v5 & *v12), &v17); ... v20 > v17.m128_f32[0]) )
-        {
-LABEL_10:
-          LOBYTE(v5) = sub_A014A0(*(void **)(v19 + 12), dword_4E1785C, 0);
-        }
-      }
-    }
-  }
-  return v5;
-}
-```
+> *Decompiler listing (36 lines) left out: it is the game's code. Open these addresses in your own database: 0x00413460, 0x00A014A0, 0x015DFF10, 0x01719FF0, 0x017255D0.*
+
 
 ### 2.1 Gate order, as written
 

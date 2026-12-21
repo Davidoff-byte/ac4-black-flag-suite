@@ -239,24 +239,8 @@ game's own IK and animation code.
 `sub_758C30` (quaternion reader) and `sub_75A2E0` (translation reader), both reached from the
 name-hash wrappers, take the **bone index** `a2`/`a3` returned by `sub_44DB80`:
 
-```c
-// sub_758C30(this, a2 = bone index, a3 = out)
-v4 = *((_DWORD *)this + 36);        // this+0x90  mode/format
-v5 = *((_DWORD **)this + 40);       // this+0xA0  node-record descriptor
-v6 = v5[14];                        // descriptor+0x38  u16 indirection array
+> *Decompiler listing (16 lines) left out: it is the game's code. Open these addresses in your own database: 0x00758C30.*
 
-// packed path (mode == 1)
-v7 = *(unsigned __int16 *)(v5[1]                                     // desc+0x04 → 12-byte node records
-       + 12 * *(unsigned __int16 *)(v5[22] + 2 * (u16)(*(u16*)(v6 + 2*a2) + 2))
-       + 6);                                                         // record+0x06 = u16 pose offset
-v8 = *((_DWORD *)this + 41);                                         // this+0xA4 = pose buffer base
-a3->m128_f32[0] = (float)*(__int16 *)(v7 + v8 + 8) * 0.000030518509; // 4 × i16 at offset+0x08
-... +10, +12, +14 ... then normalise (1/32767 = 0.000030518509)
-
-// float path (mode != 1)
-v16 = *(unsigned __int16 *)(v5[1] + 2 * (v4 + 6 * (...)) + 4);       // record+0x04 = u16 pose offset
-*a3 = *(__m128 *)(v16 + *((_DWORD *)this + 41) + 16);                // float4 at offset+0x10
-```
 
 and `sub_75A2E0` reads the *translation* at the same base with offset `+0`:
 

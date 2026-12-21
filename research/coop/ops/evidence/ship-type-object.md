@@ -72,25 +72,8 @@ name is not available from the current symbol dump).
 
 `0x12FD2E0` is a method of the same E family (`v2 = *(this + 3)` → `*(E+0x0C)`), and it initialises S:
 
-```c
-  v2 = *(this + 3);                          // S
-  *(_BYTE *)(v2 + 997) = 0;
-  v4 = _InterlockedExchange((volatile __int32 *)(v2 + 208), *(a2 + 8));   // S+0xD0  <- entity ref #1
-  v6 = _InterlockedExchange((volatile __int32 *)(v2 + 212), *(a2 + 12));  // S+0xD4  <- entity ref #2
-  ...
-  *(_DWORD *)(v2 + 216) = sub_FB3220(v26, 0);   // S+0xD8
-  *(_DWORD *)(v2 + 220) = sub_FB3220(v27, 0);   // S+0xDC   (the pointer 12D16F0 calls sub_121F3E0 on)
-  *(_DWORD *)(v2 + 232) = sub_11D94E0(v26, 0);
-  *(_DWORD *)(v2 + 236) = sub_11D94E0(v27, 0);
-  ...
-  v17 = sub_11AA850((*(int *)(*(_DWORD *)(v2 + 212) + 8) >> 31) & **(_DWORD **)(v2 + 212));
-  *(_DWORD *)(v2 + 968) = v17;                  // <<<<<< S+0x3C8 = class of entity #2
-  v20 = sub_12CACB0((int)&savedregs, (*(v19+2)>>31)&*v19, (*(v18+2)>>31)&*v18);
-  *(_DWORD *)(v2 + 224) = v20;                  // S+0xE0
-  v23 = sub_12CACB0((int)&savedregs, (*(v22+2)>>31)&*v22, (*(v21+2)>>31)&*v21);
-  *(_DWORD *)(v2 + 228) = v23;                  // S+0xE4
-                                                                        // (12FD2E0.c:55,57,63,74-88)
-```
+> *Decompiler listing (17 lines) left out: it is the game's code. Open these addresses in your own database: 0x00FB3220, 0x011AA850, 0x011D94E0, 0x0121F3E0, 0x012CACB0.*
+
 
 S's proven fields: `+0xD0`, `+0xD4` intrusive pointers to two scene entities; `+0xD8`, `+0xDC`
 objects derived from each; `+0xE0`, `+0xE4` pair ids; `+0xE8`, `+0xEC`; `+0x14C`, `+0x154` (crew

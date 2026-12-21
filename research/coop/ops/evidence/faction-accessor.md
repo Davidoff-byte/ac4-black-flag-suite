@@ -54,66 +54,8 @@ property identity is **not** carried as an immediate and cannot be found by cons
 
 VA `0x986600`, size 365. Verbatim (trimmed, first 40 lines of body):
 
-```c
-// 0x986600  sub_986600  size=365
-void __thiscall sub_986600(int this, char *Source, char *a3)
-{
-  int v3; // esi
-  int v4; // edi
-  int v5; // ebx
-  const char *v6; // eax
-  unsigned int v7; // eax
-  unsigned int v8; // ecx
-  int v9; // ecx
-  char *v10; // edi
-  char *v11; // ebx
-  int v12; // eax
-  char **v13; // esi
-  char *v14; // eax
-  char *v15; // eax
-  int v16; // eax
-  int v17; // eax
-  char *v18; // [esp+0h] [ebp-8h] BYREF
-  char *v19; // [esp+4h] [ebp-4h] BYREF
+> *Decompiler listing (58 lines) left out: it is the game's code. Open these addresses in your own database: 0x00407A00, 0x00983530, 0x00986600.*
 
-  if ( !a3 )
-    a3 = "NULL";
-  v3 = this + 4;
-  v4 = *(_DWORD *)(this + 4);
-  v5 = v4 + 8 * *(unsigned __int16 *)(this + 10);
-  if ( v4 == v5 )
-  {
-LABEL_8:
-    v18 = nullptr;
-    sub_407A00(&v18, Source);
-    v19 = nullptr;
-    sub_407A00(&v19, a3);
-    v7 = *(_DWORD *)(v3 + 4) & 0x3FFF;
-    if ( (unsigned int)*(unsigned __int16 *)(v3 + 6) + 1 > v7 )
-    {
-      if ( v7 >= 0x18 )
-        v8 = (*(_DWORD *)(v3 + 4) & 0x3FFFu) / 3 + (*(_DWORD *)(v3 + 4) & 0x3FFF);
-      else
-        v8 = v7 + 4;
-      sub_983530(v3, v8, dword_4DD5EE0);
-    }
-    v9 = *(_DWORD *)v3;
-    v10 = v19;
-    v11 = v18;
-    v12 = *(unsigned __int16 *)(v3 + 6) + 1;
-    *(_WORD *)(v3 + 6) = v12;
-    v13 = (char **)(v9 + 8 * v12 - 8);
-    if ( v9 + 8 * v12 != 8 )
-    {
-      *v13 = nullptr;
-      v14 = v11;
-      if ( !v11 )
-        v14 = (char *)byte_1E3E570;
-      sub_407A00(v13, v14);
-      v13[1] = nullptr;
-      v15 = v10;
-      if (
-```
 
 Facts read off the body (not inference): the container is `this+4`; entry stride is **8 bytes**
 (`8 * *(u16*)(this+10)`, `8 * v12 - 8`); each entry holds key at `[0]` and value at `[1]` after
@@ -145,33 +87,8 @@ Verbatim, relevant slice (lines 40–52 of the file, verbatim text):
 
 Verbatim, lines 55–79:
 
-```c
-  v12 = *(_DWORD *)(a4 + 36);
-  if ( v12 )
-  {
-    v13 = *(char **)(v12 + 8);
-    if ( !v13 )
-      v13 = (char *)byte_1E3E570;
-    sub_986600(a3, "FACTION", v13);
-  }
-  else
-  {
-    v32 = nullptr;
-    sub_407A00(&v32, "INVALID");
-    v14 = v32;
-    if ( !v32 )
-      v14 = (char *)byte_1E3E570;
-    sub_986600(a3, "FACTION", v14);
-    if ( v32 )
-    {
-      v15 = sub_80AC30(dword_2AC40F4, (unsigned int)v32);
-      (*(void (__thiscall **)(_DWORD, char *, int))(**(_DWORD **)dword_2AC40F0 + 20))(
-        *(_DWORD **)dword_2AC40F0,
-        v32,
-        v15);
-    }
-  }
-```
+> *Decompiler listing (25 lines) left out: it is the game's code. Open these addresses in your own database: 0x00407A00, 0x0080AC30, 0x00986600.*
+
 
 Reading of both sites: `byte_1E3E570` is used as the empty-string fallback wherever a `char*` may be
 NULL (it is reached from two independent functions with the same guard), so a NULL name is reported as

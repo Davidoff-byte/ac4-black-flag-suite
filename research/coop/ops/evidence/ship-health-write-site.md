@@ -122,40 +122,8 @@ _DWORD *__thiscall sub_648E20(_DWORD *this)
 
 ### 1.3 Proof that this is a *data* object, not live state: it has its own stream serializer
 
-```c
-/* 0xF8EB00 — reads the object out of a stream; vtable slot in off_26842E8 */
-int __thiscall sub_F8EB00(int this, int a2)
-{
-  sub_1426140(a2);
-  ...
-  *(_DWORD *)(this + 96)  = **(_DWORD **)(a2 + 20);   /* +0x60 */
-  *(_DWORD *)(a2 + 20) += 4;
-  v4 = (_DWORD *)(this + 100);                        /* +0x64 array */
-  v11 = *(unsigned __int16 *)(this + 106);            /* u16 count at +0x6A */
-  v5 = sub_40E330(a2, this + 100, off_288C79C[0], 4, 4, *(_DWORD *)dword_4DD5EE0);
-  if ( v11 < v5 ) memset(*v4 + 4 * v11, 0, 4 * (v5 - v11));
-  for ( i = 0; i < *(unsigned __int16 *)(this + 106); sub_9FDBB0(a2, *v4 + 4 * i++, off_288C79C[0]) );
-  sub_9FDBB0(a2, this + 108, off_288C7A0[0]);         /* +0x6C */
-  ...
-  *(_DWORD *)(this + 112) = **(_DWORD **)(a2 + 20);   /* +0x70 */
-  *(_DWORD *)(this + 116) = **(_DWORD **)(a2 + 20);   /* +0x74 */
-  ...
-  sub_9FBBE0(a2, sub_6C7ED0(this + 400, off_288C7AC[0]));  /* +0x190 */
-  sub_9FBBE0(a2, sub_6C7ED0(this + 408, off_288C7B0[0]));  /* +0x198 */
-  sub_9FBBE0(a2, sub_6C7ED0(this + 416, off_288C7B4[0]));  /* +0x1A0 */
-  ...
-  sub_9F55C0(a2, -373518308, this + 120, off_288C7B8[0]);  /* +0x78, typed by class id -373518308 */
-  sub_9F55C0(a2, -373518308, this + 124, off_288C7BC[0]);  /* +0x7C, same class id */
-  *(_BYTE *)(this + 424) = *(_BYTE *)(*(_DWORD *)(a2 + 20))++;   /* +0x1A8 (byte) */
-  sub_9FDBB0(a2, this + 128, off_288C7C4[0]);         /* +0x80 */
-  sub_9FDBB0(a2, this + 132, off_288C7C8[0]);         /* +0x84 */
-  ...
-  *(_BYTE *)(this + 425) = *(_BYTE *)(*(_DWORD *)(a2 + 20))++;   /* +0x1A9 (byte) */
-  sub_9FBA00(a2, this + 136, off_288C7D0);            /* +0x88 */
-  v10[0] = 0; v10[1] = a2;
-  return sub_F85E30(this, v10);                       /* base serializer */
-}
-```
+> *Decompiler listing (32 lines) left out: it is the game's code. Open these addresses in your own database: 0x0040E330, 0x006C7ED0, 0x009F55C0, 0x009FBA00, 0x009FBBE0, 0x009FDBB0, 0x00F85E30, 0x00F8EB00, 0x01426140.*
+
 
 Copy ctor, same family (`0xF9C8A0`, allocates a clone with `sub_A38120(off_288C7E0, …)` and copies
 `+96…+136` field by field) and the destructor `0xF7DF50` (walks `+100`/`+108`/`+128`/`+132`, calls
@@ -279,26 +247,8 @@ This is the one positive result of the session, and it explains the failed live 
 `ops/evidence/ship-health-condition.md` (same binary, `ShipHealthCondition::Evaluate` at `0x1913100`,
 vtable index 14), *case 4*:
 
-```c
-/* 0x1913100 — ShipHealthCondition::Evaluate, case 4 (verbatim, from ship-health-condition.md) */
-case 4:
-  v9  = (*(int (__thiscall **)(int *, _DWORD))(*a1 + 92))(a1, 0);   /* GetTarget() */
-  result = sub_1038330(v9);                                          /* resolve target object */
-  v10 = result;
-  if ( result )
-  {
-    v11 = ((double (__thiscall *)(int, int))*(_DWORD *)(*(_DWORD *)result + 440))(result, a2);  /* +0x1B8 */
-    if ( v11 <= 0.0 ) { v12 = 0; }
-    else {
-      v15 = v11;
-      v16 = ((double (__thiscall *)(int))*(_DWORD *)(*(_DWORD *)v10 + 436))(v10) / v15 * 100.0; /* +0x1B4 / +0x1B8 */
-      v12 = v16;
-    }
-    result = (*(int (__thiscall **)(int *, float))(*a1 + 104))(a1, COERCE_FLOAT(LODWORD(v12)));  /* compare */
-    *((_BYTE *)a1 + 16) = result;
-  }
-  break;
-```
+> *Decompiler listing (18 lines) left out: it is the game's code. Open these addresses in your own database: 0x01038330, 0x01913100.*
+
 
 Reproduce with the IDB: `decompile 0x1913100`.
 
@@ -321,28 +271,8 @@ vtable (`get_bytes 0x1E4A128`, len 0x1C0) gives
 
 and `0x4F7E30` / `0x502CF0` are **stream serializers**, not getters:
 
-```c
-/* 0x4F7E30 — vtable 0x1E4A128 +0x1B4: reads a stream into this+8 (array, count at this+14) */
-unsigned int __thiscall sub_4F7E30(int this, int a2)
-{
-  nullsub_25(a2);
-  result = sub_623190(a2, this + 8, off_275AD30);
-  v4 = 0;
-  if ( *(_WORD *)(this + 14) ) { do { sub_9FC0B0(a2, &unk_2071BC3, *(_DWORD *)(this + 8) + 4 * v4, off_275AD30);
-      result = *(unsigned __int16 *)(this + 14); ++v4; } while ( v4 < result ); }
-  return result;
-}
+> *Decompiler listing (20 lines) left out: it is the game's code. Open these addresses in your own database: 0x004F7E30, 0x00502CF0, 0x00616640, 0x00623190, 0x009F0B10, 0x009FC0B0, 0x00A2D9B0, 0x00A38120, 0x01E4A128.*
 
-/* 0x502CF0 — vtable 0x1E4A128 +0x1B8: duplicate of the same array */
-int __thiscall sub_502CF0(int this, int a2, int a3)
-{
-  v4 = sub_A38120(off_275AD34, a2);
-  sub_9F0B10(v4, a3);
-  sub_616640(v4 + 8, *(unsigned __int16 *)(this + 14), *(_DWORD *)dword_4DD5EE0);
-  sub_A2D9B0(*(_DWORD *)(v4 + 8), *(_DWORD *)(this + 8), *(unsigned __int16 *)(this + 14), 0);
-  return v4;
-}
-```
 
 So `0x1E4A128` is a *data/settings* vtable (it even serialises an array at `+8`), and its `+0x1B4/+0x1B8`
 slots must not be confused with the getters used at `0x1913100`. The class that owns the getters is still
@@ -383,32 +313,8 @@ Descriptor layout verified here on five classes, so these rows are trustworthy:
 
 Constructor bodies obtained, quoted for the two most relevant:
 
-```c
-/* 0x187A9D0 — VolleyDamage ctor (size 0x28): volley parameters, integer-only */
-int __cdecl sub_187A9D0(int a1)
-{
-  *(_DWORD *)a1 = &off_26FB82C;
-  *(_BYTE *)(a1 + 32) = 0;
-  *(_DWORD *)(a1 + 4) = 5;      *(_DWORD *)(a1 + 8) = 25;
-  *(_DWORD *)(a1 + 12) = 100;   *(_DWORD *)(a1 + 16) = 0;
-  *(_DWORD *)(a1 + 20) = 300;   *(_DWORD *)(a1 + 24) = 0;
-  *(_DWORD *)(a1 + 28) = 0;     *(_DWORD *)(a1 + 36) = 0;
-  return a1;
-}
+> *Decompiler listing (24 lines) left out: it is the game's code. Open these addresses in your own database: 0x0128D7D0, 0x0187A9D0, 0x01B05040.*
 
-/* 0x1B05040 — NavalDamageZone ctor (size 0x100): three 16-byte blocks from xmmword_271B140,
-   string/vector at +0x4C, zeros elsewhere, +0xE4=12, +0xE8=7. No single float HP pair. */
-_OWORD *__thiscall sub_1B05040(_OWORD *this)
-{
-  *(_DWORD *)this = &off_271C650;
-  ... *(this + 1) = xmmword_2ABE570; *(this + 2) = xmmword_2ABE570; *(this + 3) = xmmword_2ABE570;
-  *((_DWORD *)this + 16) = 0;  *((_DWORD *)this + 18) = &dword_4DD5F8C;
-  sub_128D7D0((char *)this + 76);
-  ...
-  *((_DWORD *)this + 58) = 12;  *((_DWORD *)this + 59) = 7;
-  return this;
-}
-```
 
 None of these three is a hull pool either; they are volley parameters, a zone definition and an
 upgrade-delegate holder. Recorded so the next session does not re-dump them.

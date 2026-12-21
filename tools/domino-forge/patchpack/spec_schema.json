@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "domino-patchpack-spec/1",
+  "title": "AC4 Domino patch-pack spec",
+  "description": "Declarative patch spec for tools/patchpack/domino_patchpack.py. Values are JSON literals; wrap tuples as {\"$t\":[...]} and bytes as {\"$b\":\"hex\"} (domino_lib.from_json convention).",
+  "type": "object",
+  "required": ["schema", "name", "mode", "mod_name", "patches"],
+  "additionalProperties": true,
+  "properties": {
+    "schema": {"const": "domino-patchpack-spec/1"},
+    "name": {"type": "string", "minLength": 1},
+    "description": {"type": "string"},
+    "mode": {"enum": ["override", "carrier"]},
+    "mod_name": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+$",
+                 "description": "Mods folder/forge name; output <out>/<side>/Mods/<mod_name>/DataPC_<mod_name>.forge"},
+    "forge_stamp": {"oneOf": [{"type": "integer", "minimum": 0, "maximum": 4294967295},
+                              {"type": "string", "pattern": "^0[xX][0-9a-fA-F]{1,8}$"}],
+                    "default": "0x6d6f6d31", "description": "Pinned forge info timestamp (deterministic builds)"},
+    "target": {
+      "type": "object",
+      "properties": {
+        "resource_id": {"type": "string", "pattern": "^0[xX][0-9a-fA-F]{1,16}$"},
+        "source_bin": {"type": "string", "description": "Path to a raw DominoScriptDefinition record .bin (absolute or project-relative)"},
+        "source_body_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "script_name": {"type": "string"},
+        "allow_source_body_mismatch": {"type": "boolean", "default": false}
+      }
+    },
+    "copies": {
+      "type": "object",
+      "description": "override mode copy selection over T-020 inventory rows (resource id -> archive/entry instances)",
+      "properties": {
+        "policy": {"enum": ["all_non_backup", "all", "first_non_backup", "first", "smallest_entry"], "default": "all_non_backup"},
+        "exclude_backup_archives": {"type": "boolean", "default": true},
+        "archives": {"type": "array", "items": {"type": "string"}, "description": "allowlist of inventory archive paths (e.g. DataPC_Intro.forge, dlc_10/...)"},
+        "entries": {"type": "array", "items": {"type": "string"}, "description": "allowlist of host entry names"},
+        "exclude_archives": {"type": "array", "items": {"type": "string"}},
+        "max_copies": {"type": "integer", "minimum": 1}
+      }
+    },
+    "carrier": {
+      "type": "object",
+      "description": "carrier mode: prior-art/proven DomProbe1f forge read-only as carrier datafile source",
+      "required": ["source_forge", "entry_id", "script_id"],
+      "properties": {
+        "source_forge": {"type": "string"},
+        "entry_id": {"type": "string"},
+        "entry_name": {"type": "string"},
+        "root_class": {"type": "string"},
+        "script_id": {"type": "string"},
+        "source_body_sha256": {"type": "string"}
+      }
+    },
+    "patches": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["op", "value"],
+        "properties": {
+          "op": {"enum": ["set_field", "set_port_constant", "set_path"]},
+          "description": {"type": "string"},
+          "value": {"description": "New literal value (JSON; tuples/bytes via $t/$b wrappers)"},
+          "expect_old": {"description": "Optional exact old value (type-preserving JSON canonical compare)"}
+        },
+        "allOf": [
+          {
+            "if": {"properties": {"op": {"const": "set_field"}}},
+            "then": {"required": ["match", "field"],
+                     "properties": {
+                       "match": {"$ref": "#/$defs/selector"},
+                       "field": {"type": "string"}
+                     }}
+          },
+          {
+            "if": {"properties": {"op": {"const": "set_port_constant"}}},
+            "then": {"required": ["match"],
+                     "properties": {
+                       "match": {"$ref": "#/$defs/selector"},
+                       "via": {"enum": ["constant_data", "initial_value", "dyn"], "default": "constant_data"},
+                       "port_index": {"type": "integer", "description": "operator exposed argument IndexInOperator whose ConstantData port is edited"},
+                       "arg_id": {"type": "string", "description": "explicit handle id alternative to port_index"},
+                       "constant_index": {"type": "integer", "description": "direct ConstantData.Arguments index"},
+                       "dyn_index": {"type": "integer", "default": 0},
+                       "expect_type": {"type": "integer", "description": "expected TypeData.BaseType"}
+                     }}
+          },
+          {
+            "if": {"properties": {"op": {"const": "set_path"}}},
+            "then": {"required": ["path"],
+                     "properties": {
+                       "path": {"type": "string", "description": "e.g. EngineScriptObjectHolder[3].InitialValue.Value._dyn[0][5]"}
+                     }}
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "selector": {
+      "type": "object",
+      "description": "Matches decoded-tree objects; must resolve to exactly one object unless 'index' is given.",
+      "properties": {
+        "class": {"oneOf": [{"type": "string"}, {"type": "integer"}], "description": "class name (e.g. SetEntityPositionOperator) or crc (0x-hex)"},
+        "id": {"type": "string", "description": "object _id (0x-hex or decimal)"},
+        "text": {"type": "string", "description": "exact Text field"},
+        "where": {"type": "object", "description": "field -> expected value (type-preserving canonical compare)"},
+        "where_not": {"type": "object"},
+        "index": {"type": "integer", "minimum": 0, "description": "disambiguate N matches (pre-order traversal)"}
+      }
+    }
+  }
+}

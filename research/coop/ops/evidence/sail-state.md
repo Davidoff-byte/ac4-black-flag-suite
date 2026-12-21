@@ -193,33 +193,8 @@ distinct branch. The value a ghost would have to be given lives on the updater o
 
 ### 4b. The consumer: `sub_FE7870` (called from 4a)
 
-```c
-v27 = COERCE_FLOAT(sub_1733D20(a1));                       // the ship object behind this SailManager
-v25 = (*(...)(a5, a3, a4))(a5, a3, a4);                    // measured speed, from a virtual on a5
-v7  = *(float *)(a1 + 228);                                // +0xE4
-if ( v7 <= 0.0 ) v7 = *(float *)(LODWORD(v27) + 156);       // fallback from ship+0x9C
-v9  = *(_DWORD *)(a1 + 188);                               // +0xBC  MODE
-if ( v9 == 3 ) {
-    v10 = v25;
-    *(float *)(a1 + 208) = *(float *)(LODWORD(v27) + 152);  // +0xD0 := ship+0x98
-    if ( v10 > (float)(result[9].m128_f32[1] * 0.27777779) )
-        v24 = result[10].m128_f32[0];
-} else {
-    if ( !v9 ) { *(_DWORD *)(a1 + 200) = 0; return result; } // mode 0 -> zero thrust, early out
-    *(float *)(a1 + 208) = *(float *)(LODWORD(v27) + 148);   // +0xD0 := ship+0x94
-}
-v11 = *(float *)(a1 + 216);                                  // +0xD8 current speed
-if ( fabs(v11) <= 0.00050000002 )
-    v11 = *(float *)(a1 + 208) * 0.27777779;                 // km/h -> m/s from the target
-v12 = *(float *)(a1 + 224) * v11;                            // +0xE0 multiplier
-*(float *)(a1 + 212) = v12;                                  // +0xD4
-v13 = sub_FE7640(a1, SLODWORD(v26));
-v14 = *(float *)(a1 + 220);                                  // +0xDC cap
-if ( v14 > 0.0 && v14 < v27 ) v27 = v14;
-...
-*(float *)(a1 + 200) = sub_1C51E40(a5) * ((v27 * v17 - v25) / v24 + (v17 * v25 - v25) / a6);
-// then subtracts drag via virtual slot +356 of a5
-```
+> *Decompiler listing (25 lines) left out: it is the game's code. Open these addresses in your own database: 0x00FE7640, 0x01733D20, 0x01C51E40.*
+
 
 Reading it as a whole: this is the **sailing performance model** — mode selects which ship field becomes the
 speed target, `+0xD8` is current speed in m/s (`*0.27777779` is km/h→m/s), `+0xE0` a multiplier, `+0xDC` a cap,

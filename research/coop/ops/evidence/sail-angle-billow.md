@@ -92,43 +92,8 @@ Full body in `FE7870.c`. Signature `sub_FE7870(this@ecx, a5 = owner ship, a6 = f
 
 Key arithmetic (quoted):
 
-```c
-  v7 = *(float *)(a1 + 228);
-  if ( v7 <= 0.0 )
-    v7 = *(float *)(LODWORD(v27) + 156);
-  v9 = *(_DWORD *)(a1 + 188);
-  if ( v9 == 3 )
-  {
-    v10 = v25;
-    *(float *)(a1 + 208) = *(float *)(LODWORD(v27) + 152);
-    if ( v10 > (float)(result[9].m128_f32[1] * 0.27777779) )
-      v24 = result[10].m128_f32[0];
-  }
-  else
-  {
-    if ( !v9 )
-    {
-      *(_DWORD *)(a1 + 200) = 0;
-      return result;
-    }
-    *(float *)(a1 + 208) = *(float *)(LODWORD(v27) + 148);
-  }
-  v11 = *(float *)(a1 + 216);
-  if ( fabs(v11) <= 0.00050000002 )
-    v11 = *(float *)(a1 + 208) * 0.27777779;
-  v12 = *(float *)(a1 + 224) * v11;
-  ...
-  *(float *)(a1 + 212) = v12;
-  v13 = sub_FE7640(a1, SLODWORD(v26));
-  v14 = *(float *)(a1 + 220);
-  v27 = v13 * v27;
-  if ( v14 > 0.0 && v14 < v27 )
-    v27 = v14;
-  ...
-  *(float *)(a1 + 200) = sub_1C51E40(a5) * ((v27 * v17 - v25) / v24 + (v17 * v25 - v25) / a6);
-  ...
-  *(float *)(a1 + 200) = *(float *)(a1 + 200) - (float)(_mm_shuffle_ps(v20, v20, 17).m128_f32[0] + v20.m128_f32[0]);
-```
+> *Decompiler listing (35 lines) left out: it is the game's code. Open these addresses in your own database: 0x00FE7640, 0x01C51E40.*
+
 
 `0.27777779` = 1/3.6 → km/h ↔ m/s. `v27` before the division is `sub_FE7640(...) * (*(this+224) * speed)`
 — i.e. **the sail-effectiveness factor is multiplied into the target speed**.
@@ -191,24 +156,8 @@ Key arithmetic (quoted):
 
 `sub_FE7640` (0xFE7640):
 
-```c
-  switch ( *(_DWORD *)(this + 188) )
-  {
-    case 1:
-      v6 = 0.5;
-      break;
-    case 2:
-    case 3:
-      v6 = 1.0;
-      break;
-    default:
-      break;
-  }
-  v11 = v6;
-  if ( v5 && sub_105B470(v5) == *(_DWORD *)(this + 8) && *(_BYTE *)(v3 + 164) )
-    v11 = sub_FE7280(this, (int)&savedregs) * v6;
-  v12 = *(float *)(this + 196) * v11;
-```
+> *Decompiler listing (16 lines) left out: it is the game's code. Open these addresses in your own database: 0x00FE7280, 0x0105B470.*
+
 
 → **`0.5` (mode 1) / `1.0` (modes 2,3) / `0.0` (mode 0)** × the 0..1 angle factor × `this+0xC4`.
 This is the closest thing in the binary to a "furl fraction × sail scale", and it is **returned, never stored**.

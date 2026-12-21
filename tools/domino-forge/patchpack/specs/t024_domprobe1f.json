@@ -1,0 +1,37 @@
+{
+  "schema": "domino-patchpack-spec/1",
+  "name": "t024_domprobe1f_carrier_repro",
+  "description": "Reproduce the T-024 formal-PASS DomProbe1f carrier packages from the builder: prior-art DomProbe1f forge stored datafile (read-only) is the baseline; patched applies the proven 1-byte SetEntityPositionOperator.PositionOperation 2 -> 0 edit (offset 1662) and re-emits both with the pinned T-024 forge stamp 0x6d6f6d31 (mod name DomProbe1f).",
+  "mode": "carrier",
+  "mod_name": "DomProbe1f",
+  "forge_stamp": "0x6d6f6d31",
+  "carrier": {
+    "source_forge": "D:/AC4-DOMINO/build/Mods/DomProbe1f/DataPC_DomProbe1f.forge",
+    "entry_id": "0x2c0a3fce0",
+    "entry_name": "CHR_P_EdwardKenway_Default",
+    "root_class": "0x971a842e",
+    "script_id": "0x3fac4e0501",
+    "source_body_sha256": "57712d1c3cf32a0fb2b6af6f9b54bb29624408d4f019940e70b830b5f1f7b37c"
+  },
+  "target": {
+    "script_name": "DOM_3fac4e0501"
+  },
+  "patches": [
+    {
+      "op": "set_field",
+      "description": "SetEntityPositionOperator.PositionOperation 2 (additive) -> 0 (absolute global set) on the p1f move operator",
+      "match": {
+        "class": "SetEntityPositionOperator",
+        "id": "0x3fac4e0514",
+        "where": {
+          "PositionOperation": 2,
+          "OrientationOperation": 5,
+          "Text": "p1f move"
+        }
+      },
+      "field": "PositionOperation",
+      "expect_old": 2,
+      "value": 0
+    }
+  ]
+}

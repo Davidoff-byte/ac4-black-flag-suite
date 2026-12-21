@@ -104,64 +104,8 @@ comparison virtual at `+0x68` (seen below in the disassembly).
 
 Hex-Rays, `decompile 0x1913100`:
 
-```c
-int __usercall sub_1913100@<eax>(int *a1@<ecx>, int a2@<edi>)
-{
-  int result; // eax
-  ...
-  result = a1[11];                       // this+0x2C  -> value-source selector
-  *((_BYTE *)a1 + 16) = 0;               // this+0x10  -> result flag cleared
-  switch ( result )
-  {
-    case 0:
-      v5 = (*(int (__thiscall **)(int *))(*a1 + 92))(a1);      // this->vtbl[23]  = GetTarget()
-      result = sub_11DDFB0(v5);
-      *((_BYTE *)a1 + 16) = result;
-      break;
-    case 1:
-      v4 = (*(int (__thiscall **)(int *))(*a1 + 92))(a1);
-      result = sub_11DE040(v4);
-      *((_BYTE *)a1 + 16) = result;
-      break;
-    case 2:
-      v6 = (*(int (__thiscall **)(int *))(*a1 + 92))(a1);
-      result = sub_11DDFE0(v6);
-      *((_BYTE *)a1 + 16) = result;
-      break;
-    case 3:
-      v7 = (*(int (__thiscall **)(int *, _DWORD))(*a1 + 92))(a1, 0);
-      result = sub_1038330(v7);
-      if ( result )
-      {
-        v8 = *a1;
-        v13 = ((double (__thiscall *)(int))*(_DWORD *)(*(_DWORD *)result + 436))(result);  // +0x1B4
-        result = (*(int (__thiscall **)(int *, _DWORD))(v8 + 104))(a1, LODWORD(v13));     // vtbl[26]
-        *((_BYTE *)a1 + 16) = result;
-      }
-      break;
-    case 4:
-      v9 = (*(int (__thiscall **)(int *, _DWORD))(*a1 + 92))(a1, 0);
-      result = sub_1038330(v9);
-      v10 = result;
-      if ( result )
-      {
-        v11 = ((double (__thiscall *)(int, int))*(_DWORD *)(*(_DWORD *)result + 440))(result, a2); // +0x1B8
-        if ( v11 <= 0.0 ) { v12 = 0; }
-        else {
-          v15 = v11;
-          v16 = ((double (__thiscall *)(int))*(_DWORD *)(*(_DWORD *)v10 + 436))(v10) / v15 * 100.0; // +0x1B4 / +0x1B8
-          v12 = v16;
-        }
-        result = (*(int (__thiscall **)(int *, float))(*a1 + 104))(a1, COERCE_FLOAT(LODWORD(v12)));  // vtbl[26]
-        *((_BYTE *)a1 + 16) = result;
-      }
-      break;
-    default:
-      return result;
-  }
-  return result;
-}
-```
+> *Decompiler listing (56 lines) left out: it is the game's code. Open these addresses in your own database: 0x01038330, 0x011DDFB0, 0x011DDFE0, 0x011DE040, 0x01913100.*
+
 
 (The `sub_1038330(v7)` call is rendered with one argument by Hex-Rays; the disassembly shows two — see
 below. `a2` in case 4 is an extra incoming register value Hex-Rays carries from the caller; the getter

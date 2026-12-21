@@ -47,24 +47,8 @@ base id at −4, own id, size at +4):
 
 **`CharacterBehavior` is `AIComponent`.** Its ctor is `AIComponent`'s ctor plus a vtable swap:
 
-```c
-// 0x49CF90  sub_49CF90  size=84   (ctor of CharacterBehavior)
-_OWORD *__thiscall sub_49CF90(_OWORD *this)
-{
-  sub_55DC60();                              // <-- AIComponent ctor, 0x55DC60
-  *(_DWORD *)this = &off_1E46778;            // <-- CharacterBehavior vtable
-  *(this + 14) = 0;
-  *((_DWORD *)this + 60) = &dword_4DD5F8C;   // +0xF0  property slot
-  *((_DWORD *)this + 61) = &dword_4DD5F8C;   // +0xF4  property slot
-  *((_DWORD *)this + 62) = &dword_4DD5F8C;   // +0xF8  property slot
-  *((_BYTE *)this + 260) = 0;                // +0x104 flag byte
-  *((_DWORD *)this + 63) = 0;                // +0xFC
-  *(this + 14) = 0;
-  *((_DWORD *)this + 64) = 0;                // +0x100
-  *((_BYTE *)this + 261) = 0;                // +0x105
-  return this;
-}
-```
+> *Decompiler listing (16 lines) left out: it is the game's code. Open these addresses in your own database: 0x0049CF90, 0x0055DC60.*
+
 
 This is the class a *guard* carries (the subtype is selected per actor through the template table, not
 in this ctor — see §6). `LiteCrewNPCAIComponent` and `AmbientAIComponent` are the cheap variants for
@@ -75,54 +59,8 @@ crowd/crew bodies; they are separate classes, not subclasses of `AIComponent` in
 
 ## 2. The `AIComponent` ctor — every field it initialises (the whole state surface we have)
 
-```c
-// 0x55DC60  sub_55DC60  size=312   (AIComponent ctor) — verbatim, whole body
-sub_717CD0();
-*this = &off_1E4FAB0;                 // +0x00 vtable
-sub_6B45F0(this + 3);                 // +0x0C embedded container (ctor)
-*(this + 6) = 0;                      // +0x18
-*(this + 10) = -16711424;             // +0x28 = 0xFF00FF00 (a mask, not a state)
-*((_BYTE *)this + 44) = 0;            // +0x2C
-*(this + 26) = &off_1E4FA9C;          // +0x68 embedded interface vtable #1
-*(this + 27) = 0;                     // +0x6C
-*(this + 28) = 0;                     // +0x70
-*(this + 29) = 0;                     // +0x74
-sub_A062A0(0);
-*(this + 33) = 0;                     // +0x84
-*(this + 32) = off_1E4F5F4;           // +0x80 embedded interface vtable #2
-*(this + 34) = 0;                     // +0x88
-sub_A062A0(0);
-*(this + 39) = 0;                     // +0x9C
-*(this + 40) = 0;                     // +0xA0
-*(this + 41) |= (unsigned int)&loc_FFFFF9 + 6;
-*((_WORD *)this + 84) = 0;            // +0xA8
-*(this + 45) |= (unsigned int)&loc_FFFFF9 + 6;
-*(this + 43) = 0;                     // +0xAC
-*(this + 44) = 0;                     // +0xB0
-*((_WORD *)this + 92) = 0;            // +0xB8
-*(this + 48) = 0;  *(this + 49) = 0;  *(this + 50) = 0;   // +0xC0/+0xC4/+0xC8
-*(this + 51) = 0;  *(this + 52) = 0;  *(this + 53) = 0;   // +0xCC/+0xD0/+0xD4
-*((_BYTE *)this + 216) = 0;           // +0xD8   (last field inside 0xE0)
-*(this + 55) = 0;                     // +0xDC
-*(this + 7) = 0;  *(this + 8) = 0;  *(this + 9) = 0;      // +0x1C / +0x20 / +0x24  <- sub-objects
-*((_OWORD *)this + 4) = 0;            // +0x40..+0x4C zeroed
-v2 = *(_BYTE *)(this + 47) & 0xF8 | 3;
-*((_BYTE *)this + 188) = v2;          // +0xBC flags, low 3 bits = 3
-*((_BYTE *)this + 100) = 0;           // +0x64
-*((_BYTE *)this + 40) = 0;            // +0x28 low byte
-*(this + 37) = 0;                     // +0x94
-*(this + 24) = 0;                     // +0x60
-*(this + 38) = 0;                     // +0x98
-*(this + 6) = 3;                      // +0x18 = 3      <-- enum-looking, final value
-v3 = dword_2AC2274;
-*(this + 12) = 0;                     // +0x30
-*(this + 22) = 0;                     // +0x58
-*(this + 20) = 0;                     // +0x50
-*(this + 23) = 0;                     // +0x5C
-*((_WORD *)this + 10) = v3;           // +0x14 = low 16 bits of global dword_2AC2274
-*((_BYTE *)this + 188) = v2 | 8;      // +0xBC |= 8
-*(this + 21) = 5;                     // +0x54 = 5      <-- enum-looking, final value
-```
+> *Decompiler listing (46 lines) left out: it is the game's code. Open these addresses in your own database: 0x0055DC60, 0x006B45F0, 0x00717CD0, 0x00A062A0, 0x00FFFFF9, 0xFF00FF00.*
+
 
 **Two enum-looking dwords exist and both are initialised to a constant:**
 
@@ -162,29 +100,8 @@ if ( (*(this + 36) & 0x8000) == 0 ) { v8 = *(this + 35); ... }   // +0x8C weak p
 Three separately-allocated, polymorphic sub-objects live at `+0x1C`, `+0x20`, `+0x24`. The base
 component forwards its lifecycle to them:
 
-```c
-// 0x54DFA0  sub_54DFA0  size=168   (base vtable slot +0x44 = "detach/state change")
-sub_7145C0(a2, a3);
-sub_507A30((_DWORD *)*(this + 2), (int)this);            // *(this+0x08) = owning entity
-result = (*(...)(*(_DWORD *)dword_2AC1E88 + 112))(dword_2AC1E88);
-if ( result || (*(_QWORD *)(*(this + 2) + 80) & 0x20LL) == 0 )
-  result = (*(...)(*(_DWORD *)result + 12))(result, this);
-if ( *(this + 9) )                                        // +0x24 present
-{
-  v5 = *(this + 2);
-  if ( !a2 || a2 == 2 )
-    (*(void (__thiscall **)(_DWORD, int))(*(_DWORD *)*(this + 9) + 36))(*(this + 9), 1);   // enable
-  else
-    (*(void (__thiscall **)(_DWORD, _DWORD))(*(_DWORD *)*(this + 9) + 36))(*(this + 9), 0); // disable
-  sub_52C260((_DWORD *)*(this + 9), v5);
-  result = (*(int (__thiscall **)(_DWORD))(*(_DWORD *)*(this + 9) + 40))(*(_DWORD *)*(this + 9));
-}
-if ( *(this + 7) )                                        // +0x1C present
-{
-  sub_7CEC00(this);
-  return (*(...)(*(_DWORD *)*(this + 7) + 56))(*(_DWORD *)*(this + 7), a2, a3);            // forward
-}
-```
+> *Decompiler listing (21 lines) left out: it is the game's code. Open these addresses in your own database: 0x00507A30, 0x0052C260, 0x0054DFA0, 0x007145C0, 0x007CEC00.*
+
 
 and there is a **state test** on `+0x24` gated by a small int at `+0x34`:
 

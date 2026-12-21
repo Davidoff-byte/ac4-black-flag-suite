@@ -111,25 +111,8 @@ const char *__stdcall sub_1045BC0(int a1)
 
 ### 4.2 `sub_1070CA0` @ `0x1070CA0` (size 976)
 
-```c
-  v4 = *(_DWORD *)(a1 + 8);
-  if ( !v4 ) return 0;
-  sub_1416110(a3, v4, dword_4E07F84 + 308);
-  v6 = (char *)sub_1045CD0(*(_DWORD *)a4, *(_BYTE *)(a4 + 8));   // struct +0 shipType, +8 isAlly
-  sub_986600(a3, "SHIPTYPE", v6);
-  v7 = (char *)sub_1045BC0(*(_DWORD *)(a4 + 4));                 // struct +4 aiType
-  sub_986600(a3, "SHIPAITYPE", v7);
-  v8 = sub_A2A8D0("%d", *(_BYTE *)(a4 + 32) != 0);
-  sub_986600(a3, "WEAKPOINTD", v8);
-  v9  = sub_A2A8D0("%.2f", *(float *)(a4 + 16));  "X"
-  v10 = sub_A2A8D0("%.2f", *(float *)(a4 + 20));  "Y"
-  v11 = sub_A2A8D0("%.2f", *(float *)(a4 + 24));  "Z"
-  v12 = *(_DWORD *)(a4 + 36);      // faction ptr -> *(v12+8) = FACTION name
-  ...
-  if ( *(_BYTE *)(a4 + 40) )       // boarding event flag
-  ...
-  sub_986600(a3, "NAME", v20);     // from a4+44 string (board action name)
-```
+> *Decompiler listing (17 lines) left out: it is the game's code. Open these addresses in your own database: 0x00986600, 0x00A2A8D0, 0x01045BC0, 0x01045CD0, 0x01416110.*
+
 
 **Payload struct layout recovered from `sub_1070CA0` (the `a4` argument):**
 

@@ -81,58 +81,8 @@ sub_585820(this):
 
 Decompiled verbatim:
 
-```c
-LPCRITICAL_SECTION __thiscall sub_573D30(LPCRITICAL_SECTION *this, int *a2)
-{
-  LPCRITICAL_SECTION *v2; // ebx
-  LPCRITICAL_SECTION *v3; // esi
-  LPCRITICAL_SECTION v4; // edi
-  int v5; // eax
-  int v7; // eax
-  int v8; // ebx
-  int v9; // eax
-  LPCRITICAL_SECTION *v11; // [esp+Ch] [ebp-8h]
-  int v13; // [esp+1Ch] [ebp+8h]
+> *Decompiler listing (50 lines) left out: it is the game's code. Open these addresses in your own database: 0x004061F0, 0x00573D30, 0x00573D37, 0x00573D3A, 0x00573D43, 0x00573D46, 0x00573D4B, 0x00573D5E, 0x00573D60, 0x00573D79, 0x00573D82, 0x00573D8F.*
 
-  v2 = this;                                  /*0x573d37*/
-  v3 = this + 3;                              /*0x573d3a*/
-  v11 = this + 3;                             /*0x573d43*/
-  sub_D587F0(this + 3);                       /*0x573d46*/   ; lock container+0xC
-  v4 = v2[1];                                 /*0x573d4b*/   ; container->count
-  v5 = 0;
-  if ( v4 )
-  {
-    if ( (int)v4 > a2[2] )                    /*0x573d5e*/   ; > dest capacity
-    {
-      if ( 4 * (_DWORD)v4 )
-      {
-        v7 = sub_A085B0(4 * (_DWORD)v4, -1, dword_4DD5EE0);  /*0x573d79*/
-        v5 = sub_4061F0(4 * (_DWORD)v4, 1, v7);              /*0x573d82*/
-      }
-      v8 = *a2;
-      v13 = v5;
-      a2[1] = 0;                              /*0x573d8f*/   ; reset dest count
-      if ( v8 )
-      {
-        v9 = sub_80AC30(v8);                  /*0x573da1*/
-        (*(void (__thiscall **)(_DWORD, int, int))(**(_DWORD **)dword_2AC40F0 + 20))(*(_DWORD *)dword_2AC40F0, v8, v9); /*0x573db5*/
-      }
-      v2 = this;
-      *a2 = v13;                              /*0x573dbd*/   ; dest buffer
-      a2[2] = (int)v4;                        /*0x573dbf*/   ; dest capacity
-    }
-    else
-    {
-      a2[1] = 0;                              /*0x573d60*/
-    }
-    memcpy((void *)(*a2 + 4 * a2[1]), *v2, 4 * (_DWORD)v4);   /*0x573dd6*/
-    a2[1] += (int)v4;                         /*0x573dde*/
-    v3 = v11;
-  }
-  if ( v3 ) sub_AC6580(v3);                   /*0x573dea*/   ; unlock container+0xC
-  return v4;                                  /*0x573df1*/
-}
-```
 
 Semantics (read directly from the code): **`destList(a2).assign( container(this) )`** — it takes the
 critical section at `container+0xC`, resets `a2->count`, copies the container's `count` pointers into
@@ -155,37 +105,8 @@ Note the container layout implied by `sub_573D30`: `{ptr @+0, count @+4, capacit
 
 Verbatim registration body (key lines, `sub_588A10`):
 
-```c
-  v2 = sub_E05060((_DWORD *)(a1 + 17272));
-  (*(void (__thiscall **)(int, int))(*(_DWORD *)v2 + 4))(v2, a1 + 4);
-  (*(void (__thiscall **)(int, int))(*(_DWORD *)(a1 + 4) + 4))(a1 + 4, a1 + 636);
-  (*(void (__thiscall **)(int, int))(*(_DWORD *)(a1 + 4) + 4))(a1 + 4, a1 + 420);
-  (*(void (__thiscall **)(int, int))(*(_DWORD *)(a1 + 420) + 4))(a1 + 420, a1 + 17280);
-  (*(void (__thiscall **)(int, int))(*(_DWORD *)(a1 + 636) + 4))(a1 + 636, a1 + 17280);
-  ...
-  *(_QWORD *)(a1 + 196) = (unsigned int)sub_585820;   /*0x588aa8*/
-  HIDWORD(v11) = sub_11A3180;
-  *(_QWORD *)(a1 + 204) = v11;                        /*0x588ac3*/
-  sub_A10250("UpdatePreAIGather");                    /*0x588acb*/
-  sub_A0E6D0("Ai::UpdatePreAIGather");                /*0x588ad7*/
-  ...
-  *(_DWORD *)(a1 + 632) = sub_56A4A0;                 /*0x588b7b*/
-  sub_A0E6D0("Ai::UpdatePreAI");                      /*0x588b85*/
-  sub_A10250("UpdatePreAIMultiThreaded");             /*0x588b95*/
-  sub_A0E6C0(0);                                      /*0x588ba2*/
-  *(_QWORD *)(a1 + 780) = (unsigned int)sub_70E7F0;   /*0x588be0*/
-  *(_QWORD *)(a1 + 788) = v11;
-  *(_QWORD *)(a1 + 796) = (unsigned int)sub_70E800;   /*0x588c1f*/
-  ...
-  *(_DWORD *)(a1 + 468) = 1;  *(_DWORD *)(a1 + 628) = 200;
-  *(_QWORD *)(a1 + 804) = v9;
-  *(_DWORD *)(a1 + 848) = sub_56A4C0;                 /*0x588c56*/
-  sub_A0E6D0("Ai::UpdatePreAISingleThreaded");        /*0x588c60*/
-  sub_A10250("UpdatePreAISingleThreaded");            /*0x588c6c*/
-  *(_DWORD *)(a1 + 684) = 1;
-  *(_DWORD *)(a1 + 844) = 200;
-  return sub_A0E6C0(0);
-```
+> *Decompiler listing (29 lines) left out: it is the game's code. Open these addresses in your own database: 0x0056A4A0, 0x0056A4C0, 0x00585820, 0x00588AA8, 0x00588AC3, 0x00588ACB, 0x00588AD7, 0x00588B7B, 0x00588B85, 0x00588B95, 0x00588BA2, 0x00588BE0.*
+
 
 **Role (inferred, marked):** `sub_585820` is the *gather* stage of the AI pre-update pass
 (`Ai::UpdatePreAIGather`). It publishes two candidate lists into the owning task structure, one of
@@ -257,31 +178,8 @@ dispatch; a follow-up should look at the task object's `+0x264`/`+0x33C` readers
 
 `sub_4A8910` decompiled head (verbatim, key lines):
 
-```c
-  v4 = *(_DWORD *)(a4 + 16);
-  ...
-  v6 = sub_70E810((_DWORD *)a4);
-  if ( v6 )
-  {
-    v7 = (__m128 *)(*(_DWORD *)(v6 + 8) ? ((int (*)(void))sub_6BC3A0)() : v6 + 16);
-    v8 = *(__int32 **)(a4 + 20);                       /* a4+0x14 = entry-pointer array */
-    v21 = _mm_or_ps(_mm_and_ps((__m128)0LL, (__m128)xmmword_25DEBD0),
-                    _mm_andnot_ps((__m128)xmmword_25DEBD0, v7[3]));   /* camera pos */
-    v25 = 3.4028235e38;                                /* running MIN distance */
-    v22 = v8;
-    for ( i = &v8[*(unsigned __int16 *)(a4 + 26)]; v8 != i; v22 = v8 )   /* a4+0x1A = u16 count */
-    {
-      v9 = *(int *)(*v8 + 8) >> 31;                    /* entry -> refcounted object */
-      if ( !*(_BYTE *)(a1 + 8)
-        || *(_DWORD *)((v9 & *(_DWORD *)*v8) + 0xC) == *(_DWORD *)(a1 + 4)
-        && *(_BYTE *)((v9 & *(_DWORD *)*v8) + 0x10) == *(_BYTE *)(a1 + 9) )   /* filter on +0xC / +0x10 */
-      { ... transform = entry->[+8] ... }
-        if ( _mm_movemask_ps(_mm_cmple_ps(_mm_max_ps(v11, _mm_sub_ps((__m128)0LL, v11)),
-                                          (__m128)xmmword_1E46160)) == 15 )   /* epsilon clamp */
-          v12 = 0;
-        else { v12 = distSq(v11); }
-        if ( v25 > v12 ) { v15 = *v8; ...AddRef/Release...; v25 = v12; }      /* keep the NEAREST */
-```
+> *Decompiler listing (23 lines) left out: it is the game's code. Open these addresses in your own database: 0x006BC3A0, 0x0070E810.*
+
 
 Layout comparison:
 

@@ -24,67 +24,8 @@ labelled **UNPROVEN**.
 
 Decompiled body (Hex-Rays, `include_addresses=false`), verbatim:
 
-```c
-int __usercall sub_1038330@<eax>(int a1@<ebx>, int a2@<edi>, int a3, char a4)
-{
-  ...
-  if ( !a3 )
-    return 0;
-  sub_FA3AA0(&v16);
-  if ( a4 )
-  {
-    (*(void (__thiscall **)(int, int **, int))(*(_DWORD *)a3 + 104))(a3, &v16, 1);
-  }
-  else
-  {
-    v15 = &v16;
-    sub_79B5E0();
-    sub_525590(a3);
-  }
-  v14 = a1;
-  v5 = v16;
-  v13 = a2;
-  v18 = &v16[HIWORD(v17)];
-  if ( v16 == v18 )
-  {
-LABEL_13:
-    ... /* releases v16 through sub_80AC30 / dword_2AC40F0 vtbl+20 */
-    return 0;
-  }
-  else
-  {
-    while ( 1 )
-    {
-      if ( !a4
-        || (v6 = *v5,
-            v7 = sub_79B5E0(),
-            v8 = (*(int (__thiscall **)(int, int, int, int **))(*(_DWORD *)v6 + 20))(v6, v13, v14, v15),
-            v9 = *(unsigned __int16 *)(v8 + 46) - *((unsigned __int16 *)v7 + 23),
-            ((unsigned __int8)(((*((unsigned __int16 *)v7 + 22) - *(unsigned __int16 *)(v8 + 44)) >> 31)
-                             | ~(((*((unsigned __int16 *)v7 + 22) - *(unsigned __int16 *)(v8 + 44))
-                                | (*(unsigned __int16 *)(v8 + 44) - *((unsigned __int16 *)v7 + 22))) >> 31))
-           & (unsigned __int8)((v9 >> 31) | ~((v9 | -v9) >> 31))
-           & 1) != 0) )
-      {
-        v10 = (*(int (__thiscall **)(int))(*(_DWORD *)(*v5 + 12) + 12))(*v5 + 12);
-        v11 = *(_DWORD *)(v10 + 100);
-        if ( v11 )
-        {
-          if ( (unsigned __int8)sub_101A430(*(_DWORD *)(v10 + 100)) )
-            break;
-        }
-      }
-      if ( ++v5 == v18 )
-      {
-        v5 = v16;
-        goto LABEL_13;
-      }
-    }
-    ... /* release v16 */
-    return v11;
-  }
-}
-```
+> *Decompiler listing (59 lines) left out: it is the game's code. Open these addresses in your own database: 0x00525590, 0x0079B5E0, 0x0080AC30, 0x00FA3AA0, 0x0101A430, 0x01038330.*
+
 
 Reading of the two paths (both quoted above):
 
@@ -234,34 +175,8 @@ it is reached *through* a component, so its class id is not in `ship-components-
 
 ## 6. The consumer — `sub_1913100` (0x1913100), quoted
 
-```c
-case 3:
-  v7 = (*(int (__thiscall **)(int *, _DWORD))(*a1 + 92))(a1, 0);        /* +0x5C: get target */
-  result = sub_1038330(v7);
-  if ( result )
-  {
-    v8 = *a1;
-    v13 = ((double (__thiscall *)(int))*(_DWORD *)(*(_DWORD *)result + 436))(result);  /* 0x1B4 */
-    result = (*(int (__thiscall **)(int *, _DWORD))(v8 + 104))(a1, LODWORD(v13));       /* 0x68 */
-    *((_BYTE *)a1 + 16) = result;
-  }
-  break;
-case 4:
-  v9 = (*(int (__thiscall **)(int *, _DWORD))(*a1 + 92))(a1, 0);
-  result = sub_1038330(v9);
-  v10 = result;
-  if ( result )
-  {
-    v11 = ((double (__thiscall *)(int, int))*(_DWORD *)(*(_DWORD *)result + 440))(result, a2); /* 0x1B8 */
-    if ( v11 <= 0.0 ) v12 = 0;
-    else { v15 = v11;
-           v16 = ((double (__thiscall *)(int))*(_DWORD *)(*(_DWORD *)v10 + 436))(v10) / v15 * 100.0; /* 0x1B4 / 0x1B8 */
-           v12 = v16; }
-    result = (*(int (__thiscall **)(int *, float))(*a1 + 104))(a1, COERCE_FLOAT(LODWORD(v12)));
-    *((_BYTE *)a1 + 16) = result;
-  }
-  break;
-```
+> *Decompiler listing (26 lines) left out: it is the game's code. Open these addresses in your own database: 0x01038330.*
+
 
 Proven from this body:
 

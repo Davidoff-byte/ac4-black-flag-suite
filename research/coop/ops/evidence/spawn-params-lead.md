@@ -214,26 +214,8 @@ member, not of an API argument object.
 
 `vtable[2]` = `0x0188E8A0` (22 lines, complete):
 
-```c
-// 0x188E8A0
-int __thiscall sub_188E8A0(int this, int a2)
-{
-  sub_462970(a2);
-  v8 = *(unsigned __int16 *)(this + 158);
-  v4 = sub_40E330(a2, this + 152, off_2A16640[0], 4, 4, *(_DWORD *)dword_4DD5EE0);
-  if ( v8 < v4 )
-    memset((void *)(*(_DWORD *)(this + 152) + 4 * v8), 0, 4 * (v4 - v8));
-  for ( i = 0; i < *(unsigned __int16 *)(this + 158); sub_9FDB00(a2, *(_DWORD *)(this + 152) + 4 * i++, off_2A16640[0]) )
-    ;
-  if ( (unsigned int)(*(_DWORD *)(a2 + 20) + 9) > *(_DWORD *)(a2 + 24) )
-    sub_9F0990(a2);
-  sub_9F55C0(a2, 1080068516, this + 160, off_2A16644[0]);
-  sub_40E330(a2, this + 164, off_2A16648[0], 4, 4, *(_DWORD *)dword_4DD5EE0);
-  sub_9F09F0(*(_DWORD *)(this + 164), 4, (void *)1, *(unsigned __int16 *)(this + 170), 1);
-  v6 = sub_1BA4BA0(this + 172, off_2A1664C);
-  return sub_9FBBE0(a2, v6);
-}
-```
+> *Decompiler listing (18 lines) left out: it is the game's code. Open these addresses in your own database: 0x0040E330, 0x00462970, 0x009F0990, 0x009F09F0, 0x009F55C0, 0x009FBBE0, 0x009FDB00, 0x0188E8A0, 0x01BA4BA0.*
+
 
 **Field table — `SpawnCharacterParams` (offsets proved by this function + the dtor in §3):**
 
@@ -262,28 +244,8 @@ names. That is the one gap in this note that would matter if someone wanted to c
 
 `vtable[3]` of `SpawnCharacterParams` = `0x01898B20` (26 lines, complete):
 
-```c
-// 0x1898B20
-int __thiscall sub_1898B20(int this, int a2, int a3)
-{
-  v4 = sub_A38120(off_2A16650[0], a2);
-  sub_45E230(v4, a3);
-  sub_A385C0(v4 + 152, 1);
-  sub_F9FFB0(v4 + 152, *(unsigned __int16 *)(this + 158));
-  sub_A27550(*(_DWORD *)(v4 + 152), *(_DWORD *)(this + 152), a3, *(unsigned __int16 *)(this + 158));
-  sub_A2B760(v4 + 160, this + 160, 0);
-  v10 = *(unsigned __int16 *)(this + 170);
-  sub_A09AB0(v4 + 164, v10, 4, *(_DWORD *)dword_4DD5EE0, 0);
-  *(_WORD *)(v4 + 170) = v10;
-  v5 = *(_DWORD **)(v4 + 164);
-  v6 = *(_DWORD **)(this + 164);
-  for ( i = &v5[*(unsigned __int16 *)(this + 170)]; v5 != i; ++v6 )
-    *v5++ = *v6;
-  v8 = sub_1BA4BA0();
-  sub_A275A0(v8, v4 + 172, this + 172, a3);
-  return v4;
-}
-```
+> *Decompiler listing (20 lines) left out: it is the game's code. Open these addresses in your own database: 0x0045E230, 0x00A09AB0, 0x00A27550, 0x00A275A0, 0x00A2B760, 0x00A38120, 0x00A385C0, 0x00F9FFB0, 0x01898B20, 0x01BA4BA0.*
+
 
 `off_2A16650[0]` is the global at `0x2A16650`, whose value is `0x02A191A0` = **`SpawnCharacterParams`'s own
 class-info** (§1). So this is `Clone` in the exact shape already proven twice in this project
@@ -313,31 +275,8 @@ class argument is the params class itself.
 
 `0x018A0460` (31 lines, complete):
 
-```c
-// 0x18A0460
-int __thiscall sub_18A0460(_DWORD *this)
-{
-  (*(void (__thiscall **)(_DWORD *, _DWORD))(*this + 64))(this, 0);
-  v2 = *(this + 43);                                          // this + 0xAC  (the typed sub-object)
-  _InterlockedExchangeAdd((volatile signed __int32 *)(v2 + 4), 1u);
-  v3 = *(_DWORD **)(dword_4DEEDDC + 572);
-  v4 = &v3[*(unsigned __int16 *)(dword_4DEEDDC + 578)];
-  v5 = v4;
-  if ( *(_DWORD *)v2 && v3 != v4 )
-  {
-    while ( !*v3 || v2 != *(_DWORD *)(*v3 + 64) )
-      if ( ++v3 == v4 ) goto LABEL_8;
-    v5 = v3;
-  }
-LABEL_8:
-  if ( v5 != v4 && *v5 )
-    sub_469D10(this);
-  result = v2 + 4;
-  if ( !_InterlockedDecrement((volatile signed __int32 *)(v2 + 4)) && (*(_DWORD *)(v2 + 8) & 0xFFFFFF) == 0 )
-    return sub_A094D0(&unk_4DD5FA0, v2);
-  return result;
-}
-```
+> *Decompiler listing (23 lines) left out: it is the game's code. Open these addresses in your own database: 0x00469D10, 0x00A094D0, 0x00FFFFFF, 0x018A0460.*
+
 
 `0x018A03A0` (33 lines, complete) is the mirror image: same refcount pair, same
 `dword_4DEEDDC + 0x23C / + 0x242` array walk keyed on `*(_DWORD *)(*v2 + 64)`, then

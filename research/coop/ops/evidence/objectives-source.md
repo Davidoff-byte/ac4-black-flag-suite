@@ -141,58 +141,15 @@ owns the event table — not strings I invented and not per-mission script text.
 
 `9CD730.c` (one int payload):
 
-```c
-// 0x9CD730  sub_9CD730  size=123
-int __thiscall sub_9CD730(const char ***this, int a2, int a3)
-{
-  v4 = this + 7;
-  sub_D587F0(this + 7);
-  v5 = (int *)sub_9CAB80(this + 33, (char **)&a2);
-  if ( v5 ) v6 = *v5; else v6 = 0;
-  result = ((int (__thiscall *)(const char ***))(*this)[9])(this);
-  if ( (_BYTE)result )
-  {
-    if ( v6 )
-    {
-      result = (*(int (__cdecl **)(int, unsigned int, int, int))(*(_DWORD *)(v6 + 12) + 16))(
-                 *(_DWORD *)(v6 + 12) + 4,
-                 *(_DWORD *)(*(_DWORD *)(v6 + 12) + 12) & 0xFFFFFFFC,
-                 v6, a3);
-      if ( (_BYTE)result )
-        result = sub_9CD110(this, (char **)v6);
-    }
-  }
-  if ( v4 ) return sub_AC6580(v4);
-  return result;
-}
-```
+> *Decompiler listing (23 lines) left out: it is the game's code. Open these addresses in your own database: 0x009CAB80, 0x009CD110, 0x009CD730, 0x00AC6580, 0x00D587F0, 0xFFFFFFFC.*
+
 
 `9CD6B0.c` is the same shape with **two** payload ints (`a3, a4`).
 
 `9CD110.c` (finaliser — the hook candidate), quoted in full:
 
-```c
-// 0x9CD110  sub_9CD110  size=119
-int __thiscall sub_9CD110(const char ***this, char **a2)
-{
-  v8 = 0;
-  sub_981100((int)a2, (char **)&v8);
-  v3 = (const char *)v8;
-  if ( !v8 ) v3 = byte_1E3E570;
-  v4 = *a2;
-  if ( !*a2 ) v4 = (char *)byte_1E3E570;
-  sub_9CBB30(this, v4, (int)v3, *(_DWORD *)(dword_4DD5EDC + 4));
-  result = v8;
-  v6 = v8;
-  if ( v8 )
-  {
-    v7 = sub_80AC30(dword_2AC40F4, v8);
-    return (*(int (__thiscall **)(_DWORD, int, int))(**(_DWORD **)dword_2AC40F0 + 20))(
-             *(_DWORD *)dword_2AC40F0, v6, v7);
-  }
-  return result;
-}
-```
+> *Decompiler listing (20 lines) left out: it is the game's code. Open these addresses in your own database: 0x0080AC30, 0x00981100, 0x009CBB30, 0x009CD110.*
+
 
 Note the tail: **every consumed event ends in one call**, `(*(**dword_2AC40F0))[20](name, hash)`.
 That is a single, name-independent choke point for "an objective event actually fired", which is

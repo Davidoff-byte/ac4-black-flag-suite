@@ -78,45 +78,8 @@ Not a health routine. It builds a growable u32 array of component class-ids on t
 `2036133539`, then `-1265714583`, `-2094962274`, `-1937071715`, `-1049110782`, then installs the
 array into a descriptor object at `+16`:
 
-```c
-int __thiscall sub_1229DD0(int **this, int a2)
-{
-  ...
-  v3 = *(this + 3);
-  v4 = (volatile signed __int32 *)v3[41];              // *(entity + 0xA4)
-  v5 = *(void (__thiscall **)(volatile signed __int32 *, int, int))(*v4 + 116);
-  v5(v4, a2, 1);                                       // vtable+0x74 call on *(entity+0xA4)
-  v35 = (*(int (__thiscall **)(int *))(*v3 + 148))(v3); // entity vtable+0x94 -> flags
-  if ( v35 )
-  {
-    v6 = sub_5E8170();                                 // allocate descriptor
-    sub_A062A0(&v30, 0);
-    ...
-    *(_DWORD *)(v30 + 4 * HIWORD(v7)) = 2036133539;     // ShipPhysicComponent
-    ...
-    *(_DWORD *)(v30 + 4 * HIWORD(v10)) = -1265714583;
-    *(_DWORD *)(v30 + 4 * HIWORD(v13)) = -2094962274;
-    *(_DWORD *)(v30 + 4 * HIWORD(v16)) = -1937071715;
-    *(_DWORD *)(v30 + 4 * HIWORD(v19)) = -1049110782;
-    *(_DWORD *)(v6 + 8) = (_BYTE)a2 != 0;
-    if ( (unsigned int *)(v6 + 16) != &v30 )
-      sub_A09B60(v6 + 16, (int)&v30, 4, dword_4DD5EE0); // move mask into descriptor+0x10
-    ...
-  }
-  ...
-  result = *((_DWORD *)v4 + 58);                       // *(v4 + 0xE8)
-  if ( result && !(_BYTE)a2 )
-  {
-    if ( *((_BYTE *)v2 + 16) )
-    {
-      v29 = v2[6];
-      *(_DWORD *)(result + 84) = v2[5];                // +0x54
-      *(_DWORD *)(result + 92) = v29;                  // +0x5C
-    }
-  }
-  return result;
-}
-```
+> *Decompiler listing (37 lines) left out: it is the game's code. Open these addresses in your own database: 0x005E8170, 0x00A062A0, 0x00A09B60, 0x01229DD0.*
+
 
 **Field compared/decremented: none.** The only "comparison" is `if (v35)` (an entity flag) and the
 only writes are two pointer-sized dwords to `result+0x54` / `result+0x5C`. The five ids pushed
@@ -131,38 +94,8 @@ in the exe printable-string set — UNPROVEN; they are not hull HP by any eviden
 Full body, 43 lines. Note the count is a `u16` at `+26` over a float/dword array at `+20`, and ten
 more dwords at `+32…+68`:
 
-```c
-signed __int32 __thiscall sub_19DCCE0(int this, int a2)
-{
-  unsigned int i; int v5; _DWORD *v6; int v8;
+> *Decompiler listing (30 lines) left out: it is the game's code. Open these addresses in your own database: 0x009F0990, 0x009F54F0, 0x009FC0B0, 0x009FDBB0, 0x0105DDB0, 0x019DCCE0.*
 
-  sub_9FC0B0((char *)a2, -2119999809, (volatile __int32 *)(this + 4), off_2A5AA94[0]);
-  sub_9FDBB0((int **)a2, (int *)(this + 8), off_2A5AA98[0]);
-  if ( (unsigned int)(*(_DWORD *)(a2 + 20) + 8) > *(_DWORD *)(a2 + 24) )
-    sub_9F0990(a2);
-  *(_DWORD *)(this + 12) = **(_DWORD **)(a2 + 20);
-  *(_DWORD *)(a2 + 20) += 4;
-  *(_DWORD *)(this + 16) = **(_DWORD **)(a2 + 20);
-  *(_DWORD *)(a2 + 20) += 4;
-  sub_105DDB0((int **)a2, this + 20, off_2A5AAA4);
-  for ( i = 0; i < *(unsigned __int16 *)(this + 26);
-        sub_9F54F0((char **)a2, -888200204, (volatile __int32 *)(*(_DWORD *)(this + 20) + 4 * i++), (int)off_2A5AAA4) )
-    ;                                                  // element array + u16 count at +26
-  *(_DWORD *)(this + 28) = **(_DWORD **)(a2 + 20);
-  *(_DWORD *)(a2 + 20) += 4;
-  v5 = *(_DWORD *)(a2 + 20);
-  v6 = (_DWORD *)(this + 32);
-  v8 = 10;
-  do {                                                 // exactly 10 dwords: +32..+68
-    if ( (unsigned int)(v5 + 4) > *(_DWORD *)(a2 + 24) ) sub_9F0990(a2);
-    *v6 = **(_DWORD **)(a2 + 20);
-    *(_DWORD *)(a2 + 20) += 4;
-    v5 = *(_DWORD *)(a2 + 20);
-    ++v6; --v8;
-  } while ( v8 );
-  return sub_9FC0B0((char *)a2, 1235051677, (volatile __int32 *)(this + 72), off_2A5AAB4);
-}
-```
 
 Every store is *from the stream into `this`* — there is no arithmetic, no comparison, no
 subtraction. This is deserialization of tuning data. It **cannot** be the hull HP.

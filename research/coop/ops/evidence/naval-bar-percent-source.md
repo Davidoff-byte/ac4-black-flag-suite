@@ -24,49 +24,8 @@ Purpose: reach the ship hull-health VALUE via the health-bar fill path, as an in
 
 ## 1. `sub_11A23A0` @ `0x11A23A0` — it CONSUMES a percentage, it does not compute one
 
-```c
-// 0x11A23A0  sub_11A23A0  size=230
-char __cdecl sub_11A23A0(int a1, unsigned int a2, _DWORD *a3, unsigned int *a4)
-{
-  int v4; // eax
-  ...
-  v4 = sub_193D8F0(a1);
-  if ( v4 )
-  {
-    v5 = (__int64)(*(float *)(v4 + 1376) * 100.0);
-    v6 = (__int64)(100.0 * *(float *)(v4 + 1372));
-  }
-  else
-  {
-    v5 = 33;
-    v6 = 66;
-  }
-  v7 = a2;
-  if ( a2 >= 0x64 )
-    v7 = 100;
-  if ( v7 > v5 )
-  {
-    if ( v7 > v6 )
-    {
-      *a3 = 2;
-      v9 = 100 * (v7 - v6) / (100 - v6);
-    }
-    else
-    {
-      *a3 = 1;
-      v9 = 100 * (v7 - v5) / (v6 - v5);
-    }
-    *a4 = v9;
-    return 1;
-  }
-  else
-  {
-    *a3 = 0;
-    *a4 = 100 * v7 / v5;
-    return 1;
-  }
-}
-```
+> *Decompiler listing (41 lines) left out: it is the game's code. Open these addresses in your own database: 0x011A23A0, 0x0193D8F0.*
+
 
 Reading:
 * `a1` = an object **id**, resolved by `sub_193D8F0(id)` to the settings/threshold object `T`
@@ -132,32 +91,8 @@ changes. `sub_1301580` then forwards it verbatim to `sub_11A23A0` and pushes the
 
 ## 3. Caller #2 — `sub_15888E0` @ `0x15888E0` (second, independent producer)
 
-```c
-// 0x15888E0  sub_15888E0  size=165
-char __thiscall sub_15888E0(_DWORD *this, int *a2)
-{
-  ...
-  v3 = (_DWORD *)*(this + 10);
-  if ( v3 && (v4 = sub_7EFA90(v3)) != 0 )
-  {
-    v5 = *(_DWORD *)(v4 + 2292);
-    if ( v5 )
-    {
-      v6 = sub_105B470(*(int ***)(v4 + 2292));
-      goto LABEL_7;
-    }
-  }
-  ...
-LABEL_7:
-  *a2 = sub_11E0C20(v6);
-  if ( v5 )
-    v7 = *(float *)(v5 + 812);
-  else
-    v7 = 0;
-  ...
-  return sub_11A23A0(v9, (__int64)(v7 * 100.0), a2 + 1, (unsigned int *)a2 + 2);
-}
-```
+> *Decompiler listing (24 lines) left out: it is the game's code. Open these addresses in your own database: 0x007EFA90, 0x0105B470, 0x011A23A0, 0x011E0C20, 0x015888E0.*
+
 
 Same field, reached without the widget cache: entity (`this+10` → `sub_7EFA90`) → `+0x8F4` (2292) →
 **float at `+0x32C` (812)** → ×100 → `sub_11A23A0`. This is an independent read of the same value,
@@ -186,26 +121,8 @@ Note this caller passes `v13` (the object id, not an entity) as the threshold ke
 
 ## 5. Caller #4 — `sub_1304BD0` @ `0x1304BD0` (integer pair variant, same UI)
 
-```c
-// 0x1304BD0  sub_1304BD0  size=157
-void __thiscall sub_1304BD0(int this)
-{
-  unsigned int v2; // eax
-  double v3; // st6
-  ...
-  v2 = *(_DWORD *)(this + 132);
-  v3 = (double)*(unsigned int *)(this + 136);
-  v4 = *(_DWORD **)(this + 40);
-  v6 = (__int64)((double)v2 / v3 * 100.0);
-  *(_DWORD *)(this + 120) = v6;
-  if ( v4 )
-    v5 = sub_7EFA90(v4);
-  else
-    v5 = 0;
-  if ( sub_11A23A0(v5, *(_DWORD *)(this + 120), &v7, (unsigned int *)&v6 + 1) )
-    sub_11DA8F0((const WCHAR **)this, (int)L"setCurrent", v7, SHIDWORD(v6));
-}
-```
+> *Decompiler listing (18 lines) left out: it is the game's code. Open these addresses in your own database: 0x007EFA90, 0x011A23A0, 0x011DA8F0, 0x01304BD0.*
+
 
 A **current/max × 100 on two integer fields of the widget itself** (`this+0x84` / `this+0x88`).
 The writer of the numerator and the writer of the denominator were resolved:

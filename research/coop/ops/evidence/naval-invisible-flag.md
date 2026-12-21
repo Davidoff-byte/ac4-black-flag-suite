@@ -20,42 +20,8 @@ close). Source tree: `C:\Users\Administrator\ac4-decomp\<VA>.c`, built from
 
 ## 1. The chain, re-read from the tree (confirms the prior note, `0x13CB520`)
 
-```c
-// 0x13CB520  sub_13CB520  size=140
-if ( a2 )
-{
-  v3 = *(_DWORD *)(a2 + 12);                     // debug context -> entity/world
-  if ( v3 )
-  {
-    v4 = *(_DWORD *)(v3 + 92);                   // entity + 0x5C
-    v5 = v4 ? *(int ***)(v4 + 2292) : nullptr;   // (entity+0x5C) + 0x8F4  -> handle
-    if ( v5 )
-    {
-      v6 = sub_105B470(v5);                      // ecx = handle ; deref
-      if ( v6 )
-      {
-        v7 = sub_FB3220(v6, 0);                  // handle -> object
-        if ( v7 )
-        {
-          v8 = *(_BYTE *)(v7 + 1356);            // byte at +0x54C
-          if ( a1 )
-          {
-            if ( a1 == 1 )
-              *(_BYTE *)(v7 + 1356) = v8 == 0;   // toggle
-          }
-          else if ( a3 )                         // a1 == 0 -> display the value
-          {
-            v9 = (_UNKNOWN **)&unk_25DEA64;
-            if ( v8 ) v9 = &off_25DEA60;
-            v10 = sub_A2A8D0((char *)off_26BA9B8, v9);
-            sub_407A00(a3, v10);
-          }
-        }
-      }
-    }
-  }
-}
-```
+> *Decompiler listing (34 lines) left out: it is the game's code. Open these addresses in your own database: 0x00407A00, 0x00A2A8D0, 0x00FB3220, 0x0105B470, 0x013CB520.*
+
 
 `sub_105B470` is the handle deref (unchanged from the prior note, re-read here):
 
@@ -76,26 +42,8 @@ without writing it, which is what a real state field looks like. It is not a one
 
 `sub_FB3220` returns the payload of a container of handles:
 
-```c
-// 0xFB3220  sub_FB3220  size=338   (a2 == 0 path)
-v3 = sub_79B5E0();
-sub_525590(a1, (int)v3, (int *)&v14);          // fill v14 = handle array
-v16 = v14 + 4 * HIWORD(v15);                   // stride 4 = array of pointers
-...
-while ( 1 )
-{
-  if ( !a2 || (...range test against sub_79B5E0()...) )   // a2 == 0 -> body always runs
-  {
-    v9  = (*(int (__thiscall **)(int))(*(_DWORD *)(*(_DWORD *)v4 + 12) + 12))(*(_DWORD *)v4 + 12);
-    v10 = *(_DWORD *)(v9 + 100);                // +0x64 of the entry's sub-object
-    if ( v10 )
-      if ( sub_F92210(*(void **)(v9 + 100)) )   // class-info range predicate
-        break;                                  // -> return v10
-  }
-  v4 += 4;
-  ...
-}
-```
+> *Decompiler listing (18 lines) left out: it is the game's code. Open these addresses in your own database: 0x00525590, 0x0079B5E0, 0x00F92210, 0x00FB3220.*
+
 
 `sub_F92210` is a **class-info range test**, not a vtable identity test:
 

@@ -15,7 +15,7 @@ publish = false
 # See docs/ARCHITECTURE.md and docs/DECISIONS.md D-013.
 #
 # `bf_assets` pulls in only `glam` (not Bevy), so building against it is cheap.
-bf_assets = { path = "C:/Users/Administrator/Documents/BF-RW/crates/bf_assets" }
+bf_assets = { path = "../../BF-RW/crates/bf_assets" }
 
 # Same glam major as bf_assets, so our vectors are its vectors.
 glam = "0.33"

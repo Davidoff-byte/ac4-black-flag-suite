@@ -22,31 +22,8 @@ names; class identity is only a vtable/descriptor address). The single missing f
 
 Hex-Rays body (trimmed to the relevant path; `a3` = entity, `a4` = the 0/1 flag):
 
-```c
-int __usercall sub_1038330(int a1@<ebx>, int a2@<edi>, int a3, char a4)
-{
-  if ( !a3 ) return 0;
-  sub_FA3AA0(&v15);
-  if ( a4 ) { (*(void (__thiscall **)(int, int **, int))(*(_DWORD *)a3 + 104))(a3, &v15, 1); }
-  else      { sub_79B5E0(&v15, 1); sub_525590(a3); }
+> *Decompiler listing (23 lines) left out: it is the game's code. Open these addresses in your own database: 0x00525590, 0x0079B5E0, 0x00FA3AA0, 0x0101A430, 0x01038330.*
 
-  v17 = &v15[HIWORD(v16)];
-  ...
-  while ( 1 )
-  {
-    if ( !a4 || ... )
-    {
-      v10 = (*(int (__thiscall **)(int))(*(_DWORD *)(*v5 + 12) + 12))(*v5 + 12);   // <-- THE CALL
-      v11 = *(_DWORD *)(v10 + 100);                                               // <-- +0x64
-      if ( v11 )
-        if ( (unsigned __int8)sub_101A430(*(_DWORD *)(v10 + 100)) ) break;
-    }
-    if ( ++v5 == v17 ) { v5 = v15; goto LABEL_13; }
-  }
-  ...
-  return v11;                                                                      // <-- RETURNS v11
-}
-```
 
 Facts pinned by this body:
 
@@ -258,43 +235,8 @@ getter `sub_1038330` calls with `a4 == 0`. So one of the 23 components *is* the 
 Decompiled slot-3 functions of the component vtables (these are **clone/copy factories**, not simple
 getters):
 
-```c
-// VA 0x10B5280  (slot 3 of vtable 0x02695708, component c[0])
-int __thiscall sub_10B5280(int this, int a2, int a3)
-{
-  v4 = sub_A38120(off_28BD6EC, a2);        // allocate a new object of class descriptor off_28BD6EC
-  sub_717D40(v4, a3);                      // construct
-  *(_DWORD *)(v4 + 12)  = *(_DWORD *)(this + 12);
-  *(float *)(v4 + 16)   = *(float *)(this + 16);
-  v5 = sub_18E79E0();
-  sub_A275A0(v5, v4 + 128, this + 128, a3);
-  sub_A2D870(v4 + 20,  this + 20,  0);
-  sub_A2D870(v4 + 24,  this + 24,  0);
-  sub_A2D870(v4 + 28,  this + 28,  0);
-  sub_A2D870(v4 + 32,  this + 32,  0);
-  sub_A275C0(off_28BD954, v4 + 132, this + 132, a3, 16, 4);
-  sub_A2B760(v4 + 36,  this + 36,  0);
-  sub_A27530(v4 + 40,  this + 40,  a3);
-  sub_A2D870(v4 + 100, this + 100, 0);     // <-- +0x64 IS COPIED
-  sub_A2D870(v4 + 104, this + 104, 0);
-  sub_A2D870(v4 + 108, this + 108, 0);
-  sub_A2D870(v4 + 112, this + 112, 0);
-  sub_A2D870(v4 + 116, this + 116, 0);
-  sub_A2D870(v4 + 120, this + 120, 0);
-  sub_A2D870(v4 + 124, this + 124, 0);
-  return v4;
-}
+> *Decompiler listing (35 lines) left out: it is the game's code. Open these addresses in your own database: 0x005D1660, 0x0070F560, 0x00717D40, 0x00A27530, 0x00A275A0, 0x00A275C0, 0x00A2B760, 0x00A2D870, 0x00A38120, 0x010B5280, 0x018E79E0, 0x01E66A40.*
 
-// VA 0x70F560  (slot 3 of vtable 0x01E66A40, component c[1])
-int __thiscall sub_70F560(_DWORD *this, int a2, int a3)
-{
-  v4 = sub_A38120(off_279EB98, a2);        // allocate a new object of class descriptor off_279EB98
-  sub_5D1660(v4, a3);
-  sub_A27530(v4 + 16, this + 4, a3);
-  *(_DWORD *)(v4 + 288) = *(this + 72);
-  return v4;
-}
-```
 
 `+0x64` question (dispatch step 4), answered: **yes** — `sub_A2D870(v4 + 100, this + 100, 0)`
 (100 = 0x64) copies the source's `+0x64` into the clone, so the non-null test in `sub_1038330` sees

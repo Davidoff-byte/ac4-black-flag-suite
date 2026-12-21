@@ -193,29 +193,8 @@ The vtable family the mod identifies (`0x26A2700`/`0x26A2770`) does hold it: `ge
 
 ### 2.2 What `sub_7FA170` does (`0x7FA170`, size `0x94`)
 
-```c
-_DWORD *__cdecl sub_7FA170(_DWORD *a1)          /* a1 = &field, e.g. this+0x3C */
-{
-  result = a1;  v2 = *a1;
-  if ( *a1 )
-  {
-    v6 = sub_80AC30(v2);                        /* size of the wrapper */
-    sub_AC1050(v5, 0); sub_AC10A0(v5, 0);
-    v3 = *(_DWORD *)(v2 + 8);
-    if ( v3 )
-    {
-      v4 = sub_80AC30(*(_DWORD *)(v2 + 8));
-      (*(...)(**(_DWORD **)dword_2AC40F0 + 20))(*(_DWORD *)dword_2AC40F0, v3, v4);  /* FREE the +8 child */
-    }
-    *(_DWORD *)(v2 + 8) = 0;
-    sub_AC1FA0(v2 + 4);                         /* release the handle at v2+4 */
-    (*(...)(**(_DWORD **)dword_2AC40F0 + 20))(*(_DWORD *)dword_2AC40F0, v2, v6);   /* FREE the wrapper */
-    *a1 = 0;
-    return a1;
-  }
-  return result;
-}
-```
+> *Decompiler listing (21 lines) left out: it is the game's code. Open these addresses in your own database: 0x007FA170, 0x0080AC30, 0x00AC1050, 0x00AC10A0, 0x00AC1FA0.*
+
 
 `(…+ 20)` is offset `0x14` of the global allocator's vtable (`dword_2AC40F0`), the same slot
 `sub_4061F0` uses for allocation at `+4`/`+8` - it is the **free**.

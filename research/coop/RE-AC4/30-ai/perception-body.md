@@ -196,27 +196,8 @@ comment the cell says so rather than inventing an address.
 
 Decompiled body of `sub_153D710` (verbatim, comments added on the offsets):
 
-```c
-BOOL __thiscall sub_153D710(_DWORD *this)
-{
-  result = true;
-  if ( !*(this + 95) )                                  // +0x17C : "skip test" flag
-  {
-    if ( ((*(int *)(*(this + 5) + 8) >> 31) & *(_DWORD *)*(this + 5)) != 0   // handle pair
-                                                                             //  +0x14 ptr, +0x18 mask
-      && ((v1 = *(_DWORD *)((masked_ptr + 0x5C)) == 0 ? (v2 = 0) : (v2 = *(_DWORD *)(v1 + 2268))),  // +0x8DC table
-          v2) )
-    {
-      v3 = (*(_DWORD *)(masked_ptr + 0x9C) & 7) == 1     // +0x9C low 3 bits = kind tag
-         ? *(_DWORD *)(v2 + 940)                         // table +0x3AC
-         : *(_DWORD *)(v2 + 944);                        // table +0x3B0
-    }
-    else v3 = 0;
-    if ( *(this + 38) < v3 ) return false;               // +0x98 vs threshold, unsigned
-  }
-  return result;
-}
-```
+> *Decompiler listing (19 lines) left out: it is the game's code. Open these addresses in your own database: 0x0153D710.*
+
 
 Note the compare is an **integer** compare (`jb`), not a float compare: whatever `+0x3AC/+0x3B0`
 and `+0x98` are, they are integers (ticks, counts, indices or raw distances), which excludes most

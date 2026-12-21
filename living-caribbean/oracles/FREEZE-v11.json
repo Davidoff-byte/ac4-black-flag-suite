@@ -1,0 +1,58 @@
+{
+  "manifest": "FREEZE-v11",
+  "version": "v11",
+  "project": "ac4-living-caribbean",
+  "phase": 6,
+  "frozen_utc": "2026-12-21T19:27:30Z",
+  "note": "N1-v1 card for CORE-V5 step 1 (native pause page + LB read) on the D:\\AC4-ALC test install. v1-v10 untouched. Never edit after results; publish v12 instead. Timestamp corrected 19:32Z before any run (local time had been written as UTC).",
+  "files": [
+    {
+      "role": "card",
+      "file": "oracles/N1-native-menu-lb-v1.md",
+      "sha256": "afc57790fc56d33022b4e8046e0b58c8cdf411bb97d1414691ac905db01445a2",
+      "bytes": 4904
+    },
+    {
+      "role": "checker",
+      "file": "work/phase6/tools/check_n1.py",
+      "sha256": "bb33152657ee8f36da3c621111e97ce3e8fff0cd48908e519dec8128cb30c7fa",
+      "bytes": 5899
+    },
+    {
+      "role": "build",
+      "file": "work/phase2/build-cache/AC4LivingCaribbean-CORE-V5-N1-5e94521b.asi",
+      "sha256": "5e94521be6d9cdb135a9ca3ae6d0ebbee2532f3d7ab32cd1771736a3fc3d0ddf",
+      "bytes": 734720
+    },
+    {
+      "role": "forge",
+      "file": "work/phase6/ui/out-solo/Mods/LivingCaribbeanUI/DataPC_LivingCaribbeanUI.forge",
+      "sha256": "3de933aff223bbbcae981e7493e8363255862168457cec3d7b067fccb7898cf4",
+      "bytes": 2457600
+    },
+    {
+      "role": "forge",
+      "file": "work/phase6/ui/out-mapcreator/Mods/LivingCaribbeanUI/DataPC_LivingCaribbeanUI.forge",
+      "sha256": "a0dab41a9dae1f19a4a77dc1679baef7995d136fc19f7e99758d28f8c74401fe",
+      "bytes": 2457600
+    },
+    {
+      "role": "tool",
+      "file": "work/phase6/ui/build_ui.py",
+      "sha256": "9cae5e1fd4af32ff1d904f22b759313b9b83c627fc05832a91a58757410c5e36",
+      "bytes": 7490
+    },
+    {
+      "role": "tool",
+      "file": "work/phase6/ui/MenuPausePastOptions.as",
+      "sha256": "c6231d618f440c05ce38bac69afcf9787de6f004fd1ecf2d59e466296453db03",
+      "bytes": 2867
+    },
+    {
+      "role": "tool",
+      "file": "work/phase6/tools/make_alc_install.ps1",
+      "sha256": "1622ee938f14fd7c37244e7d2527a52ac83413d7038e39b8a9dd85f6347b719d",
+      "bytes": 3100
+    }
+  ]
+}

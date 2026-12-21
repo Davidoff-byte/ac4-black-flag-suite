@@ -22,27 +22,8 @@ no ASLR rebase applied to any VA below). Decompiler output is from the cached tr
 The **size field in the same record is `117`** (the dispatch believed `464`). The decompiled body is
 117 bytes and takes **two** arguments, neither of which is a class, a transform, a world or a faction:
 
-```c
-// 0x527BA0   sub_527BA0   size=117
-int __thiscall sub_527BA0(void *this, _DWORD *a2)
-{
-  sub_A2D5A0(0, 1);
-  v3 = (_DWORD *)(*(int (__thiscall **)(void *, _DWORD, _DWORD))(*(_DWORD *)this + 12))(this, 0, 0);
-  sub_A2F320();
-  *a2 = v3;
-  v4 = v3[21];
-  v3[20] |= 4u;
-  v3[20] |= 8u;
-  v3[20] |= (unsigned int)&loc_800000;
-  v3[21] = v4;
-  v5 = v3[23];
-  if ( v5 )
-    v6 = *(float *)(v5 + 1832);
-  else
-    v6 = 1.0;
-  return sub_522610((int)v3, 0, COERCE_INT(v6 * v6));
-}
-```
+> *Decompiler listing (19 lines) left out: it is the game's code. Open these addresses in your own database: 0x00522610, 0x00527BA0, 0x00800000, 0x00A2D5A0, 0x00A2F320.*
+
 
 What it actually does: calls **`vtable[3]`** of `this` with `(0, 0)`, writes the result to `*a2`, sets
 flag bits `4 | 8 | 0x800000` in `v3[20]`, and calls `0x522610(v3, 0, <scalar²>)` where the scalar comes

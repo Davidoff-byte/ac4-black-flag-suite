@@ -51,35 +51,8 @@ Wait — see §2 for the exact stores; the two trailing bytes are at `+192`/`+19
 De-duplicates first (scan for the same entity, return if present), then grows the array and
 appends one 0xD0 entry:
 
-```c
-// 0x109B500
-    v9 = v25;
-    v10 = *(_DWORD *)(v25 + 1004) & 0x3FFF;          // capacity = mgr+0x3EC & 0x3FFF
-    if ( (unsigned int)*(unsigned __int16 *)(v25 + 1006) + 1 > v10 )
-    {
-      if ( v10 >= 0x18 )
-        v11 = (*(_DWORD *)(v25 + 1004) & 0x3FFFu) / 3 + (*(_DWORD *)(v25 + 1004) & 0x3FFF);
-      else
-        v11 = v10 + 4;
-      sub_106A020(v25 + 1000, v11, dword_4DD5EE0);   // grow: (ptrField, newCap, allocator)
-    }
-    v12 = *(_DWORD *)(v9 + 1000);
-    v13 = *(unsigned __int16 *)(v9 + 1006) + 1;
-    *(_WORD *)(v9 + 1006) = v13;
-    v13 *= 208;
-    v14 = v13 + v12 - 208;                           // &data[count]
-    if ( v13 + v12 != 208 )
-    {
-      *(_DWORD *)v14 = v21;                          // handle ref 1
-      _InterlockedExchangeAdd((volatile signed __int32 *)(v21 + 4), 1u);
-      *(_DWORD *)(v14 + 4) = v22;                    // handle ref 2
-      _InterlockedExchangeAdd((volatile signed __int32 *)(v22 + 4), 1u);
-      *(_DWORD *)(v14 + 8) = v23;                    // dword copied from temp
-      sub_1045840((_OWORD *)(v14 + 16), (int)v24);   // 0xC0-byte block at +0x10
-      *(_BYTE *)(v14 + 192) = v24[176];
-      *(_BYTE *)(v14 + 193) = v24[177];
-    }
-```
+> *Decompiler listing (27 lines) left out: it is the game's code. Open these addresses in your own database: 0x01045840, 0x0106A020, 0x0109B500.*
+
 
 So capacity lives at `mgr+0x3EC` (low 14 bits), pointer at `+0x3E8`, count at `+0x3EE` —
 the same three-word container used elsewhere in the tree (compare `sub_1347390`'s
@@ -87,79 +60,14 @@ the same three-word container used elsewhere in the tree (compare `sub_1347390`'
 
 ## 3. Removal — `sub_107D1D0` (0x107D1D0)  ← **the despawn path**
 
-```c
-// 0x107D1D0
-unsigned int __thiscall sub_107D1D0(int this, int a2)   // a2 = entity pointer
-{
-  if ( a2 )
-    v3 = *(int **)(a2 + 200);
-  else
-    v3 = &dword_4DD5F8C;
-  v11 = v3;
-  _InterlockedExchangeAdd(v3 + 1, 1u);
-  sub_18E1D70(&v11);
-  v4 = (int)v11;
-  if ( !_InterlockedDecrement(v11 + 1) && (*(_DWORD *)(v4 + 8) & 0xFFFFFF) == 0 )
-    sub_A094D0(byte_4DD5FA0, v4);
+> *Decompiler listing (46 lines) left out: it is the game's code. Open these addresses in your own database: 0x00A094D0, 0x00FFFFFF, 0x01066950, 0x010688C0, 0x0107D1D0, 0x01285DF0, 0x018E1D70.*
 
-  result = *(unsigned __int16 *)(this + 1006);
-  v6 = 0;
-  if ( *(_WORD *)(this + 1006) )
-  {
-    for ( i = *(_DWORD *)(this + 1000); ; i += 208 )
-    {
-      v8 = (*(int *)(*(_DWORD *)i + 8) >> 31) & **(_DWORD **)i;
-      if ( v8 == a2 )
-        break;                                        // found index v6
-      result = *(unsigned __int16 *)(this + 1006);
-      if ( ++v6 >= result )
-        return result;                                // not in list: no-op
-    }
-    v9 = *(unsigned __int16 *)(this + 1006);
-    if ( v6 + 1 != v9 )
-      sub_1066950(*(_DWORD *)(this + 1000) + 208 * v6, 208 * v9 + *(_DWORD *)(this + 1000) - 208);
-    sub_1285DF0(208 * v9 + *(_DWORD *)(this + 1000) - 208);   // destroy last slot
-    --*(_WORD *)(this + 1006);                                // count--
-
-    v10 = *(_DWORD **)(this + 5748);                          // player-ship handle at +0x1674
-    result = (int)v10[2] >> 31;
-    if ( (result & *v10) == v8 )
-    {
-      sub_10688C0(result, this);
-      result = *(_DWORD *)(this + 5748);
-      if ( !_InterlockedDecrement((volatile signed __int32 *)(result + 4)) && (*(_DWORD *)(result + 8) & 0xFFFFFF) == 0 )
-        result = sub_A094D0(byte_4DD5FA0, result);
-      *(_DWORD *)(this + 5748) = &dword_4DD5F8C;              // clear player-ship slot
-    }
-  }
-  return result;
-}
-```
 
 And the copy it uses, `sub_1066950` (0x1066950) — a **refcounted entry assignment** `src → dst`,
 0xD0 bytes, releasing whatever the destination held before:
 
-```c
-// 0x1066950
-int __thiscall sub_1066950(int this, int a2)          // this = dst entry, a2 = src entry
-{
-  v2 = *(_DWORD *)a2;
-  _InterlockedExchangeAdd((volatile signed __int32 *)(*(_DWORD *)a2 + 4), 1u);
-  v4 = _InterlockedExchange((volatile __int32 *)this, v2);
-  if ( !_InterlockedDecrement((volatile signed __int32 *)(v4 + 4)) && (*(_DWORD *)(v4 + 8) & 0xFFFFFF) == 0 )
-    sub_A094D0(byte_4DD5FA0, v4);
-  v5 = *(_DWORD *)(a2 + 4);
-  _InterlockedExchangeAdd((volatile signed __int32 *)(v5 + 4), 1u);
-  v6 = _InterlockedExchange((volatile __int32 *)(this + 4), v5);
-  if ( !_InterlockedDecrement((volatile signed __int32 *)(v6 + 4)) && (*(_DWORD *)(v6 + 8) & 0xFFFFFF) == 0 )
-    sub_A094D0(byte_4DD5FA0, v6);
-  *(_DWORD *)(this + 8) = *(_DWORD *)(a2 + 8);
-  sub_105ECA0((void *)(this + 16), a2 + 16);
-  *(_BYTE *)(this + 192) = *(_BYTE *)(a2 + 192);
-  *(_BYTE *)(this + 193) = *(_BYTE *)(a2 + 193);
-  return this;
-}
-```
+> *Decompiler listing (19 lines) left out: it is the game's code. Open these addresses in your own database: 0x00A094D0, 0x00FFFFFF, 0x0105ECA0, 0x01066950.*
+
 
 **So the removal is swap-and-pop, not shift-down**: the *last* entry is copied into the hole
 and the (now duplicate) last slot is destroyed. Consequences, all direct from the code above:
@@ -184,36 +92,8 @@ and the (now duplicate) last slot is destroyed. Consequences, all direct from th
 
 ### The caller: `sub_12353B0` (0x12353B0) — the ship teardown entry point
 
-```c
-// 0x12353B0
-int __thiscall sub_12353B0(int *this)
-{
-  v2 = *(this + 3);                                  // this + 0x0C  -> ship object
-  sub_107D1D0(*(_DWORD *)(v2 + 1392), *(_DWORD *)(v2 + 164));   // mgr = *(v2+0x570), entity = *(v2+0xA4)
-  v3 = *(unsigned __int16 **)(*(this + 3) + 32);
-  v25 = v3;
-  if ( sub_6F5F70(*(_DWORD *)(v2 + 164)) )
-  {
-    v10 = dword_4E04A20;
-    v4 = sub_6F5F70(*(_DWORD *)(v2 + 164));
-    sub_506F30(v3, v2, v4, v10);                     // score / kill credit
-  }
-  ...  /* five sub_52BEE0(v5, this, id, ctx) "report to system if registered" blocks */
-  if ( *(_BYTE *)(v2 + 920) || *(_BYTE *)(v2 + 921) )
-  {
-    ... /* two more sub_52BEE0 reports */
-    v6 = *(_DWORD *)(*(_DWORD *)(*(_DWORD *)(v2 + 164) + 92) + 96);
-    v7 = *(_DWORD *)(v2 + 1896);
-    _InterlockedExchangeAdd((volatile signed __int32 *)(v7 + 4), 1u);
-    sub_691690(v6, v7, (_DWORD *)1, 0);
-    v8 = *(_DWORD *)(v2 + 1900);
-    _InterlockedExchangeAdd((volatile signed __int32 *)(v8 + 4), 1u);
-    sub_691690(v6, v8, (_DWORD *)1, 0);
-    *(_BYTE *)(*(_DWORD *)(v2 + 1392) + 1044) = 0;   // mgr+0x414 flag cleared
-  }
-  return sub_A014A0((void *)v2, dword_2ABE910, 0);
-}
-```
+> *Decompiler listing (28 lines) left out: it is the game's code. Open these addresses in your own database: 0x00506F30, 0x0052BEE0, 0x00691690, 0x006F5F70, 0x00A014A0, 0x0107D1D0, 0x012353B0.*
+
 
 Reading, in order: `this` is a small command/observer record whose `this+0x0C` is the ship
 object `v2`; the ship's naval-manager pointer is `v2+0x570` and its entity is `v2+0xA4`.

@@ -19,25 +19,8 @@ Continues `player-spawn-diff.md` and `spawned-body-animation.md`. Rule 11 was ru
 
 ### 1.1 `0x45ABB0` (M2) — full body
 
-```c
-_DWORD *__thiscall sub_45ABB0(int this, __int32 *a2)
-{
-  __int32 v3; // eax
-  _DWORD *result; // eax
+> *Decompiler listing (17 lines) left out: it is the game's code. Open these addresses in your own database: 0x0042EAB0, 0x0045A830, 0x0045ABB0, 0x00A0C160, 0x00FFFFF9.*
 
-  if ( (*(_DWORD *)(this + 40) & 0x4000) == 0 )
-    sub_42EAB0(*(_DWORD *)(this + 36), *(_DWORD *)(this + 36) + 4 * *(unsigned __int16 *)(this + 42));
-  *(_WORD *)(this + 42) = 0;
-  v3 = *a2;                                                        // the model object pointer
-  _InterlockedExchangeAdd((volatile signed __int32 *)(*a2 + 8), 1u); // refcount++ at model+0x08
-  result = (_DWORD *)_InterlockedExchange((volatile __int32 *)(this + 32), v3); // STORE at this+0x20
-  if ( (((unsigned int)&loc_FFFFF9 + 6) & _InterlockedDecrement(result + 2)) == 0 )
-    result = (_DWORD *)sub_A0C160(byte_4DD5FA0, result);           // release the OLD model
-  if ( (*(_BYTE *)(this + 821) & 4) == 0 )
-    return sub_45A830(this);                                       // and rebuild the rig itself
-  return result;
-}
-```
 
 **(1) The second argument.** `a2` is a **`__int32*` — a pointer to the caller's model-pointer variable**
 (`v3 = *a2`). It is not the model itself; it is `&modelPtr`.
@@ -57,24 +40,8 @@ not need a separate M3 unless the component was already marked built.
 
 ### 1.2 `0x45A830` reads the model from `+0x20`, not `+0x8`
 
-```c
-  result = *(_DWORD **)(this + 32);                       /*0x45a954*/   // model := component+0x20
-  if ( ((*(_DWORD *)(*((_DWORD *)NtCurrentTeb()->ThreadLocalStoragePointer + TlsIndex) + 60)
-        | ((int)result[2] >> 31)) & *result) != 0 )        /*0x45a96e*/   // "model valid" test
-  {
-    v6 = *(_DWORD *)(this + 8);                            /*0x45a974*/   // <-- DIFFERENT object
-    *(_BYTE *)(this + 821) &= 0x9Fu;
-    *(_DWORD *)(this + 292) = v6;                          /*0x45a97e*/   // +0x124 = v6
-    *(float *)(this + 300) = *(float *)(v6 + 112);         /*0x45a989*/   // +0x12C = *(v6+0x70)
-    ...
-    *(_DWORD *)(this + 296) = sub_457490(this);            /*0x45a9b0*/   // +0x128 hierarchy
-    sub_44FEB0(this);                                      /*0x45a9b6*/   // allocates +0x134..+0x144
-    ...
-    v8 = *(_DWORD *)(v6 + 176);                            /*0x45aa19*/   // v6+0xB0
-    if ( v8 )
-      *(_DWORD *)(v8 + 228) = *(_DWORD *)(this + 312);     /*0x45aa29*/   // (v6+0xB0)+0xE4 = component+0x138
-  }
-```
+> *Decompiler listing (16 lines) left out: it is the game's code. Open these addresses in your own database: 0x0044FEB0, 0x00457490, 0x0045A954, 0x0045A96E, 0x0045A974, 0x0045A97E, 0x0045A989, 0x0045A9B0, 0x0045A9B6, 0x0045AA19, 0x0045AA29.*
+
 
 The validity test reads **`*model`** and **`model[2]`** (the refcount dword at `+0x08`) — a
 loaded-resource check, exactly the same shape as the one `0x528300` uses before deciding whether to
@@ -224,26 +191,8 @@ pointer/refcount copy of the source's component.
 
 ### 2.3 `0x441FE0` — the skeleton copy constructor (descriptor `off_274787C`)
 
-```c
-int __thiscall sub_441FE0(int this, int a2, int a3)      // this = SOURCE component, a2 = reuse
-{
-  v4 = sub_A38120((int)off_274787C[0], a2);              // allocate a NEW component
-  sub_717D40(v4, a3);                                    // companion / anim sub-object
-  sub_A2D870(v4 + 32, this + 32, 0);                     // +0x20  <-- THE MODEL, copied
-  sub_616640(*(unsigned __int16 *)(this + 42), dword_4DD5EE0);
-  sub_A2D9B0(*(_DWORD *)(v4 + 36), *(_DWORD *)(this + 36), *(unsigned __int16 *)(this + 42), 0); // +0x24 array
-  sub_A2D870(v4 + 44, this + 44, 0);                     // +0x2C
-  *(_DWORD *)(v4 + 48) = *(_DWORD *)(this + 48);         // +0x30
-  *(float *)(v4 + 52) = *(float *)(this + 52);           // +0x34
-  sub_A2D870(v4 + 64, this + 64, 0);                     // +0x40
-  v5 = sub_64A310();
-  sub_A275A0(v5, v4 + 120, this + 120, a3);              // +0x78 nested component vector
-  ...
-  sub_A2B760(v4 + 84, this + 84, 0);                     // +0x54
-  *(_BYTE *)(v4 + 138) = *(_BYTE *)(this + 138);         // +0x8A
-  return v4;
-}
-```
+> *Decompiler listing (18 lines) left out: it is the game's code. Open these addresses in your own database: 0x00441FE0, 0x00616640, 0x0064A310, 0x00717D40, 0x00A275A0, 0x00A2B760, 0x00A2D870, 0x00A2D9B0, 0x00A38120.*
+
 
 **Copied:** `+0x20` (model), `+0x24` array / `+0x2A` count, `+0x2C`, `+0x30`, `+0x34`, `+0x40`, `+0x54`,
 `+0x78` vector, `+0x8A`.

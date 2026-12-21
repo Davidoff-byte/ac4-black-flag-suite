@@ -229,27 +229,8 @@ this number** — it is UNPROVEN #3.
 
 `ac4-decomp\18317F0.c` (excerpt, the pad path):
 
-```c
-  v14 = *(_DWORD **)(*(_DWORD *)(v2 + 2040) + 4);      // the pad manager object
-  LOBYTE(a2) = 0;
-  sub_744CF0(v14, &a2);                                // -> pad id in a2 (0 if it failed)
-  v18 = (int *)dword_2AC08B0;
-  v5 = sub_79BEC0(a2);                                 // id -> pad NAME/key
-  v17 = sub_79E120((int)v18, v5, v6);                  // look the pad record up
-  if ( !v17 )
-  {
-    v15 = (char *)sub_79BEC0(a2);
-    ...
-    sub_407A00(&v19, "local");
-    v17 = sub_7A2840((int)v18, v15, v16, (char *)1, &v19);   // CREATE a pad record "local"
-    ...
-  }
-  ...
-  v12 = a2;
-  *(this + 63) = (unsigned __int8)a2;                  // the behaviour stores its pad id at +63
-  sub_1B06CE0(v2, this + 76, v12);
-  return sub_734500(v14, *(this + 2), (unsigned __int8)a2);
-```
+> *Decompiler listing (19 lines) left out: it is the game's code. Open these addresses in your own database: 0x00407A00, 0x00734500, 0x00744CF0, 0x0079BEC0, 0x0079E120, 0x007A2840, 0x01B06CE0.*
+
 
 This answers "how a pad id maps to a player":
 1. the pad id is chosen by `GetUnusedPadID` at registration time,
@@ -284,24 +265,8 @@ the pad id — see 2.5.
 
 ### 2.5 `sub_A065D0` @ 0xA065D0 — the device scan / "which pad is connected"
 
-```c
-  v2 = *(_DWORD *)(this + 1904);                        // scan cursor
-  if ( v2 >= *(_DWORD *)(this + 1908) ) { ... }          // count exhausted -> fall back
-  v3 = 560 * v2;
-  while ( XInputGetState(*(_DWORD *)(v3 + *(_DWORD *)(this + 1896) + 532), &pState) )
-  {
-    ++v2;  v3 += 560;
-    if ( v2 >= *(_DWORD *)(this + 1908) ) goto LABEL_5;
-  }
-  if ( v2 < *(unsigned __int16 *)(this + 1902) )
-  {
-    v8 = *(_DWORD *)(this + 1896);
-    *(_DWORD *)(this + 1892) = v2;                       // "current pad" index
-    v9 = *(_DWORD *)(560 * v2 + v8 + 4);                 // descriptor type
-    if ( v9 != 3 && v9 != 4 ) { v10 = 0; goto LABEL_23; }
-LABEL_22:
-    v10 = 1;
-```
+> *Decompiler listing (16 lines) left out: it is the game's code. Open these addresses in your own database: .*
+
 
 Facts:
 - Devices are a **fixed array of 560-byte descriptors** at `*(this+1896)`; count at `+1908`,

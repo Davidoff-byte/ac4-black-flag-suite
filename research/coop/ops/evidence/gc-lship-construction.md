@@ -204,25 +204,8 @@ independently owned.
 
 ## 3. What `sub_1220B60` (setter's refresh) actually needs `[tree]`
 
-```
-1220B60  void __thiscall sub_1220B60(int this)
-         {
-           if ( *(_BYTE *)(this + 920) )                       // <-- gate: +0x398
-           {
-             v2 = *(_DWORD *)(this + 1400);                    // <-- +0x578 threshold source
-             v3 = *(float *)(this + 180);                      // +0xB4 max
-             v4 = *(float *)(this + 208);                      // +0xD0 current
-             v5 = *(_DWORD *)(this + 216);                     // +0xD8 tier
-             v6 = *(float *)(v2 + 1376) * v3;                  // threshold A * max
-             if ( v6 < v4 ) { v6 = *(float *)(v2 + 1372) * v3; // threshold B * max
-                              if ( v6 < v4 ) { v6 = -1.0; *(_DWORD *)(this + 216) = 0; }
-                              else *(_DWORD *)(this + 216) = 1; }
-             else *(_DWORD *)(this + 216) = 2;
-             *(float *)(this + 212) = v6;
-             if ( v5 != 3 && *(_DWORD *)(this + 216) > v5 ) { ... damage-tier event ... }
-           }
-         }
-```
+> *Decompiler listing (17 lines) left out: it is the game's code. Open these addresses in your own database: 0x01220B60.*
+
 
 Requirements, in order:
 1. `+0x398 != 0`, otherwise the body is a no-op — **no deref of `+0x578` happens**, so a ctor-fresh
@@ -236,30 +219,8 @@ A ctor-initialised `GcLShip` therefore satisfies `sub_1220B60` **only while `+0x
 
 ## 4. The bind routine `sub_1234CE0` — where the pointers come from `[tree]`
 
-```
-1234CE0  v2 = sub_128C9B0();
-         ...
-         v3 = *(this + 3);                       // this = wrapper; the GcLShip is at wrapper+0xC
-         result = *(_DWORD **)(v3 + 164);        // <-- ENTITY at +0xA4
-         v5 = result[23];                        // entity+0x5C
-         v6 = v5 ? *(_DWORD *)(v5 + 2292) : 0;
-         *(_DWORD *)(v3 + 1392) = v6;            // +0x570 = entity->[0x5C]->[0x8F4]  (HUD/health component)
-         if ( v6 )
-         {
-           *(_DWORD *)(v3 + 1396) = sub_12A8BE0(result[23]);
-           v7 = sub_193D8F0(*(_DWORD *)(*(_DWORD *)(v3 + 164) + 92));
-           *(_DWORD *)(v3 + 1400) = v7;          // +0x578 = sub_193D8F0(entity+0x5C)  (THRESHOLD SOURCE)
-           v9 = sub_1B4F950(*(_DWORD *)(v8 + 92));
-           *(_DWORD *)(v3 + 1404) = v9;
-           *(_DWORD *)(v3 + 1408) = ...;
-           ...
-           *(_DWORD *)(v3 + 96)  = sub_5200C0(v3 + 164, sub_10A9E80());
-           if ( *(_BYTE *)(v3 + 920) || *(_BYTE *)(v3 + 921) )
-               sub_1066510(*(_DWORD *)(v3 + 1392), 1);
-           ...
-           sub_1211760(v3);
-         }
-```
+> *Decompiler listing (22 lines) left out: it is the game's code. Open these addresses in your own database: 0x005200C0, 0x01066510, 0x010A9E80, 0x01211760, 0x0128C9B0, 0x012A8BE0, 0x0193D8F0, 0x01B4F950.*
+
 
 This is the missing link: **`+0x570`, `+0x578`, `+0x584`, `+0x580` are derived from the entity at
 `+0xA4`**, not from the GcLShip itself. `sub_193D8F0(entity+0x5C)` is the same function the setter's
@@ -269,50 +230,8 @@ lazy-init falls back to (see §5), which corroborates it as the health/threshold
 
 ## 5. The setter `sub_1225A10` — why the clone faults and what it needs `[tree]`
 
-```
-1225A10  void __thiscall sub_1225A10(int this, float a2)
-         {
-           v4 = *(float *)(this + 208);                       // +0xD0
-           if ( a2 == v4 ) return;
-           if ( v4 > a2 ) { if ( (*(_BYTE *)(this + 352) & 1) != 0 ) return; ... }
-           if ( (*(_BYTE *)(this + 352) & 8) != 0 && v2 < 1.0 ) { v2 = 1.0; a2 = 1.0; }   // clamp
-           ...
-           v5 = (*(int *)(*(_DWORD *)(this + 1488) + 8) >> 31) & **(_DWORD **)(this + 1488);  // +0x5D0
-           ...
-           if ( !*(_DWORD *)(this + 1092) )                   // <-- LAZY INIT OF +0x444
-           {
-             v9 = (*(int (__thiscall **)(int))(*(_DWORD *)this + 144))(this);   // vtable slot 0x90
-             *(_DWORD *)(this + 1092) = sub_163FD20(v9);
-           }
-           v10 = *(_DWORD *)(this + 1092);
-           if ( *(_BYTE *)(this + 920) ) v11 = 0;
-           else {
-             v12 = *(double (__thiscall **)(_DWORD))(*(_DWORD *)this + 440);
-             v24 = *(float *)(v10 + 88);                     // <-- +0x58 of the +0x444 object
-             v13 = v12(this);
-             v24 = v13 * v24;
-             v11 = v24;
-           }
-           ...
-           v15 = (v14 > 0.0) ? dword_4DEAD5C : dword_4DEADE0;
-           sub_A014A0((void *)this, v15, 0);                 // EVENT
-           LABEL_45:
-           *(float *)(this + 208) = a2;                       // commit health
-           sub_1220B60(this);                                 // refresh (§3)
-           v16 = *(_DWORD *)(this + 1392);
-           if ( v16 && *(_BYTE *)(this + 920) )               // HUD publish, double-guarded
-           {
-             v17 = a2 / *(float *)(this + 180);               // / max
-             ... clamp to [0,1] ...
-             *(float *)(v16 + 812) = v17;                     // +0x32C HUD fraction
-           }
-           ...
-           *(_DWORD *)(v19 + 12) = 6;
-           *(float *)(v19 + 216) = *(float *)(this + 208) / *(float *)(this + 180);
-           ...
-           *(float *)(this + 1312) = *(float *)(this + 208);
-         }
-```
+> *Decompiler listing (42 lines) left out: it is the game's code. Open these addresses in your own database: 0x00A014A0, 0x01220B60, 0x01225A10, 0x0163FD20.*
+
 
 Two facts that decide the question:
 

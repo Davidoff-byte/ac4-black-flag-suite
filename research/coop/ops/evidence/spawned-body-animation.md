@@ -164,24 +164,8 @@ The descriptor occurs **once in the whole image** (`find_bytes "20 94 74 02"`, l
 `xrefs_to 0x441FE0` = **1 data xref, `0x1E41E64`** = `0x1E41E58 + 0xC` = **SkeletonComponent vtable
 slot 3 = CLONE**. `sub_441FE0` is the copy constructor and confirms the anchor:
 
-```c
-int __thiscall sub_441FE0(int this, int a2, int a3)
-{
-  v4 = sub_A38120((int)off_274787C[0], a2);        // generic construct, descriptor 0x02749420
-  sub_717D40(v4, a3);
-  sub_A2D870(v4 + 32, this + 32, 0);               // +0x20
-  sub_A2D9B0(*(_DWORD *)(v4 + 36), *(_DWORD *)(this + 36), *(_WORD *)(this + 42), 0);
-  sub_A2D870(v4 + 44, this + 44, 0);               // +0x2C
-  *(_DWORD *)(v4 + 48)  = *(_DWORD *)(this + 48);
-  *(float *)(v4 + 52)   = *(float *)(this + 52);
-  sub_A2D870(v4 + 64, this + 64, 0);               // +0x40
-  v5 = sub_64A310();
-  sub_A275A0(v5, v4 + 120, this + 120, a3);        // +0x78 handle copy (through DuplicationManager)
-  …  *(_WORD *)(v4 + 136) = … bit 0x1000 …        // +0x88 flag
-  sub_A2B760(v4 + 84, this + 84, 0);  *(_BYTE *)(v4 + 138) = *(_BYTE *)(this + 138);
-  return v4;
-}
-```
+> *Decompiler listing (16 lines) left out: it is the game's code. Open these addresses in your own database: 0x00441FE0, 0x0064A310, 0x00717D40, 0x00A275A0, 0x00A2B760, 0x00A2D870, 0x00A2D9B0, 0x00A38120, 0x02749420.*
+
 
 `xrefs_to 0x453740` = **1 data xref, `0x1E41F08`** = `0x1E41E58 + 0xB0` = **SkeletonComponent vtable
 slot 44 = per-frame update**. That is the driver, and it is a self-contained virtual:

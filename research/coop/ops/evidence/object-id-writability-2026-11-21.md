@@ -34,28 +34,8 @@ body or instruction dumped in this session. `xrefs_to` positive control: `0xA1F1
 
 Core, `0xA200D0` (204 bytes), decompiled body:
 
-```c
-if ( a2 /*object*/ )
-{
-  sub_D587F0(&dword_4DD601C);                 /* manager lock */
-  if ( byte_27F4AC6 )                         /* identity-system gate */
-  {
-    if ( a4 )                                 /* =1 on the 0x9F0B50 path */
-    {
-      v4 = sub_A1E8D0(a2, 0, 0);              /* PATH 1: inline 16-byte record table, key = object */
-      if ( v4 ) { v5 = *v4; goto LABEL_6; }   /* -> record+0x00 = id_lo */
-      v7 = *(_DWORD *)(a2 + 4);               /* object flags */
-      if ( (v7 & 0x3FFFF) != 0 && (v7 & 0x10000000) != 0 )
-      { v5 = sub_A076A0(a2); goto LABEL_6; }  /* PATH 2: paged handle table, entry+0x0C/+0x10 */
-    }
-    v8 = sub_A1EC40(a2);                      /* PATH 3: pointer-keyed map at manager+0x04 */
-    v5 = v8;
-    if ( !v8 && a3 )                          /* PATH 4: mint */
-    { v5 = _InterlockedIncrement(this + 2); sub_A1F2F0(a2, v5, 0, 0, 0); }
-  }
-}
-return 0;
-```
+> *Decompiler listing (20 lines) left out: it is the game's code. Open these addresses in your own database: 0x009F0B50, 0x00A076A0, 0x00A1E8D0, 0x00A1EC40, 0x00A1F2F0, 0x00D587F0, 0x10000000.*
+
 
 So the answer to "which field, from which object, at what offset" is **four answers, tried in
 order**:

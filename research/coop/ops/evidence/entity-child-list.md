@@ -67,28 +67,8 @@ So `0x528200`'s loop is bounded by "first element of type T" .. "one-past-last e
 
 `sub_521370` @ **0x521370** (size 199) is the filter both accessors call. Verbatim, core:
 
-```c
-  while ( 1 )
-  {
-    v7 = *(_DWORD *)(v5 + 4 * (v6 / 2));
-    v8 = (_DWORD *)(v5 + 4 * (v6 / 2));
-    v14 = *a4;
-    v9 = (*(int (__thiscall **)(int))(*(_DWORD *)v7 + 20))(v7);
-    if ( !sub_512390(&a5, v9, v14) )
-      break;
-    a2 = (int)(v8 + 1);
-    v6 += -1 - v6 / 2;
-LABEL_6:
-    v5 = a2;
-    if ( v6 <= 0 )
-      goto LABEL_7;
-  }
-  ...
-  v12 = sub_519E40(a2, (int)v8, a4, a5, 0);
-  v13 = sub_51A8A0((int)(v8 + 1), a2 + 4 * v6, a4, a5, 0);
-  *a1 = v12;
-  a1[1] = v13;
-```
+> *Decompiler listing (20 lines) left out: it is the game's code. Open these addresses in your own database: 0x00512390, 0x00519E40, 0x0051A8A0.*
+
 
 Read it against the project's own verified oracle, `ops/evidence/component-type-ranges.md:6-7`:
 
@@ -182,25 +162,8 @@ decompile gives them independently and the two agree.
 
 `0x528200`, the loop (quoted in full in `on-ship-transforms.md` §1.1):
 
-```c
-  result = (*(int (__thiscall **)(char *, int))(*(_DWORD *)this + 128))(this, a3);
-  if ( (_BYTE)a3 )
-  {
-    v7 = (_DWORD *)sub_5269A0(this + 219, (int)this);
-    result = sub_526A60(this + 219, (int)this);
-    v8 = (_DWORD *)result;
-    if ( v7 != (_DWORD *)result )
-    {
-      v9 = this + 16;
-      do
-      {
-        result = (*(int (__thiscall **)(_DWORD, char *))(*(_DWORD *)*v7 + 188))(*v7, v9);
-        ++v7;
-      }
-      while ( v7 != v8 );
-    }
-  }
-```
+> *Decompiler listing (17 lines) left out: it is the game's code. Open these addresses in your own database: 0x005269A0, 0x00526A60.*
+
 
 Now unambiguous:
 

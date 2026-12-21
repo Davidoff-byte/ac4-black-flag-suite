@@ -1,0 +1,1 @@
+1.92.6 - copied from Kamzik123/AC4BFCommunityPatches external/imgui (083a777) on 2026-12-14 so our panels can draw in its ImGui context (same version and layout). Was 1.91.5.

@@ -94,33 +94,8 @@ Idiom: `selector = *(this+8)`; faction pointer = `*selector` (selector+0); valid
 
 ### 2a. Entity → Faction* — `sub_133A4C0` (0x133A4C0, 125 B)
 
-```c
-int __cdecl sub_133A4C0(int a1)
-{
-  v1 = a1;
-  if ( !a1 ) return 0;
-  v3 = (_DWORD *)sub_6F5F70(a1);
-  v4 = v3;
-  if ( v3 && sub_F916A0(v3) )
-    return v4[41];                       // +0xA4  ->  Faction*  (direct path)
-  v5 = sub_11DDD60(&a1, v1);             // fallback: smart-handle cell
-  v6 = (_DWORD *)*v5;
-  v7 = *(_DWORD *)(*v5 + 8);
-  v8 = a1;
-  v9 = *v6 & (v7 >> 31);                 // selector->faction, masked by sign bit
-  if ( !_InterlockedDecrement((volatile signed __int32 *)(a1 + 4)) && (*(_DWORD *)(v8 + 8) & 0xFFFFFF) == 0 )
-    sub_A094D0(byte_4DD5FA0, v8);        // release temp ref
-  return v9;
-}
+> *Decompiler listing (25 lines) left out: it is the game's code. Open these addresses in your own database: 0x006F5F70, 0x00A094D0, 0x00F916A0, 0x00FFFFFF, 0x011DDD60, 0x0133A4C0.*
 
-// sub_6F5F70 (0x6F5F70, 29 B)
-int __cdecl sub_6F5F70(int a1)
-{
-  if ( a1 && (v2 = *(_DWORD *)(a1 + 232)) != 0 )   // entity+232 (0xE8) -> manager
-    return *(_DWORD *)(v2 + 28);                   // manager+28 -> actor
-  else return 0;
-}
-```
 
 `sub_133A4C0` is the single accessor: **entity handle → Faction\***, resolving either
 `*(actor + 0xA4)` or the embedded FactionSelector. 40 files call it — this is the faction surface:
@@ -188,56 +163,8 @@ char __thiscall sub_1906170(int this, volatile signed __int32 *a2, int a3)
 
 ### 2d. The two-argument predicates (the usable API)
 
-```c
-// 0x17114C0 (64 B) — bool sub_17114C0(entityA, entityB)
-BOOL __cdecl sub_17114C0(int a1, int a2)
-{
-  v2 = sub_133A4C0(a1);                       // Faction*
-  v3 = sub_133A4C0(a2);
-  return v2 && v3 && (unsigned __int8)sub_19017C0(v3, v2 + 20);   // is B in A's ENEMY array
-}
+> *Decompiler listing (48 lines) left out: it is the game's code. Open these addresses in your own database: 0x006F6010, 0x0070E810, 0x011A03D0, 0x0133A4C0, 0x01711480, 0x017114C0, 0x01711500, 0x01719FF0, 0x0171A040, 0x019017C0, 0x01906170.*
 
-// 0x1711500 (68 B) — bool sub_1711500(entityA, entityB)
-BOOL __cdecl sub_1711500(int a1, int a2)
-{
-  v2 = sub_133A4C0(a1);
-  v3 = sub_133A4C0(a2);
-  return v2 && v3 && (v3 == v2 || (unsigned __int8)sub_19017C0(v3, v2 + 12));  // same faction OR ally array
-}
-
-// 0x1711480 (58 B) — with an explicit relation mode
-char __cdecl sub_1711480(int a1, int a2, int a3)
-{
-  if ( sub_133A4C0(a1) && (v4 = sub_133A4C0(a2)) != 0 )
-    return sub_1906170(v4, a3);               // mode 1 = unrelated, 2 = ally, 3 = sub_11A03D0
-  else return 0;
-}
-
-// 0x1719FF0 (72 B) — bool sub_1719FF0(entity)  [player-relative ENEMY]
-BOOL __cdecl sub_1719FF0(int a1)
-{
-  v1 = sub_6F6010(a1);                        // *(entity+92) -> sub_70E810  == "owner/player ref"
-  v2 = sub_133A4C0(a1);                       // Faction*(entity)
-  v3 = sub_133A4C0(v1);                       // Faction*(owner)
-  return v2 && v3 && (unsigned __int8)sub_19017C0(v3, v2 + 20);
-}
-
-// 0x171A040 (76 B) — bool sub_171A040(entity)  [player-relative ALLY]
-BOOL __cdecl sub_171A040(int a1)
-{
-  v1 = sub_6F6010(a1);
-  v2 = sub_133A4C0(a1);
-  v3 = sub_133A4C0(v1);
-  return v2 && v3 && (v3 == v2 || (unsigned __int8)sub_19017C0(v3, v2 + 12));
-}
-
-// 0x6F6010 (27 B)
-int __cdecl sub_6F6010(int a1)
-{
-  if ( a1 && (v2 = *(_DWORD *)(a1 + 92)) != 0 ) return sub_70E810(v2);   // entity+0x5C -> owner
-  else return 0;
-}
-```
 
 **Faction object layout (as used by the code above):**
 

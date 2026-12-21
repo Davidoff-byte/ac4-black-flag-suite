@@ -16,29 +16,8 @@ Reads first (nothing here re-derives them): `ops/evidence/ship-class-index.md`,
 `C:\Users\Administrator\ac4-decomp\10A20E0.c` (271 lines, `// 0x10A20E0  sub_10A20E0  size=1446`)
 is pure **registration**, as the prior notes said. The whole event part of the body is:
 
-```c
-    v8 = (int *)dword_4DD2FE0;
-    v9 = sub_1082700(this, sub_109B7A0);
-    sub_9CBA90(v8, "NAVAL_STOP", v9);
-    v10 = (int *)dword_4DD2FE0;
-    v11 = sub_106A9C0(this, sub_1051F00);
-    sub_9CBA90(v10, "NAVAL_SHOOT", v11);
-    v12 = (int *)dword_4DD2FE0;
-    v13 = sub_106AA30(this, sub_1070CA0);
-    sub_9CBA90(v12, "NAVAL_SINK", v13);
-    v14 = (int *)dword_4DD2FE0;
-    v15 = sub_106AAA0(this, sub_1097D10);
-    sub_9CBA90(v14, "NAVAL_CONFLICT", v15);
-    v16 = (int *)dword_4DD2FE0;
-    v17 = sub_106AB10(this, sub_1051D20);
-    sub_9CBA90(v16, "NAVAL_COLLISION", v17);
-    v18 = (int *)dword_4DD2FE0;
-    v19 = sub_106AB80(this, sub_105B5D0);
-    sub_9CBA90(v18, "PLAYER_CARGO", v19);
-    v20 = (int *)dword_4DD2FE0;
-    v21 = sub_106AA30(this, sub_1051DF0);
-    sub_9CBA90(v20, "SPYGLASS_USED", v21);
-```
+> *Decompiler listing (21 lines) left out: it is the game's code. Open these addresses in your own database: 0x009CBA90, 0x01051D20, 0x01051DF0, 0x01051F00, 0x0105B5D0, 0x0106A9C0, 0x0106AA30, 0x0106AAA0, 0x0106AB10, 0x0106AB80, 0x01070CA0, 0x01082700.*
+
 
 `sub_9CBA90(dword_4DD2FE0, "<NAME>", handler)` = *register* `handler` under the script-visible
 name into the global registry `dword_4DD2FE0`. No payload struct exists in this function — it builds
@@ -67,55 +46,8 @@ Three sites, three different entry points in the same registry:
 
 Full body, `C:\Users\Administrator\ac4-decomp\107EC20.c`:
 
-```c
-// 0x107EC20  sub_107EC20  size=202
-char *__userpurge sub_107EC20@<eax>(
-        char *a1@<ebp>,
-        int a2, int a3, char a4, __int64 *a5, char a6, int a7, char a8, int a9, char **a10)
-{
-  char *v10; // eax
-  char *result; // eax
-  char *v12; // esi
-  int v13; // eax
-  _DWORD v14[2];   // [esp-30h] [ebp-3Ch] BYREF
-  char v15;        // [esp-28h] [ebp-34h]
-  __int64 v16;     // [esp-20h] [ebp-2Ch]
-  __int64 v17;     // [esp-18h] [ebp-24h]
-  char v18;        // [esp-10h] [ebp-1Ch]
-  int v19;         // [esp-Ch] [ebp-18h]
-  char v20;        // [esp-8h] [ebp-14h]
-  char *v21[4];    // [esp-4h] [ebp-10h] BYREF
-  char *retaddr;   // [esp+Ch] [ebp+0h]
+> *Decompiler listing (47 lines) left out: it is the game's code. Open these addresses in your own database: 0x00107EC5, 0x00407A00, 0x0080AC30, 0x00FE8B70, 0x0107EC20, 0x0107EC2C, 0x0107EC31, 0x0107EC35, 0x0107EC38, 0x0107EC3B, 0x0107EC3E, 0x0107EC41.*
 
-  v21[1] = a1;
-  v21[2] = retaddr;
-  v14[0] = a2;          /*0x107EC2C*/
-  v16 = *a5;            /*0x107EC31*/
-  v18 = a6;             /*0x107EC35*/
-  v19 = a7;             /*0x107EC38*/
-  v10 = *a10;           /*0x107EC3B*/
-  v15 = a4;             /*0x107EC3E*/
-  v14[1] = a3;          /*0x107EC41*/
-  v17 = a5[1];          /*0x107EC44*/
-  v20 = a8;             /*0x107EC47*/
-  v21[0] = nullptr;
-  if ( !v10 )
-    v10 = (char *)byte_1E3E570;
-  sub_407A00(v21, v10);
-  sub_FE8B70(dword_4DD2FE0, "NAVAL_SINK", (int)v14);   /*0x107EC5?  the dispatch*/
-  if ( *(_BYTE *)(dword_4E07F84 + 36) )
-    sub_18EA0B0(a3);
-  result = v21[0];
-  v12 = v21[0];
-  if ( v21[0] )
-  {
-    v13 = sub_80AC30(dword_2AC40F4, (unsigned int)v21[0]);
-    return (char *)(*(int (__thiscall **)(_DWORD, char *, int))(**(_DWORD **)dword_2AC40F0 + 20))(
-                     *(_DWORD *)dword_2AC40F0, v12, v13);
-  }
-  return result;
-}
-```
 
 ### 3.1 The stack frame *is* the payload — offsets proven from the declarations
 
@@ -191,49 +123,8 @@ grep -r "107EC20" C:\Users\Administrator\ac4-decomp
 
 ## 4.2 `sub_12D16F0` @ `0x12D16F0` (size 313) — the ship-side call site
 
-```c
-// 0x12D16F0  sub_12D16F0  size=313   (ABRIDGED: unused local declarations and the '...'
-//                                    branches are elided; load/call lines are verbatim)
-int __userpurge sub_12D16F0@<eax>(int a1@<ecx>, int a2@<ebp>, char **a3)
-{
-  int v4; // esi
-  __m128 v14; // [esp-20h] [ebp-2Ch] BYREF
-  int v15; // [esp-8h] [ebp-14h]
-  int v16; // [esp-4h] [ebp-10h]
+> *Decompiler listing (41 lines) left out: it is the game's code. Open these addresses in your own database: 0x00413460, 0x0107EC20, 0x0121F3E0, 0x012D16F0, 0x012D1803, 0x01906210.*
 
-  v17[0] = a2;
-  v17[1] = retaddr;
-  v4 = *(_DWORD *)(a1 + 12);                      // <- the object everything hangs off
-  v5 = *(_DWORD **)(v4 + 212);                    // 0xD4 : validity-masked handle pair
-  result = (int)v5[2] >> 31;
-  if ( (result & *v5) != 0 && *(_DWORD *)(v4 + 220) )                // 0xDC must be non-null
-  {
-    v7 = *(_DWORD *)(*(_DWORD *)(*(_DWORD *)(v4 + 32) + 112) + 488);
-    result = (*(int (__thiscall **)(int))(*(_DWORD *)v7 + 4))(v7);   // vtbl+4
-    if ( result )
-    {
-      v8 = *(_DWORD *)(*(_DWORD *)(*(_DWORD *)(*(_DWORD *)(a1 + 12) + 32) + 112) + 488);
-      result = (*(int (__thiscall **)(int))(*(_DWORD *)v8 + 4))(v8);
-      v16 = *(_DWORD *)(result + 2292);           // 0x8F4
-    }
-    else { v16 = 0; }
-    if ( v16 )
-    {
-      ...
-      v12 = (*(int *)(*(_DWORD *)(result + 128) + 8) >> 31) & **(_DWORD **)(result + 128);
-      if ( v12 )
-        v15 = sub_1906210(*(_DWORD *)(dword_4DE6D48 + 928));
-      else
-        v15 = 1;
-      sub_413460((_DWORD *)((*(int *)(*(_DWORD *)(v4 + 212) + 8) >> 31) & **(_DWORD **)(v4 + 212)), &v14);
-      v13 = sub_121F3E0(*(_DWORD **)(v4 + 220));                  /*0x12D17??*/
-      return (int)sub_107EC20((char *)v17, *(_DWORD *)(v4 + 968), v13, v15 == 2,
-                              (__int64 *)&v14, 0, v12, 1, 0, a3); /*0x12D1803*/
-    }
-  }
-  return result;
-}
-```
 
 ### Mapping to the raiser's parameters
 

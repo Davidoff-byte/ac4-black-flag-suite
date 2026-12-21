@@ -18,65 +18,8 @@ fault, so the ghost's state already changes today; only the two events are lost.
 
 Decompiled, Hex-Rays, addresses from the idb (verbatim):
 
-```c
-void __thiscall sub_1220960(_DWORD *this, unsigned int a2, char a3)
-{
-  v3 = a2;                                          /*0x1220967*/
-  if ( a2 > 3 ) return;                             /*0x1220970*/
-  v5 = *(this + 51);                                /*0x1220976*/   this+0xCC  SailState (old)
-  *(this + 344) = v5;                               /*0x122097c*/   this+0x560 <- old
-  if ( v3 == v5 ) return;                           /*0x1220984*/
-  if ( *((_BYTE *)this + 920) )                     /*0x122098a*/   gate A: this+0x398  IsPlayerShip
-  {
-    if ( *((_BYTE *)this + 940) )                   /*0x1220998*/   gate B: this+0x3AC  PlaySoundWithSailStateChangedE3
-    {
-      v6 = (*(int (__thiscall **)(_DWORD *))(*this + 472))(this);   /*0x12209ad*/  vtable slot 0x1D8 -> 0x13FDBA0
-      v7 = v6;                                      /*0x12209af*/
-      if ( v6 )                                     /*0x12209b3*/   NULL-GUARD: v7 == 0 -> skip everything
-      {
-        if ( v3 == 3 )            sub_596770(v6 + 236);            /*0x12209c5*/  v7+0xEC
-        else if ( v3 == 1 ) {
-          v8 = *(this + 51);                        /*0x12209cc*/   old, read again
-          if ( v8 == 0 )      sub_596770(v7 + 140);  /*0x12209d6*/  v7+0x8C
-          else if ( v8 == 2 ) sub_596770(v7 + 188);  /*0x12209ea*/  v7+0xBC
-          else goto LABEL_20;
-        } else if ( v3 == 2 ) {
-          if ( *(this + 51) == 1 ) sub_596770(v6 + 164);            /*0x1220a01*/  v7+0xA4
-          else goto LABEL_20;
-        } else if ( v3 == 0 ) sub_596770(v9 = v6 + 212);            /*0x1220a07*/  v7+0xD4
-        sub_6FC9A0(0);                              /*0x1220a16*/
-        sub_6F8E80(v18);                            /*0x1220a23*/
-LABEL_20:
-        if ( *(this + 51) == 3 ) { sub_596770(v7 + 260); /*0x1220a3b*/ v7+0x104
-                                   sub_6FC9A0(0); sub_6F8E80(v18); }
-      }
-    }
-  }
-  v17 = *(this + 41);                               /*0x1220a52*/   this+0xA4  (ObjectPtr Self, cls=Entity)
-  *(this + 51) = v3;                                /*0x1220a59*/   WRITE SailState  (mov [esi+0CCh], ebx)
-  a2 = sub_6F5F70(v17);                             /*0x1220a6a*/
-  sub_15442E0(&a2);                                 /*0x1220a6d*/
-  v10 = sub_10828B0();                              /*0x1220a77*/   event object
-  sub_11B0280(*(this + 41) + 200);                  /*0x1220a87*/   <<< event+0xC = refcounted(+0xA4's +0xC8)
-  *(_DWORD *)(v10 + 52) = 3;                        /*0x1220a8f*/   event type 3
-  *(_DWORD *)(v10 + 116) = *(this + 344);           /*0x1220a9c*/
-  *(_DWORD *)(v10 + 112) = *(this + 51);            /*0x1220aa5*/
-  *(_BYTE  *)(v10 + 198) = 0;  *(_BYTE *)(v10 + 199) = a3;         /*0x1220aa8/0x1220aaf*/
-  sub_649FE0(sub_128C950());                        /*0x1220abd*/   publish type 3
-  if ( *((_BYTE *)this + 920) )                     /*0x1220ac2*/   gate A again
-  {
-    v13 = *(_DWORD **)(*(this + 41) + 92);          /*0x1220ad1*/   mov ecx,[ecx+5Ch]   <<< hard deref +0x5C
-    if ( v13 && (v14 = sub_70E810(v13)) != 0 )
-    {
-      v15 = sub_10828B0();                          /*0x1220af2*/
-      sub_4096F0(*(this + 41));                     /*0x1220af4*/   null-safe (else &dword_4DD5F8C)
-      sub_16A8F70(&a3);  v15[13] = 45;              /*0x1220b09*/   event type 45
-      v15[29] = *(this + 344); v15[28] = *(this + 51);
-      sub_64A020(v15, v14);                         /*0x1220b25*/   publish type 45
-    }
-  }
-}
-```
+> *Decompiler listing (57 lines) left out: it is the game's code. Open these addresses in your own database: 0x004096F0, 0x00596770, 0x00649FE0, 0x0064A020, 0x006F5F70, 0x006F8E80, 0x006FC9A0, 0x0070E810, 0x010828B0, 0x011B0280, 0x01220960, 0x01220967.*
+
 
 Instruction-level confirmations (raw disasm, verbatim):
 

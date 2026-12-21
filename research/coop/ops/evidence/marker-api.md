@@ -120,30 +120,8 @@ the buffer is a `SendEvent("name", "arg", ...)` text form.
 
 ## 2. `sub_1223790` — the marker-record virtual (VA 0x1223790)
 
-```c
-// 0x1223790  sub_1223790  size=268
-void __thiscall sub_1223790(char *this, _DWORD *a2, char a3)
-{
-  ...
-  v9 = dword_2AC40EC;
-  v10 = 1;
-  v11 = 0;
-  sub_FA0450(&v9, -1, 0x1Eu);
-  v4 = *((_DWORD *)this + 29);
-  v5 = v11;
-  if ( v4 )
-  {
-    v6 = v4 + 72;
-  }
-  else
-  {
-    ...                                  // build an empty wstring
-    v6 = v5 + 12;
-  }
-  v12[0] = this + 72;
-  v12[1] = v6;
-  sub_7FE9A0(a2, (const unsigned __int16 *)&off_26A37A8, 2, (int)v12);
-```
+> *Decompiler listing (22 lines) left out: it is the game's code. Open these addresses in your own database: 0x007FE9A0, 0x00FA0450, 0x01223790.*
+
 
 Read strictly off the body:
 
@@ -217,30 +195,8 @@ Key facts, all from the shown lines:
 
 ### 3.2 `0x14DB5A0` — world→map mapping, then forward (VA 0x14DB5A0, full body)
 
-```c
-// 0x14DB5A0  sub_14DB5A0  size=218
-void __thiscall sub_14DB5A0(int this, int a2, int a3, int a4, float *a5, float a6, int a7, int a8, int a9, char a10)
-{
-  ...
-  v18 = *a5;
-  v19 = a5[1];
-  v11 = sub_10194B0(v16, this + 28, &v18);
-  sub_10314B0(v11, v17);
-  v12 = *(int **)a2;
-  v13 = v17[0] - *(float *)(this + 40);
-  v14 = v17[1] - *(float *)(this + 44);
-  v18 = v13;
-  v19 = v14;
-  v15 = (wchar_t *)L"MapIcon_Player";
-  if ( v12 != &dword_4DD5F8C )
-  {
-    v15 = sub_A2A930((wchar_t *)L"0x%016llx_%u", v12[3], v12[4], *(unsigned __int8 *)(a2 + 4));
-    v13 = v18;
-    v14 = v19;
-  }
-  sub_14D8EA0(*(_DWORD **)(this + 4), (int)&off_26CBC10, (char *)v15, a3, v13, v14, a4, a7, a9, a8, a6, a10);
-}
-```
+> *Decompiler listing (22 lines) left out: it is the game's code. Open these addresses in your own database: 0x00A2A930, 0x010194B0, 0x010314B0, 0x014D8EA0, 0x014DB5A0.*
+
 
 **Argument order is proven by this body, not by annotation:**
 

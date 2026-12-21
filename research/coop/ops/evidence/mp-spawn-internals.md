@@ -16,34 +16,8 @@ of two 20-byte-entry lists. That distinction changes the transferability verdict
 
 Decompiled (verbatim, `0xB3B57B`, 0x127 bytes):
 
-```c
-int __thiscall sub_B3B57B(int this, int a2, char a3, int a4)
-{
-  v11 = this + 40;
-  sub_D8D6F3();                              /* lock(this+40) */
-  v5 = sub_53E167();                          // allocator singleton
-  if ( sub_401000(v5, 4, 132) )               // alloc(pool, align 4, size 132)
-    v6 = sub_75C411(a2, a3);                  // construct in place
-  else
-    v6 = 0;
-  v7 = *(_BYTE *)(this + 8) == 0;
-  v12 = v6;
-  if ( !v7 )                                  // registration enabled flag (this+8)
-  {
-    v15 = 0;
-    *(_DWORD *)(v6 + 12) = a4;                // +12 = id
-    *(_BYTE  *)(v6 + 9)  = 1;                 // +9  = alive
-    if ( (*(_WORD *)(this + 122) & 0x3FFF) != 0 ) { /* sweep list A */ }
-    if ( (*(_WORD *)(this + 130) & 0x3FFF) != 0 ) { /* sweep list B */ }
-  }
-  *(_BYTE  *)(v6 + 110) = 1;                  // +110 = 1
-  *(_DWORD *)(v6 + 16)  = this;               // +16  = owner
-  sub_8FC2B7(&v12, 1, dword_1B03E9C);         // append 1 ptr to Vector @ this+0x14
-  sub_D8D644(v11);                            /* unlock(this+40) */
-  sub_404919(v6);                             // addref
-  return v6;
-}
-```
+> *Decompiler listing (26 lines) left out: it is the game's code. Open these addresses in your own database: 0x00401000, 0x00404919, 0x0053E167, 0x0075C411, 0x008FC2B7, 0x00B3B57B, 0x00D8D644, 0x00D8D6F3.*
+
 
 Raw byte confirmation of the two parts the decompiler renders ambiguously:
 

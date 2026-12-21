@@ -1,0 +1,5 @@
+# Store every file byte for byte. Frozen test cards are checked by hash, and the tree mixes LF and CRLF on purpose.
+* -text
+*.png binary
+*.jpg binary
+*.bin binary

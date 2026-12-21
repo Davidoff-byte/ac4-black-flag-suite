@@ -30,3 +30,26 @@ ida/
 decomp/
 ac4-decomp/
 !coop/
+!living-caribbean/work/
+!living-caribbean/work/**
+living-caribbean/build/
+living-caribbean/work/**/build-cache/
+living-caribbean/work/**/runs/
+living-caribbean/work/phase6/ui/out*/
+
+# more game-derived data
+*.i64.*
+*.id0
+*.id1
+*.id2
+*.nam
+*.til
+*.swf
+*.as
+*.wem
+*.bnk
+*.sav
+*.dmp
+save3dmgames/
+savegames/
+.env

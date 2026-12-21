@@ -103,46 +103,8 @@ the manager lock. That part of the `phase1.cpp:7816-7819` comment is confirmed.
 
 ### 1.3 `sub_A200D0` — the lookup (0xA200D0, size 204)
 
-```c
-int __thiscall sub_A200D0(int this, int a2, char a3, char a4)   /* this=manager, a2=object */
-{
-  if ( a2 )
-  {
-    sub_D587F0(&unk_4DD601C);                 /* lock */
-    if ( byte_27F4AC6 )                       /* global "identity system enabled" gate */
-    {
-      if ( a4 )                               /* component-slot path */
-      {
-        v5 = sub_A1E8D0(this, a2, 0, 0);      /* object -> {id,id_hi,obj,?} map entry (mgr+0x10) */
-        if ( v5 )
-        {
-          v6 = *v5;                            /* low 32 bits of the map entry's id */
-          goto LABEL_6;
-        }
-        v8 = *(_DWORD *)(a2 + 4);              /* object flags */
-        if ( (v8 & 0x3FFFF) != 0 && (v8 & 0x10000000) != 0 )
-        {
-          v6 = sub_A076A0(byte_4DD5FA0, a2);   /* component-slot id, 32-bit (see below) */
-          goto LABEL_6;
-        }
-      }
-      LODWORD(v9) = sub_A1EC40((_DWORD *)(this + 4), a2);   /* object->id map, mgr+0x4 */
-      v6 = v9;
-      if ( !v9 )
-      {
-        if ( a3 )                              /* mint — only when the caller allows it */
-        {
-          v6 = _InterlockedIncrement((volatile signed __int32 *)(this + 8));
-          sub_A1F2F0((_DWORD *)this, a2, (unsigned int)v6, 0, 0);
-        }
-      }
-      goto LABEL_6;
-    }
-    sub_AC6580(&unk_4DD601C);                  /* unlock */
-  }
-  return 0;                                    /* a2==0, or identity system disabled -> id 0 */
-}
-```
+> *Decompiler listing (38 lines) left out: it is the game's code. Open these addresses in your own database: 0x00A076A0, 0x00A1E8D0, 0x00A1EC40, 0x00A1F2F0, 0x00A200D0, 0x00AC6580, 0x00D587F0, 0x10000000.*
+
 
 Live disassembly confirms the 64-bit return (`mov esi,[eax]` / `mov edi,[eax+4]` … `mov edx,edi;
 mov eax,esi; retn 0Ch` at `0xa20114`–`0xa2012d`) and that the mint counter is `lea edx,[ecx+8]` +

@@ -45,41 +45,8 @@ direct caller anywhere in the image — every hull write goes through the vtable
 
 Body (abridged to the load-bearing lines; `this` is the ship, `a2` the requested new HP):
 
-```c
-// 0x1225A10  size=802   (offsets: +0xD0=208 HP, +0xB4=180 maxHP, +0x160=352 flags, +0x578=1400 cfg)
-v4 = *(float *)(this + 208);                       // current HP
-if ( a2 != v4 ) {
-  if ( v4 > a2 ) {                                  // ---- only on a DECREASE (damage)
-    if ( (*(_BYTE *)(this + 352) & 1) != 0 ) return;         // invuln bit0 -> reject
-    if ( *(_BYTE *)(this + 920) ) { sub_169DF60(); if (sub_169DC80(6)) return; }
-  }
-  if ( (*(_BYTE *)(this + 352) & 8) != 0 && v2 < 1.0 ) { v2 = 1.0; a2 = 1.0; }  // floor at 1.0
-  if ( *(float *)(this + 208) > 0.0 || v2 >= 0.0 ) {
-    v24 = 0.0;
-    if ( sub_11F7070((float *)this, &v24) && a2 < v24 ) a2 = v24;   // ---- data-driven FLOOR
-    ...
-    v10   = *(_DWORD *)(this + 1092);                 // per-owner data block
-    v12   = *(slot + 440);                            // GetMaxHP
-    v11   = v12(this) * *(float *)(v10 + 88);         // threshold = maxHP * lowHealthFrac
-    ...
-    if ( v14 > v11 ) goto LABEL_45;                   // HP still above threshold -> no event
-    if ( v14 > 0.0 ) { ... *(this + 1984) = 1; v15 = dword_4DEAD5C; }
-    else             { v15 = dword_4DEADE0; }
-    sub_A014A0((void *)this, v15, 0);                 // fire event
-LABEL_45:
-    *(float *)(this + 208) = a2;                      // write +0xD0
-    sub_1220B60(this);                                // band / threshold update
-    v16 = *(_DWORD *)(this + 1392);
-    if ( v16 && *(_BYTE *)(this + 920) ) {
-      v17 = a2 / *(float *)(this + 180);              // RATIO = hp/max
-      if ( v17 <= 0.0 || v17 >= 1.0 ) v17 = clamp;    // 0 or 1
-      *(float *)(v16 + 812) = v17;                    // publish ratio to *(this+1392)+0x32C
-    }
-    ... event type 6 ... *(v19 + 216) = *(this + 208) / *(this + 180);
-    *(float *)(this + 1312) = *(float *)(this + 208); // mirror to +0x520
-  }
-}
-```
+> *Decompiler listing (33 lines) left out: it is the game's code. Open these addresses in your own database: 0x00A014A0, 0x011F7070, 0x01220B60, 0x01225A10, 0x0169DC80, 0x0169DF60.*
+
 
 **Correction to the previously recorded fact:** `*(this+1392)+0x32C` receives **hp/max (a 0..1 ratio)**,
 not "new/max" as a pair — the code writes a single float `v17`. And it is only written when
@@ -114,24 +81,8 @@ actual `floorFrac` values were **not** read (UNPROVEN).
 
 ### 1b. Band update — `sub_1220B60` (proven)
 
-```c
-// 0x1220B60  size=207
-if ( *(_BYTE *)(this + 920) ) {                       // only for proxy/remote-replicated ships
-  v2 = *(_DWORD *)(this + 1400);  v3 = *(float *)(this + 180);   // cfg, maxHP
-  v4 = *(float *)(this + 208);    v5 = *(_DWORD *)(this + 216);
-  v6 = *(float *)(v2 + 1376) * v3;                    // band 0 threshold = cfg+0x560 * maxHP
-  if (v6 < v4) { v6 = *(float *)(v2 + 1372) * v3;     // band 1 threshold = cfg+0x55C * maxHP
-     if (v6 < v4) { v6 = -1.0; *(this+216) = 0; } else { *(this+216) = 1; } }
-  else *(this + 216) = 2;
-  *(float *)(this + 212) = v6;
-  if ( v5 != 3 && *(_DWORD *)(this + 216) > v5 ) {     // band increased
-    sub_1135B40(756, 0);                              // sound/id 756
-    v7 = sub_1082810(); v7[3] = 46;                   // event type 46
-    sub_1A88BA0(*(_DWORD *)(this + 164) + 200);
-    sub_64A020(v7, *(_DWORD *)(this + 164));
-  }
-}
-```
+> *Decompiler listing (16 lines) left out: it is the game's code. Open these addresses in your own database: 0x0064A020, 0x01082810, 0x01135B40, 0x01220B60, 0x01A88BA0.*
+
 
 `+0xD8` (216) = band index 0/1/2, `+0xD4` (212) = the threshold float, monotonic (only fires on
 increase, latched to 3). Band 0 = intact, 1 = damaged, 2 = critical, by name-of-position only —
@@ -143,45 +94,8 @@ the semantic labels are inference.
 
 27 functions call vtable slot `0x12C`; only **two** also use the HP getter `0x1B4`.
 
-```c
-// 0x1220C30  size=1692 — GcLShip damage application
-// (this: ship, a2: damage (float bits in the low dword of the __int64), a3: instigator, a5: flags ptr, a6: flags ptr)
-if ( !*(_BYTE *)LODWORD(a5) ) {
-  if ( (*(_BYTE *)(this + 88) & 1) != 0 ) v9 = 0; else v9 = 1.0;   // +0x58 flags; &1 => INVULN
-  *(float *)&a2 = v9 * *(float *)&a2;                              // damage *= 0 or 1
-}
-...
-if ( *v18 ) {                                    // per-hit "apply weapon multiplier" flag
-  v19 = (_DWORD *)*(this + 24);                  // +0x60 : weapon/ammo object
-  if ( v19 ) { v20 = sub_10D79F0(v19); if (v20) *(float *)&a2 = *(float *)(v20 + 12) * *(float *)&a2; }
-}
-if ( ((1 << (HIWORD((*off_28EA5CC)[16]) & 0x1F)) & *(_DWORD *)(*(this + 16) + 4 * (HIWORD((*off_28EA5CC)[16]) >> 5))) != 0
-     || *((_BYTE *)this + 926) )
-  LODWORD(a2) = 0;                               // global bitmask/flag suppresses damage entirely
-if ( !*((_BYTE *)this + 922) ) { if (!*((_BYTE *)this + 920)) goto LABEL_33; LODWORD(a2) = 0; }
-...
-LABEL_40:
-  if ( *(float *)&a2 > 0.0 ) {
-    v32 = *this;
-    v50 = ((double (__thiscall *)(int *))*(_DWORD *)(*this + 436))(this) - *(float *)&a2;   // HP - dmg
-    (*(void (__thiscall **)(int *, _DWORD))(v32 + 300))(this, LODWORD(v50));                // SetHP
-    ...
-  }
-  if ( *((_BYTE *)this + 920) ) {
-    a5 = getHP(this); v37 = getMaxHP(this);                       // slots 0x1B4 / 0x1B8
-    if ( *(float *)(*(this + 350) + 1360) > a5 / v37 ) {           // cfg+0x550 > hp/max
-      v38 = sub_1082810(); *(_DWORD *)(v38 + 12) = 44;             // event type 44
-      sub_64A020((void *)v38, *(this + 41));
-      sub_1135B40(774, 0);
-      sub_12086D0((int)this, 1);                                   // <-- low-health action
-    }
-    if ( *(_BYTE *)(*(this + 348) + 1061) )
-      *((float *)this + 516) = *(float *)&a2 + *((float *)this + 516);   // +0x810 damage accumulator
-    ...
-  }
-  ...
-  if ( sub_56B270((_DWORD *)dword_2ABE4D4, 10) ) { ... hull-ratio bar sync ... }
-```
+> *Decompiler listing (37 lines) left out: it is the game's code. Open these addresses in your own database: 0x0056B270, 0x0064A020, 0x01082810, 0x010D79F0, 0x01135B40, 0x012086D0, 0x01220C30.*
+
 
 ### 2b. The second writer — `sub_18DF190` (proven) — percentage transfer, not raw damage
 

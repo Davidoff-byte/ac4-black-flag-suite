@@ -99,26 +99,8 @@ single line either confirms the whole chain or refutes it — no cannon fire req
 
 `0x1225A10` (`this` = GcLShip, `a2` = new health). Quoted from `ac4-decomp/1225A10.c`:
 
-```c
-v4 = *(float *)(this + 208);                  // current  (+0xD0)
-if ( a2 != v4 ) {
-  if ( v4 > a2 ) {                            // a2 < current  ==  DAMAGE, not heal
-    if ( (*(_BYTE *)(this + 352) & 1) != 0 ) return;   // invulnerable bit -> ignore
-    if ( *(_BYTE *)(this + 920) ) { sub_169DF60(); if ( sub_169DC80(6) ) return; }
-  }
-  if ( (*(_BYTE *)(this + 352) & 8) != 0 && v2 < 1.0 ) { v2 = 1.0; a2 = 1.0; }   // floor 1.0
-  ...
-  *(float *)(this + 208) = a2;                // WRITE current
-  sub_1220B60(this);                          // refresh (reads the +0x578 threshold object)
-  if ( v16 && *(_BYTE *)(this + 920) ) {
-    v17 = a2 / *(float *)(this + 180);        // fraction = current / max (+0xB4)
-    if ( v17 <= 0.0 ) ... else if ( v17 >= 1.0 ) v17 = 1.0;
-    *(float *)(v16 + 812) = v17;              // *(v16+0x32C) = fraction  <-- the HUD bar's source
-  }
-  *(float *)(v19 + 216) = *(float *)(this + 208) / *(float *)(this + 180);
-  *(float *)(this + 1312) = *(float *)(this + 208);    // mirror at +0x520
-}
-```
+> *Decompiler listing (18 lines) left out: it is the game's code. Open these addresses in your own database: 0x01220B60, 0x0169DC80, 0x0169DF60.*
+
 
 What this establishes, mechanically:
 

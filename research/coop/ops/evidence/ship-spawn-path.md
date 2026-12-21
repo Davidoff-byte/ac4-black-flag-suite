@@ -44,27 +44,8 @@ event handlers** (see §2/§4 — they are the sole xrefs to the enum→name hel
 `sub_1070CA0` is the `NAVAL_SINK` handler (size `976`). Its third argument, `a3`, is the bag; **every**
 `sub_986600` (0x986600, the string-keyed setter from the prior note) call targets `a3`:
 
-```c
-// 0x1070CA0   NAVAL_SINK handler   (bag = a3, event record = a4)
-char __userpurge sub_1070CA0@<al>(int a1@<ecx>, char *a2@<ebp>, int a3, int a4)
-{
-  v4 = *(_DWORD *)(a1 + 8);                      /*0x1070cd0*/   // ship / entity handle
-  v31 = v4;
-  if ( !v4 ) return 0;                           /*0x1070cd4*/
-  sub_1416110(a3, v4, dword_4E07F84 + 308);      /*0x1070ce0*/   // bind object+class into the bag
-  v6 = (char *)sub_1045CD0(*(_DWORD *)a4, *(_BYTE *)(a4 + 8));   /*0x1070cf6*/
-  sub_986600(a3, "SHIPTYPE", v6);                /*0x1070cfd*/
-  v7 = (char *)sub_1045BC0(*(_DWORD *)(a4 + 4)); /*0x1070d16*/
-  sub_986600(a3, "SHIPAITYPE", v7);              /*0x1070d1e*/
-  ...
-  sub_986600(a3, "FACTION", v13);                /*0x1070d48*/   // from *(*(a4+36) + 8)
-  ...
-  sub_986600(a3, "NAME", v20);                   /*0x1070dde*/   // from a4+40/a4+44 boarding state
-  sub_986600(a3, "BOARDINGOBJKILLCREW", v23);    /*0x1070e2d*/
-  ...
-  return 1;
-}
-```
+> *Decompiler listing (19 lines) left out: it is the game's code. Open these addresses in your own database: 0x00986600, 0x01045BC0, 0x01045CD0, 0x01070CA0, 0x01070CD0, 0x01070CD4, 0x01070CE0, 0x01070CF6, 0x01070CFD, 0x01070D16, 0x01070D1E, 0x01070D48.*
+
 
 What `a4` is (read off the same body, all quoted lines): a **plain engine-side event record**
 

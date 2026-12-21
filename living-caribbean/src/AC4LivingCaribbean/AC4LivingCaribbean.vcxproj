@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- AC4LivingCaribbean: Phase 1 probe plugin (P1 card). x86 (Win32), PlatformToolset v143,
+       ConfigurationType DynamicLibrary, static CRT (/MT), output .asi.
+       Build through build.cmd (calls vcvarsall.bat x86) or:
+         msbuild AC4LivingCaribbean.vcxproj /t:Rebuild /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143
+       Output: <project>\build\AC4LivingCaribbean.asi (never the game dir).
+       Probe-only: no gameplay features. See work\phase1\plugin\IMPLEMENTATION-NOTES.md. -->
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32">
+      <Configuration>Debug</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{7A1C4E52-3B7D-4C9A-9E51-2F6D8A0B1C34}</ProjectGuid>
+    <RootNamespace>AC4LivingCaribbean</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>NotSet</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>NotSet</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup Label="UserMacros" />
+  <!-- Output lands directly in the project-local build\ dir as AC4LivingCaribbean.asi. -->
+  <PropertyGroup>
+    <OutDir>$(ProjectDir)..\..\build\</OutDir>
+    <IntDir>$(ProjectDir)..\..\build\obj\$(Configuration)\</IntDir>
+    <TargetName>AC4LivingCaribbean</TargetName>
+    <TargetExt>.asi</TargetExt>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <Optimization>Disabled</Optimization>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
+      <ExceptionHandling>Async</ExceptionHandling>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\overlay\imgui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>WIN32;_DEBUG;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <PreBuildEvent>
+      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(MSBuildProjectDirectory)\make_build_info.ps1" "$(MSBuildProjectDirectory)"</Command>
+    </PreBuildEvent>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>bcrypt.lib;user32.lib;d3d11.lib;dxgi.lib;d3dcompiler.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalOptions>/Brepro %(AdditionalOptions)</AdditionalOptions>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <Optimization>MaxSpeed</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <ExceptionHandling>Async</ExceptionHandling>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\overlay\imgui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <PreBuildEvent>
+      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(MSBuildProjectDirectory)\make_build_info.ps1" "$(MSBuildProjectDirectory)"</Command>
+    </PreBuildEvent>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>false</GenerateDebugInformation>
+      <AdditionalDependencies>bcrypt.lib;user32.lib;d3d11.lib;dxgi.lib;d3dcompiler.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalOptions>/Brepro %(AdditionalOptions)</AdditionalOptions>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="dllmain.cpp" />
+    <ClCompile Include="log.cpp" />
+    <ClCompile Include="hooks.cpp" />
+    <ClCompile Include="probe.cpp" />
+    <ClCompile Include="state.cpp" />
+    <ClCompile Include="display.cpp" />
+    <ClCompile Include="features.cpp" />
+    <ClCompile Include="feature_manhunt.cpp" />
+    <ClCompile Include="feature_nemesis.cpp" />
+    <ClCompile Include="feature_contracts.cpp" />
+    <ClCompile Include="feature_empire.cpp" />
+    <ClCompile Include="native.cpp" />
+    <ClCompile Include="native_naval.cpp" />
+    <ClCompile Include="native_hunt.cpp" />
+    <ClCompile Include="..\overlay\overlay.cpp" />
+    <ClCompile Include="..\overlay\imgui\imgui.cpp" />
+    <ClCompile Include="..\overlay\imgui\imgui_draw.cpp" />
+    <ClCompile Include="..\overlay\imgui\imgui_tables.cpp" />
+    <ClCompile Include="..\overlay\imgui\imgui_widgets.cpp" />
+    <ClCompile Include="..\overlay\imgui\backends\imgui_impl_dx11.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="common.h" />
+    <ClInclude Include="build_info.h" />
+    <ClInclude Include="display.h" />
+    <ClInclude Include="features.h" />
+    <ClInclude Include="state_features.h" />
+    <ClInclude Include="..\overlay\overlay_api.h" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

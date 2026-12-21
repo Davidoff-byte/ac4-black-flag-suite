@@ -104,36 +104,8 @@ The object under test is `v5 = *(a1 + 12)`. Verified structure:
 
 Then the **only** place in the entire binary where `"No Boarding"` is produced:
 
-```c
-  *(_BYTE *)(v5 + 1344) = 0;
-  if ( !*(_BYTE *)(v5 + 920) )
-  {
-    v10 = *(_DWORD **)(v5 + 1488);
-    *(_BYTE *)(v5 + 924) = 0;
-    v83 = ((int)v10[2] >> 31) & *v10;
-    v11 = (unsigned __int16 *)sub_105B470(*(int ***)(v5 + 1392));
-    if ( v83 )
-    {
-      if ( (unsigned __int16 *)v83 == v11 )
-      {
-        v81 = (*(int *)(*(_DWORD *)(*(_DWORD *)(v5 + 96) + 128) + 8) >> 31) & **(_DWORD **)(*(_DWORD *)(v5 + 96) + 128);
-        v80 = v81 ? sub_1906210(*(_DWORD *)(dword_4DE6D48 + 928)) : 1;
-        sub_413460(*(_DWORD **)(v5 + 164), &v73);          // vec3 payload
-        if ( ((1 << (*((_WORD *)off_28EA4C0 + 33) & 0x1F))
-            & *(_DWORD *)(*(_DWORD *)(v5 + 64) + 4 * (*((unsigned __int16 *)off_28EA4C0 + 33) >> 5))) == 0 )
-        {
-          v82 = 0;
-          sub_407A00((char **)&v82, "No Boarding");
-          ...
-          v78 = *(__m128 **)(*(_DWORD *)(v5 + 1392) + 460);
-          ...
-          v82 = v78 == (__m128 *)2;
-          v14 = *(_DWORD *)(v5 + 1480) == 4;
-          ...
-          v77 = v16 == 2;
-          v17 = sub_121F3E0((_DWORD *)v5);
-          sub_107EC20((char *)v85, SHIDWORD(v76), v17, v77, (__int64 *)v78, (char)v79, v80, v81, v82, (char **)v83);
-```
+> *Decompiler listing (28 lines) left out: it is the game's code. Open these addresses in your own database: 0x00407A00, 0x00413460, 0x0105B470, 0x0107EC20, 0x0121F3E0, 0x01906210.*
+
 
 Reading strictly from the quoted code:
 

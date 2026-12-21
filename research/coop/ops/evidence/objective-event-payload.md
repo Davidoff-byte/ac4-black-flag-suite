@@ -19,31 +19,8 @@ No mission id and no objective id are present in any observed raise. Details in 
 
 `9CD730.c` (VA `0x9CD730`, size 123) — **1 payload int**:
 
-```c
-int __thiscall sub_9CD730(const char ***this, int a2, int a3)
-{
-  v4 = this + 7;
-  sub_D587F0(this + 7);                                   // enter critical section
-  v5 = (int *)sub_9CAB80(this + 33, (char **)&a2);        // map lookup, key = a2 (a char*)
-  if ( v5 ) v6 = *v5; else v6 = 0;                        // v6 = record*
-  result = ((int (__thiscall *)(const char ***))(*this)[9])(this);   // bus-enabled gate
-  if ( (_BYTE)result )
-  {
-    if ( v6 )
-    {
-      result = (*(int (__cdecl **)(int, unsigned int, int, int))(*(_DWORD *)(v6 + 12) + 16))(
-                 *(_DWORD *)(v6 + 12) + 4,                         // arg1: delegate+4
-                 *(_DWORD *)(*(_DWORD *)(v6 + 12) + 12) & 0xFFFFFFFC, // arg2: delegate+12, low 2 bits cleared
-                 v6,                                                // arg3: the record
-                 a3);                                               // arg4: payload int
-      if ( (_BYTE)result )
-        result = sub_9CD110(this, (char **)v6);                // finaliser
-    }
-  }
-  if ( v4 ) return sub_AC6580(v4);                          // leave critical section
-  return result;
-}
-```
+> *Decompiler listing (23 lines) left out: it is the game's code. Open these addresses in your own database: 0x009CAB80, 0x009CD110, 0x009CD730, 0x00AC6580, 0x00D587F0, 0xFFFFFFFC.*
+
 
 `9CD6B0.c` (VA `0x9CD6B0`, size 127) — **2 payload ints**, byte-for-byte the same body with one
 extra argument:
@@ -263,24 +240,8 @@ offset* of `0x25A210C` was not quoted line-by-line (**UNPROVEN at field level**,
 Direct, inline dispatch — `1600F80.c` (size 219), the queue-drain path. This is the fullest literal
 example, and it shows the whole sequence without helper indirection:
 
-```c
-      v2 = **(int ***)(v1 + 292);
-      v4 = *v2;
-      v5 = v2[2] >> 31;
-      ...
-      v7 = sub_9CBB00(v3, "OBJECTIVE_STOP");
-      if ( ((unsigned __int8 (__thiscall *)(const char ***))(*v3)[9])(v3)
-        && v7
-        && (*(unsigned __int8 (__cdecl **)(int, unsigned int, int, int, int))(*(_DWORD *)(v7 + 12) + 16))(
-             *(_DWORD *)(v7 + 12) + 4,
-             *(_DWORD *)(*(_DWORD *)(v7 + 12) + 12) & 0xFFFFFFFC,
-             v7,
-             v5 & v4,      // a3
-             5) )          // a4
-      {
-        sub_9CD110(v3, (char **)v7);
-      }
-```
+> *Decompiler listing (16 lines) left out: it is the game's code. Open these addresses in your own database: 0x009CBB00, 0x009CD110, 0xFFFFFFFC.*
+
 
 `v5 = v2[2] >> 31` is an arithmetic shift, so `v5 & v4` is `v2[0]` when `v2[2] >= 0`, else `0`.
 `1601260.c` is the same loop shape and passes `*(_DWORD *)(this + 32)` as `a4`:
@@ -324,24 +285,8 @@ values. Whatever they mean, they are values, not pointers to a mission/objective
 
 ## 6. The finaliser `sub_9CD110` — a formatting/notification chain
 
-```c
-int __thiscall sub_9CD110(const char ***this, char **a2)
-{
-  v8 = 0;
-  sub_981100((int)a2, (char **)&v8);            // derive a second string from the record
-  v3 = (const char *)v8;
-  if ( !v8 ) v3 = byte_1E3E570;                 // default: ""
-  v4 = *a2;                                     // record->name  (field +0)
-  if ( !*a2 ) v4 = (char *)byte_1E3E570;
-  sub_9CBB30(this, v4, (int)v3, *(_DWORD *)(dword_4DD5EDC + 4));
-  ...
-  if ( v8 )
-  {
-    v7 = sub_80AC30(dword_2AC40F4, v8);         // intern string -> id
-    return (*(int (__thiscall **)(_DWORD, int, int))(**(_DWORD **)dword_2AC40F0 + 20))(
-             *(_DWORD *)dword_2AC40F0, v6, v7);
-  }
-```
+> *Decompiler listing (16 lines) left out: it is the game's code. Open these addresses in your own database: 0x0080AC30, 0x00981100, 0x009CBB30, 0x009CD110.*
+
 
 and `sub_9CBB30` looks the name up in the `+0x7C` name array, formats, then fires the hook at
 `+0xA0`:

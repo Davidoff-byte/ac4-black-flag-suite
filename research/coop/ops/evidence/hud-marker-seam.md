@@ -69,24 +69,8 @@ Identifiers seen (occurrences): `removeIcon` 7, `setIcon` 6, `MapIcon_Player` 5,
 
 Sample hits (file = function VA, `|` line):
 
-```
-15D65B0.c | sub_986600(a2, "MINIMAP", v35);
-171B6E0.c | sub_7FC6E0((_DWORD *)this, (int)L"MiniMap:HeroIcon", (_DWORD *)(this + 232));
-114CC30.c | sub_7FE9A0(a2, L"MARKER_REMOVE", 2, (int)&v5);
-117D1D0.c | sub_7FE9A0(a2, L"MARKER_ADD", 4, (int)v14);
-1223620.c | sub_7FE9A0(a2, L"MARKER_FACTION_ADD", 3, (int)v10);
-12A9770.c | sub_7FE9A0(a2, L"MARKER_ADD", 3, (int)v14);
-1A550B0.c | sub_7FE9A0(a2, L"MARKER_ADD", 4, (int)v39);
-14DBDB0.c | sub_801690(*(_DWORD **)(this + 4), (int)L"removeCustomMarker");
-14DF800.c | L"placeCustomMarker",
-17351D0.c | sub_1B8C900((int)L"removeCustomMarker", L"CustomMarker", (int)L"-1");
-17497F0.c | sub_17451C0((_DWORD *)this, (int)&off_26EEA68, (char *)L"CustomMarker", (int)L"-1", v12, v13);
-17499A0.c | sub_7FC6E0((_DWORD *)this, (int)L"MapIconCustomMarker", (_DWORD *)(this + 244));
-14CC500.c | v5 = (wchar_t *)L"MapIcon_Player";
-14DB5A0.c | v15 = (wchar_t *)L"MapIcon_Player";
-14DB680.c | v4 = (wchar_t *)L"MapIcon_Player";
-171B6E0.c | sub_7FC6E0((_DWORD *)this, (int)L"MiniMap:HeroIcon", (_DWORD *)(this + 232));
-```
+> *Decompiler listing (16 lines) left out: it is the game's code. Open these addresses in your own database: 0x007FC6E0, 0x007FE9A0, 0x00801690, 0x00986600, 0x017451C0, 0x01B8C900.*
+
 
 ### The dispatcher
 
@@ -116,33 +100,8 @@ walks a name table (`off_27BEEA8`) — a debug/known-name list, useful later but
 → the same implementation is shared by several HUD component classes, i.e. it is a **base-class marker
 registration vfunc**, not an equipment-cycler special case:
 
-```c
-// 0x117D1D0  sub_117D1D0  size=452
-  v13 = *((_DWORD *)this + 14);
-  v17 = dword_2AC40EC;  v18 = 1;  v19 = 0;
-  sub_724130(&v17, v13, 0x1Eu);              // build GFx Value #1 from this+56
-  v4 = *(_DWORD *)this;
-  v20 = dword_2AC40EC;
-  v5 = *(int (__thiscall **)(char *))(v4 + 96);   // vfunc+96 -> icon/name for this component
-  v21 = 1;  v22 = 0;
-  v6 = v5(this);
-  sub_724130(&v20, v6, 0x1Eu);               // build GFx Value #2 from icon name
-  ...
-  v14[0] = this + 72;                        // arg0: this component's marker id
-  v14[1] = v7 + 12;                          // arg1: icon name payload
-  v8 = (unsigned __int8)*((_WORD *)this + 19);
-  if ( v8 == 1 || v8 == 39 || v8 == 3 || v8 == 2 || v8 == 38 || v8 == 31 || v8 == 42 || v8 == 43 || v8 == 32 )
-    v15 = a1_21;
-  else
-    v15 = a0_23;                             // two icon-name literals, unresolved (see UNPROVEN)
-  ...
-  sub_7FE9A0(a2, L"MARKER_ADD", 4, (int)v14);
-  if ( a3 )
-  {
-    v10 = *(int (__thiscall **)(char *))(*(_DWORD *)this + 96);
-    *(this + 68) |= 1u;                      // this+0x44 bit0 = "marker shown" flag
-    *((_DWORD *)this + 12) = v10(this);
-```
+> *Decompiler listing (25 lines) left out: it is the game's code. Open these addresses in your own database: 0x00724130, 0x007FE9A0, 0x0117D1D0.*
+
 
 `MARKER_REMOVE` — **`0x114CC30`** (`HudEquipmentCyclerFireComponent::vfunc_73`, `also_in` six vtables —
 0x26a25f8, 0x26a2720, 0x26a65f8, 0x26a8908, 0x26b2070, 0x271cca8), the symmetric counterpart:

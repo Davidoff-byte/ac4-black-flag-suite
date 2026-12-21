@@ -174,31 +174,8 @@ The per-pair proximity predicate `0x17255D0` is **installed as a callback** and 
 not from a full entity walk. `0x174AF70` (`174AF70.c`, size 366) is the install/registration body; the same
 thread of code that ends in `sub_1725720` (`CLCourtesanFlirt` — a flirt/scan action) shows the mechanism:
 
-```c
-// 0x174AF70  sub_174AF70  size=366
-void __thiscall sub_174AF70(int this)
-{
-  v2 = *(_DWORD *)(this + 12);                      // ctx (the perception-filter-like object)
-  *(_DWORD *)(this + 52) = this;
-  *(_DWORD *)(this + 56) = sub_17255D0;             // <-- the per-pair predicate, installed
-  sub_796370((void *)(this + 60), (int (__thiscall ***)(_DWORD))(this + 48));   // register with listener
-  v3 = sub_7B0BA0();
-  sub_777350((void *)(this + 60), v3);              // register with the global (broad-phase)
-  if ( !*(_DWORD *)(v2 + 120) )                     // ctx+0x78 = mode; 0 -> nothing to do
-    goto LABEL_16;
-  v4 = *(_DWORD *)(v2 + 100);                       // ctx+0x64 = array of 4-byte handles
-  v10 = v4 + 4 * *(unsigned __int16 *)(v2 + 106);   // ctx+0x6A = u16 count   -> end pointer
-  if ( v4 != v10 )
-  {
-    while ( !sub_133FA50(v4) )                      // resolve/validate one handle entry
-    {
-      v4 += 4;
-      if ( v4 == v10 )
-        goto LABEL_5;
-    }
-    goto LABEL_16;
-  }
-```
+> *Decompiler listing (23 lines) left out: it is the game's code. Open these addresses in your own database: 0x00777350, 0x00796370, 0x007B0BA0, 0x0133FA50, 0x017255D0, 0x0174AF70.*
+
 
 and then the query sphere is placed on the predicate object and one entry is selected:
 

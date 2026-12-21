@@ -339,36 +339,8 @@ silently constructs. Confirmed: unsuitable as a resolver; using it on a stale id
 size `0xCC`, `__thiscall`, 4 parameters (registry in `ecx` + 3 stack args ⇒ `retn 12`; the single call site at
 `9f0b58..9f0b5a` pushes exactly 3).
 
-```c
-signed __int32 __thiscall sub_A200D0(volatile signed __int32 *this, int a2, char a3, char a4)
-{
-  if ( a2 )                                            /*0xa200e0*/
-  {
-    sub_D587F0(&unk_4DD601C);                          // lock
-    if ( byte_27F4AC6 )                                /*0xa200f7*/
-    {
-      if ( a4 )                                        // fast path
-      {
-        v4 = (signed __int32 *)sub_A1E8D0(a2, 0, 0);   // reverse lookup by OWNER
-        if ( v4 ) { v5 = *v4; return v5; }             // -> entry[0] = id_lo
-        v7 = *(_DWORD *)(a2 + 4);
-        if ( (v7 & 0x3FFFF) != 0 && (v7 & 0x10000000) != 0 )
-          { v5 = sub_A076A0(a2); return v5; }          // persistent-id path
-      }
-      v8 = sub_A1EC40(a2);                              // 64-bit per IDA
-      v5 = v8;
-      if ( !v8 && a3 )                                  // create
-      {
-        v5 = _InterlockedIncrement(this + 2);           // registry+8: monotone counter
-        sub_A1F2F0(a2, v5, 0, 0, 0);                    // register (obj, new id)
-      }
-      return v5;
-    }
-    sub_AC6580(&unk_4DD601C);                           // unlock
-  }
-  return 0;                                             /*0xa20128*/
-}
-```
+> *Decompiler listing (28 lines) left out: it is the game's code. Open these addresses in your own database: 0x00A076A0, 0x00A1E8D0, 0x00A1EC40, 0x00A1F2F0, 0x00A200D0, 0x00A200E0, 0x00A200F7, 0x00A20128, 0x00AC6580, 0x00D587F0, 0x10000000.*
+
 
 Semantics: reverse-index lookup `owner → id_lo`; fall back to the object's own persistent handle when
 `obj+4 & 0x3FFFF` and `obj+4 & 0x10000000` are both set; otherwise read the id from the object; mint a new one

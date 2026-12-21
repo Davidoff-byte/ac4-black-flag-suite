@@ -21,6 +21,19 @@ The repo is **private**. Nothing below is done yet unless it is ticked. Owner de
 - [ ] **C++ plugins build from this tree.** Not tried yet; their `build.bat` files were written for
   the local workspaces.
 
+## Checked on 2026-12-21 (collaborator package)
+
+- [x] **Scan of the whole tree** for tokens, keys, emails, Steam and EOS ids, private network addresses and executables:
+  none found. Private network addresses in the notes were redacted.
+- [x] **Long decompiler listings removed** from 56 notes (98 listings, replaced by their addresses), and quoted source
+  lines removed from the 972 claims. Short fragments remain, so item 3 below is reduced, not closed.
+- [ ] **History.** Only the current files are cleaned. Commits before the collaborator package still hold the untrimmed
+  notes. Do not make this repository public: publish from a new one that starts with the cleaned files.
+- [x] **Rust builds and tests pass** from this tree with BF-RW beside it.
+- [ ] **C++ plugins build from this tree.** Still not tried.
+- [ ] **Save folder name.** Install scripts and notes use `save3dmgames`, the folder the owner's copy uses. Make it a
+  parameter before this goes public.
+
 ## Must be settled before public
 
 1. **BF-RW / `bf_assets` (owner).** Every Rust tool depends on `bf_assets` from
@@ -55,5 +68,5 @@ The repo is **private**. Nothing below is done yet unless it is ticked. Owner de
 
 ## Going public
 
-Only on the owner's go: `gh repo edit Davidoff-byte/ac4-black-flag-suite --visibility public
+Only on the owner's go, and on a new repository without the old history: `gh repo edit <owner>/<repo> --visibility public
 --accept-visibility-change-consequences`.

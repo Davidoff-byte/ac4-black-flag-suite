@@ -1,0 +1,40 @@
+{
+  "manifest": "FREEZE-v13",
+  "version": "v13",
+  "project": "ac4-living-caribbean",
+  "phase": 6,
+  "frozen_utc": "2026-12-21T19:35:30Z",
+  "note": "N3-v1 card for CORE-V5 step 3. v1-v12 untouched.",
+  "files": [
+    {
+      "role": "card",
+      "file": "oracles/N3-manhunt-hunters-v1.md",
+      "sha256": "46734f18891f18167d71da0fdd7bbe6c2a4b91978eaa4d47ea55cd29b47cb08a",
+      "bytes": 2031
+    },
+    {
+      "role": "checker",
+      "file": "work/phase6/tools/check_n3.py",
+      "sha256": "8b42a1b604e848a10c966767aad7b5abc4c3cfe30f28c797fa5a5fa63146d81a",
+      "bytes": 3260
+    },
+    {
+      "role": "build",
+      "file": "work/phase2/build-cache/AC4LivingCaribbean-CORE-V5-N3-eb6f9a8f.asi",
+      "sha256": "eb6f9a8f98f14f431fa05b320ff53caeca322c750cca89b6c15415cb5eba3fbb",
+      "bytes": 744960
+    },
+    {
+      "role": "source",
+      "file": "src/AC4LivingCaribbean/native_hunt.cpp",
+      "sha256": "4f70ff1085f792fee77bc91446a7ef489605024c9c85d52ecc0233917e9627bc",
+      "bytes": 7210
+    },
+    {
+      "role": "source",
+      "file": "src/AC4LivingCaribbean/native.cpp",
+      "sha256": "2dffd854add185477478734f4876942fdbd4678a9fb33f83dfec41139916cb70",
+      "bytes": 16081
+    }
+  ]
+}

@@ -99,55 +99,8 @@ Reachable only virtually: `xrefs_to 0x1225A10` = **1** reference, `0x12279BE` in
 
 Verbatim (Hex-Rays, `include_addresses=false`), abridged at the marked points:
 
-```c
-void __thiscall sub_1225A10(int this, float a2)
-{
-  v2 = a2;
-  v4 = *(float *)(this + 208);                 // +0xD0 current
-  if ( a2 != v4 )
-  {
-    if ( v4 > a2 )                             // a2 < current  ==  DAMAGE
-    {
-      if ( (*(_BYTE *)(this + 352) & 1) != 0 ) // +0x160 bit0: invulnerable -> IGNORE
-        return;
-      if ( *(_BYTE *)(this + 920) )            // +0x398
-      {
-        sub_169DF60();
-        if ( (unsigned __int8)sub_169DC80(6) ) return;   // paused/blocked
-        v2 = a2;
-      }
-    }
-    if ( (*(_BYTE *)(this + 352) & 8) != 0 && v2 < 1.0 ) { v2 = 1.0; a2 = 1.0; }  // floor 1.0
-    if ( *(float *)(this + 208) > 0.0 || v2 >= 0.0 )
-    {
-      v23 = 0.0;
-      if ( (unsigned __int8)sub_11F7070(&v23) && a2 < v23 ) a2 = v23;   // absolute minimum clamp
-      ...
-      v11 = *(double (__thiscall **)(_DWORD))(*(_DWORD *)this + 440);   // slot 0x1B8 = max
-      v23 = *(float *)(v9 + 88);
-      v12 = v11(this);  v23 = v12 * v23;  v10 = v23;                    // max * coeff
-      ...
-      sub_A014A0((void *)this, v14, 0);        // v14 = dword_4DEAD5C if reaching 0, else dword_4DEADE0
-LABEL_45:
-      *(float *)(this + 208) = a2;             // <<< THE WRITE (+0xD0)
-      sub_1220B60(this);                       // recompute HealthState + regen threshold + HUD
-      v15 = *(_DWORD *)(this + 1392);
-      if ( v15 && *(_BYTE *)(this + 920) )
-      {
-        v16 = a2 / *(float *)(this + 180);     // fraction of +0xB4
-        if ( v16 <= 0.0 || (v17 = 1065353216, v16 >= 1.0) ) v16 = *(float *)&v17;   // clamp 0..1
-        *(float *)(v15 + 812) = v16;           // <<< the HUD bar's source (+0x32C of that object)
-      }
-      v18 = sub_1082810();                     // damage-info record
-      ...
-      *(_DWORD *)(v18 + 12) = 6;
-      *(float *)(v18 + 216) = *(float *)(this + 208) / *(float *)(this + 180);
-      ...
-      *(float *)(this + 1312) = *(float *)(this + 208);   // mirror at +0x520
-    }
-  }
-}
-```
+> *Decompiler listing (47 lines) left out: it is the game's code. Open these addresses in your own database: 0x00A014A0, 0x01082810, 0x011F7070, 0x01220B60, 0x01225A10, 0x0169DC80, 0x0169DF60.*
+
 
 So one `__thiscall` call does everything the raw field write does not: invulnerability, floor,
 minimum clamp, the zero-HP event (`dword_4DEAD5C`) vs still-alive (`dword_4DEADE0`), `HealthState`,
@@ -162,56 +115,8 @@ the "re-check and fire death" companion.
 This is **regeneration**, and it does not touch the field directly — it goes through the same
 `vtable+0x12C` setter.
 
-```c
-void __thiscall sub_1211EE0(char *this)
-{
-  if ( *(this + 920) )                                   // +0x398 gate for the whole update
-  {
-    if ( *((_DWORD *)this + 348) )                       // +0x15C: damage/health state object exists
-    {
-      sub_169DF60();
-      if ( (unsigned __int8)sub_169DC80(2) != 1 )
-      {
-        v14 = ((double (__thiscall *)(char *))*(_DWORD *)(*(_DWORD *)this + 436))(this);        // slot 0x1B4 = +0xD0
-        if ( v14 / ((double (__thiscall *)(char *))*(_DWORD *)(*(_DWORD *)this + 440))(this)    // slot 0x1B8 = +0xB4
-               >= *(float *)(*((_DWORD *)this + 350) + 1360)
-          || (unsigned __int8)sub_408E00(this + 1160) )
-          sub_12086D0(0);
-        ...
-        else if ( *(this + 1616) )
-        {
-          if ( (unsigned __int8)sub_408E00(this + 1592) )
-          {
-            v3 = *((float *)this + 52);                  // +0xD0 high dword? -> +0xD0 current
-            if ( v3 != *((float *)this + 45) )           // != +0xB4 max   <<< ARMED BY OUR WRITE
-            {
-              v4 = *((float *)this + 53);                // +0xD4 HealthRegenerationStateThreshold
-              if ( v4 == -1.0 || v3 < v4 )               // <<< regen gate
-              {
-                if ( (unsigned __int8)sub_11EA0D0(this) )// "may regenerate now"
-                {
-                  v12 = *(float *)(*(_DWORD *)(*((_DWORD *)this + 41) + 92) + 2208);
-                  v17 = *(float *)(*((_DWORD *)this + 350) + 1380);       // per-ship regen rate
-                  v5 = sub_1944940();
-                  v6 = sub_194E860(v5);                                    // engine time
-                  v7 = *((float *)this + 45);                              // +0xB4 max
-                  v13 = (v6 + v17) * v12;
-                  v8 = (float)(v7 * v13) + *((float *)this + 52);          // max*rate*dt + current
-                  if ( *((float *)this + 53) != -1.0 ) v7 = *((float *)this + 53);
-                  if ( v7 < v8 ) v8 = v7;                                 // clamp to +0xD4 (or max)
-                  (*(void (__thiscall **)(char *, float))(*(_DWORD *)this + 300))(this, COERCE_FLOAT(LODWORD(v8)));
-                  //   ^^^^ vtable byte offset 300 = 0x12C  ==  sub_1225A10
-                }
-              }
-            }
-          }
-        }
-        ...
-      }
-    }
-  }
-}
-```
+> *Decompiler listing (48 lines) left out: it is the game's code. Open these addresses in your own database: 0x00408E00, 0x011EA0D0, 0x012086D0, 0x01211EE0, 0x01225A10, 0x0169DC80, 0x0169DF60, 0x01944940, 0x0194E860.*
+
 
 Quoted instruction addresses inside it (from the scoped listing of `0x1211EE0–0x1212150`):
 
