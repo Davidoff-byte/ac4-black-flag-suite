@@ -22,6 +22,8 @@
 #include <tlhelp32.h>
 
 #include "editor_view.h"
+#include "editor_flow.h"
+#include "editor_names.h"
 EditorView g_view{};
 void OverlayStart();
 void OverlayShot(const char* path);
@@ -91,7 +93,7 @@ struct EdCam { volatile LONG on; bool init; float pos[3]; Quat base; float yaw, 
 static EdCam g_cam{};
 
 static void HookPad();
-static int g_undoN = 1, g_stroke = 0, g_sessionStroke = 0; static DWORD g_olderAsk; static bool g_sizing;
+static int g_undoN = 1, g_stroke = 0, g_sessionStroke = 0; static DWORD g_olderAsk;
 // Anything that changes the map bumps g_editGen; a save remembers the value it wrote (g_savedGen), so the panel can say
 // "unsaved changes". Toasts: one short line on screen for 2.5 s after an action (game thread only).
 static volatile LONG g_editGen, g_savedGen, g_saveGen;
@@ -196,7 +198,7 @@ static uint64_t WorldId(void* w);
 // whose target world is the own map, as AC4-SDK v2/engine/travel.cpp: manager *0x04E376F4, u16 count +0xE, handles
 // at *(+0x8); entry +0x8 name, +0xC target world handle, +0x10 reference handle; a handle's id at +0xC/+0x10), and
 // the editor opens once he has stood there for 15 s.
-static volatile LONG g_wantSave;   // test aid (watch "save" / "savereload"): as if LS (+ RB) were held
+static volatile LONG g_wantSave;   // 1 save, 2 save and restart: from the menu, or watch.txt "save" / "savereload"
 static bool g_importLoad;   // a map file was opened: the next editor frame loads it, saves it (the builder makes it from the untouched land) and restarts the game
 static bool g_reloadAfter;   // RB + hold LS: reload the game once the save is done
 static volatile LONG g_wantApp = -1; static DWORD g_wantAt; static bool g_openOnArrive; static DWORD g_arriveSince;
@@ -233,7 +235,7 @@ static bool OwnWorld(void* w) {   // by its arrival point, or by the world the w
     void* e = FindOwnMapEntry(); return e && HObj(*(uint32_t*)((uintptr_t)e + 0xC)) == w;
 }
 static bool SafeTravel(void* e, void* w) { __try { ((int(__thiscall*)(void*, void*))0x01A91BC0)(e, w); return true; } __except (ExAt(GetExceptionInformation())) { return false; } }
-static void OpenEditor() { static bool once; if (!once) { once = true; g_view.tab = kTabObjects; } HookPad(); g_cam.init = false; g_openFresh = true; InterlockedExchange(&g_cam.on, 1); Log("editor camera on"); }
+static void OpenEditor() { HookPad(); g_cam.init = false; g_openFresh = true; InterlockedExchange(&g_cam.on, 1); Log("editor camera on"); }
 static void Command(const wchar_t* id) {
     char a[128]; WideCharToMultiByte(CP_UTF8, 0, id, -1, a, sizeof a, nullptr, nullptr);
     // One press can arrive several times (menu key repeat, seen in game 2026-12-17): the same command within 400 ms is one.
@@ -249,7 +251,6 @@ static void Command(const wchar_t* id) {
     } else if (!strcmp(a, "ac4map_editor") || !strcmp(a, "ac4map_creator")) {
         g_wantAt = GetTickCount(); InterlockedExchange(&g_wantApp, a[7] == 'c' ? 1 : 0); Log("menu: %s chosen", a[7] == 'c' ? "Map Creator" : "Map Editor");
     } else if (!strcmp(a, "ac4map_freecam") || !strcmp(a, "ac4map_open")) {
-        static bool once; if (!once) { once = true; g_view.tab = kTabObjects; }   // later opens keep the last tab
         HookPad(); g_cam.init = false; g_openFresh = true; InterlockedExchange(&g_cam.on, g_cam.on ? 0 : 1);
         Log("editor camera %s", g_cam.on ? "on" : "off");
     } else {
@@ -363,7 +364,8 @@ static float Axis(int16_t v) { const float f = v / 32767.0f; return fabsf(f) < 0
 struct alignas(16) V4 { float x, y, z, w; };
 struct Cursor { volatile LONG ok; float p[3], n[3], dist; DWORD tid; };
 static Cursor g_cursor{};
-static float g_camFwd[3];
+static float g_camFwd[3]; static bool g_wet;   // g_wet: the cursor is on the sea's surface, not on anything solid
+static bool GroundHit() { return g_cursor.ok && !g_wet; }
 static Quat g_camQ{ 0, 0, 0, 1 };
 static float g_camFov = 1.0f;
 static bool CastRay(const float a[3], const float b[3], Cursor& out) {
@@ -490,8 +492,8 @@ static bool IsPlant(const std::string& n) {
 
 struct LibItem { uintptr_t templ; uint64_t id; float rows[12]; std::string name, datafile, kind, ship, look, from; float src[3]; };   // from: the source's map when not the Caribbean Sea
 struct PlacedRec { void* ent; float p[3]; std::string label; uint64_t id = 0; float yaw = 0; int stroke = 0; int sock = 0; bool baked = false; unsigned serial = 0; std::string route; bool tilted = false; float rot[9] = {}; };   // rot: its rows when tilted (a marker's silhouette)   // serial: stable identity for undo (indices shift on delete)   // baked: from an earlier session, already in the saved map
-struct Editor { void* ghost; int ghostItem; bool ghostLive; PlacedRec placed[4096]; int nPlaced; uint16_t prevButtons; int detail; float yaw, lift;
-                std::vector<LibItem> lib[kTabs]; bool libBuilt; DWORD lastScan; bool hudHidden; int tourTab, tourItem, tourFrames, stable; bool touring; };
+struct Editor { void* ghost; int ghostItem; bool ghostLive; PlacedRec placed[4096]; int nPlaced; int detail; float yaw, lift;
+                std::vector<LibItem> lib[kTabs]; bool libBuilt; DWORD lastScan; bool hudHidden; int stable; };
 static Editor g_ed{};
 
 // The library: every loaded static prop near the camera, one per distinct name, nearest first. A prop is an entity
@@ -1189,7 +1191,7 @@ static void CheckUnsaved() {
         if (gone || g_grSaved < (LONG)g_ground.size() || g_plSaved < g_ed.nPlaced) { Edited(); Log("unsaved: %u ground touches and %d pieces are not in the saved map yet%s", (unsigned)(g_ground.size() - g_grSaved), g_ed.nPlaced - (int)g_plSaved, gone ? ", and it holds some that were taken away" : ""); }
         bool& cut = g_cutOff[g_app == 1];
         if (cut) { cut = false; Edited(); Toast(true, "The last save was cut off, so the map is as it was before it - save again"); }
-        else if (ReadCount("ground_other.txt") > 0) Toast(true, "This map's ground shows after a save (RB + hold LS: save and restart)");
+        else if (ReadCount("ground_other.txt") > 0) Toast(true, "This map's ground shows after a save (Menu: Save and restart the game)");
         else if (gone) Toast(true, "The saved map still shows things you removed - save to take them out");
 }
 static bool g_booted;   // the Map Editor's live-only pieces were loaded at the start of play (BootLive)
@@ -1408,10 +1410,8 @@ static std::string NearestCell(float x, float y) {
     }
     return best;
 }
-// Search (LB + RS click, or F3 on the keyboard): type a word, every tab's items with it in their name are found, the
-// first one picked; d-pad left / right go to the next and the one before; Enter, A or B end it (the pick stays).
-static bool g_libOpen; static uint16_t g_libMask;   // the full-screen Library (RS); buttons held when it closes stay out until let go
-static bool g_searching; static std::string g_query; static std::vector<std::pair<int, int>> g_hits; static int g_hitAt;
+// Search (Y in the Library): type a word on the keyboard, every tile with it in its name is shown.
+static bool g_searching; static std::string g_query;
 static std::set<uint64_t> g_peopleIds;   // ids of the People tab's townsfolk (for the "too many close together" warning)
 static volatile LONG g_fakeDown;   // test aid ("press HEX" in watch.txt): buttons counted as pressed on the next editor frame
 static char g_find[64];   // test aid ("find TEXT" in watch.txt): the next frame picks the first item of the tab whose name has TEXT
@@ -1718,7 +1718,7 @@ static void ApplyMapSettings() {   // render-camera hook, every frame: each time
 // world list world+0x80/+0x84, record +0xC = the entity's file id = its id in names.txt). Saved as build-mod moves / hides; a detail
 // change is the original hidden plus a copy with its own LOD levels (Add.lod) at the same matrix. MapCreator\changes.txt.
 struct Sel { void* ent; uint64_t id; int pi = -1; };
-static bool g_eraseOn; static Sel g_hover; static std::string g_hoverName;   // pi: index of one of your own placed pieces (ent may then be null: not loaded, or not saved yet)
+static Sel g_hover; static std::string g_hoverName;   // pi: index of one of your own placed pieces (ent may then be null: not loaded, or not saved yet)
 static Sel g_sel{};
 static bool Selected() { return g_sel.ent || g_sel.pi >= 0; }
 static void SaveChanges() { Edited(); g_chDirty = true; }   // FlushFiles writes them
@@ -1768,42 +1768,6 @@ static bool IsScenery(uint32_t e) {
         if (!any) return false; if (!strcmp(cn, "Visual")) vis = true;
     }
     return vis;
-}
-static void SelectNear(void* w, bool quiet = false) {
-    const uint32_t arr = Rd<uint32_t>((uintptr_t)w + 0x80), cnt = Rd<uint32_t>((uintptr_t)w + 0x84);
-    float best = 6.0f * 6.0f; g_sel = {};
-    int bp = -1; float bpd = 6.0f * 6.0f;   // the nearest of your own placed pieces
-    for (int i = 0; i < g_ed.nPlaced; ++i) {
-        const PlacedRec& r = g_ed.placed[i];
-        const float d = (r.p[0] - g_cursor.p[0]) * (r.p[0] - g_cursor.p[0]) + (r.p[1] - g_cursor.p[1]) * (r.p[1] - g_cursor.p[1]) + (r.p[2] - g_cursor.p[2]) * (r.p[2] - g_cursor.p[2]);
-        if (d < bpd) { bpd = d; bp = i; }
-    }
-    for (uint32_t i = 0; arr && i < cnt && i < 200000; ++i) {
-        const uint32_t rec = Rd<uint32_t>(arr + 4 * i); if (!rec || Rd<int32_t>(rec + 8) >= 0) continue;
-        const uint32_t e = Rd<uint32_t>(rec); if (!e || (void*)e == g_ed.ghost) continue;
-        const uint64_t id = Rd<uint64_t>(rec + 0xC); auto nm = g_names.find(id); if (nm == g_names.end()) continue;
-        if (nm->second.datafile.compare(0, 4, "Cell")) continue;                     // mission layers stay as the story has them
-        if (!IsScenery(e)) continue;
-        auto ch = g_changes.find(id); if (ch != g_changes.end() && ch->second.hidden) continue;
-        const float dx = Rd<float>(e + 0x40) - g_cursor.p[0], dy = Rd<float>(e + 0x44) - g_cursor.p[1], dz = Rd<float>(e + 0x48) - g_cursor.p[2];
-        const float d = dx * dx + dy * dy + dz * dz; if (d < best) { best = d; g_sel = { (void*)e, id }; }
-    }
-    if (bp >= 0 && bpd <= best + 1.0f) {   // yours wins a near tie: it is what was just put there
-        const PlacedRec& r = g_ed.placed[bp]; void* e = r.ent;
-        // a saved piece is in the world with no name of ours: the entity standing exactly where the piece went
-        for (uint32_t i = 0; !e && arr && i < cnt && i < 200000; ++i) {
-            const uint32_t rec = Rd<uint32_t>(arr + 4 * i); if (!rec || Rd<int32_t>(rec + 8) >= 0) continue;
-            const uint32_t en = Rd<uint32_t>(rec); if (!en || (void*)en == g_ed.ghost) continue;
-            if (fabsf(Rd<float>(en + 0x40) - r.p[0]) < 0.05f && fabsf(Rd<float>(en + 0x44) - r.p[1]) < 0.05f && fabsf(Rd<float>(en + 0x48) - r.p[2]) < 0.05f) e = (void*)en;
-        }
-        g_sel = { e, 0, bp };
-        if (quiet) return;
-        Log("select: placed piece %d (%s), %.1f m from the cursor, %s", bp, r.label.c_str(), sqrtf(bpd), e ? "in the world" : "not in the world (marker)");
-        Toast(false, "Selected: %s  (placed by you)", r.label.c_str());
-    }
-    else if (quiet) return;
-    else if (g_sel.ent) { Log("select: %s (%llX) %.1f m from the cursor", g_names[g_sel.id].name.c_str(), (unsigned long long)g_sel.id, sqrtf(best)); Toast(false, "Selected: %s", Pretty(g_names[g_sel.id].name).c_str()); }
-    else Toast(true, "Nothing within 6 m of the cursor to select");
 }
 static void LiveForget();   // live ground: what was changed in the world that is gone
 static void* EntOf(void* w, uint64_t id) {
@@ -2156,7 +2120,7 @@ static bool CopyToHand(const std::string& label, uint64_t id, float yaw) {
                 if (pass == 0 ? l.name == label : (id && l.id == id)) {
                     g_jumpTab = t; g_jumpItem = (int)i; g_ed.yaw = yaw; g_sel = {};
                     Log("copy: %s -> tab %d item %d, turn %.0f", label.c_str(), t, (int)i, yaw * 57.2958f);
-                    Toast(false, "Copied %s - A puts copies down, the sticks take it anywhere", l.name.c_str());
+                    Toast(false, "A copy of %s is in your hand", l.name.c_str());
                     return true;
                 }
             }
@@ -2181,7 +2145,7 @@ static void EditPlaced(const Pad* p, uint16_t b, uint16_t down) {
         if (!r.serial) r.serial = ++g_serial;
         auto it = std::find(g_gather.begin(), g_gather.end(), r.serial);
         if (it != g_gather.end()) { g_gather.erase(it); Toast(false, "Let go of %s  (%u gathered)", r.label.c_str(), (unsigned)g_gather.size()); }
-        else { g_gather.push_back(r.serial); Toast(false, "Gathered %s  (%u) - select more with RB + A, RB + Y makes the set", r.label.c_str(), (unsigned)(g_gather.size() + g_gatherObj.size())); }
+        else { g_gather.push_back(r.serial); Toast(false, "Gathered %s  (%u). Aim at the next one, or make the set from Adjust", r.label.c_str(), (unsigned)(g_gather.size() + g_gatherObj.size())); }
         g_sel = {}; return;
     }
     if ((down & (0x4000 | 0x0080)) && (b & 0x0200)) {   // RB + X: a stop of his walk at the cursor; RB + RS: no walk of his own
@@ -2193,9 +2157,9 @@ static void EditPlaced(const Pad* p, uint16_t b, uint16_t down) {
         else if (!(v.size() >= 3 && near2(v.front().p, g_cursor.p)) && !(!v.empty() && near2(v.back().p, g_cursor.p)) && !OnNav(g_cursor.p)) { Toast(true, "People can't walk there (no walking ground for them) - try nearer the old paths"); Log("route: %.1f %.1f %.1f is off the walking ground", g_cursor.p[0], g_cursor.p[1], g_cursor.p[2]); return; }
         else if (!v.empty() && !near2(v.back().p, g_cursor.p) && !(v.size() >= 3 && near2(v.front().p, g_cursor.p)) && !NavLine(v.back().p, g_cursor.p)) { Toast(true, "He can't walk straight there from the last stop - put a stop in between"); Log("route: no straight walk to %.1f %.1f", g_cursor.p[0], g_cursor.p[1]); return; }
         else if (v.empty()) {
-            if (!OnNav(r.p)) { Toast(true, "Move him onto walking ground first (A) - where he stands, people never come"); return; }
+            if (!OnNav(r.p)) { Toast(true, "Move him onto walking ground first: people never come where he stands"); return; }
             if (!NavLine(r.p, g_cursor.p)) { Toast(true, "He can't walk straight there - pick a nearer stop"); return; }
-            v.push_back({ { r.p[0], r.p[1], r.p[2] }, 0 }); v.push_back({ { g_cursor.p[0], g_cursor.p[1], g_cursor.p[2] }, 0 }); Toast(false, "Walk: 2 stops  (RB + X again: more; on a stop: wait there)"); }
+            v.push_back({ { r.p[0], r.p[1], r.p[2] }, 0 }); v.push_back({ { g_cursor.p[0], g_cursor.p[1], g_cursor.p[2] }, 0 }); Toast(false, "Walk: 2 stops. On a stop again: he waits there"); }
         else if (near2(v.back().p, g_cursor.p)) { static const float W[] = { 0, 5, 10, 20 }; int w = 0; while (w < 4 && W[w] != v.back().wait) ++w; v.back().wait = W[(w + 1) % 4]; Toast(false, "He waits %.0f s at this stop", v.back().wait); }
         else if (v.size() >= 3 && near2(v.front().p, g_cursor.p)) { round = !round; Toast(false, round ? "He walks round and round" : "He walks back the way he came"); }
         else if (v.size() >= 24) { Toast(true, "A walk has 24 stops at most"); return; }
@@ -2229,7 +2193,7 @@ static void EditPlaced(const Pad* p, uint16_t b, uint16_t down) {
         const std::string nm = r.label;
         for (int i = pi; i + 1 < g_ed.nPlaced; ++i) g_ed.placed[i] = g_ed.placed[i + 1];
         g_ed.placed[--g_ed.nPlaced] = PlacedRec{};
-        Log("select: placed piece %d deleted (%d placed)", pi, g_ed.nPlaced); Toast(false, "Deleted %s  (B undoes it)", nm.c_str()); g_sel = {}; return;
+        Log("select: placed piece %d deleted (%d placed)", pi, g_ed.nPlaced); Toast(false, "Deleted %s", nm.c_str()); g_sel = {}; return;
     }
     if (changed) {
         if (e) {
@@ -2284,7 +2248,7 @@ static void EditSelected(const Pad* p, uint16_t b, uint16_t down) {
         if ((down & 0x4000) && (b & 0x0200)) {
             if (it != g_gatherObj.end()) { g_gatherObj.erase(it); Toast(false, "Let go of %s  (%u gathered)", nmS.c_str(), (unsigned)(g_gather.size() + g_gatherObj.size())); }
             else if (!copyable()) Toast(true, "%s can't be copied (not in the library)", nmS.c_str());
-            else { g_gatherObj.push_back({ idS, nmS, { m[12], m[13], m[14] }, yawS }); Toast(false, "Gathered %s  (%u) - select more with RB + A, RB + Y makes the set", nmS.c_str(), (unsigned)(g_gather.size() + g_gatherObj.size())); }
+            else { g_gatherObj.push_back({ idS, nmS, { m[12], m[13], m[14] }, yawS }); Toast(false, "Gathered %s  (%u). Aim at the next one, or make the set from Adjust", nmS.c_str(), (unsigned)(g_gather.size() + g_gatherObj.size())); }
             Log("gather: map object %llX %s as %llX%s (%u)", (unsigned long long)g_sel.id, nmS.c_str(), (unsigned long long)idS, cat ? " (catalog)" : " (live only)", (unsigned)g_gatherObj.size());
             g_sel = {}; return;
         }
@@ -2316,26 +2280,27 @@ static void EditSelected(const Pad* p, uint16_t b, uint16_t down) {
     if (down & 0x0080) { c.detail = (c.detail + 1) % kDetails; changed = true; Toast(false, "Detail of %s: %s", Pretty(c.name).c_str(), kDetailNames[c.detail]); }   // RS: its detail
     if ((down & 0x2000) && (b & 0x0200)) {                                                      // RB + B: delete (500 m down, as build-mod hides)
         const float at[3] = { m[12], m[13], m[14] - 500.0f }; c.hidden = true; memcpy(c.m, m, 64); SetPos(e, at);
-        Toast(false, "Deleted %s  (B undoes it)", Pretty(c.name).c_str()); g_sel = {}; SaveChanges(); return;
+        Toast(false, "Deleted %s", Pretty(c.name).c_str()); g_sel = {}; SaveChanges(); return;
     }
     if (changed) { memcpy(c.m, m, 64); SaveChanges(); }
 }
 // Another world than the one the lists were loaded in (Edward travelled, or the game built the world again): every pointer in
 // them is dead, and the project may be the other app's. All of it is dropped and loads again for the world he is in now.
 // False: a save still reads the project - try again next frame.
+static void EditorReset();   // editor_game.inl
 static bool ResetSession() {
     if (g_saveState == 1 || g_plSaving >= 0) return false;
     FlushFiles(true); ++g_session;
     if (g_app >= 0 && g_ed.libBuilt) { int n = 0; while (n < g_ed.nPlaced && g_ed.placed[n].baked) ++n; g_runPl[g_app] = n; g_runGr[g_app] = (LONG)(std::min)(g_baked, g_ground.size()); }
     Log("session %u: another world (was %llX) - pieces, ground and library load again", g_session, (unsigned long long)g_sessId);
-    g_ed.ghost = nullptr; g_ed.ghostLive = false; g_ed.ghostItem = -1; g_ed.stable = 0; g_ed.touring = false; g_ed.nPlaced = 0; g_ed.libBuilt = false; g_booted = false;
+    g_ed.ghost = nullptr; g_ed.ghostLive = false; g_ed.ghostItem = -1; g_ed.stable = 0; g_ed.nPlaced = 0; g_ed.libBuilt = false; g_booted = false;
     for (auto& v : g_ed.lib) v.clear();
     g_sel = {}; g_hover = {}; g_hoverName.clear(); g_changes.clear(); g_sets.clear(); g_gather.clear(); g_gatherObj.clear(); g_setPreview = -1; g_brushes.clear();
     g_cundo.clear(); g_pundo.clear(); g_sundo.clear(); g_qundo.clear(); g_trimmed.clear(); g_undoN = 1; g_stroke = g_sessionStroke = 0; g_olderAsk = 0;
     g_ground.clear(); g_gz.clear(); g_gbase.clear(); g_gpaint.clear(); g_tunnelMouths.clear(); g_mouthDabs.clear(); g_tunnelHoles.clear(); g_baked = 0; g_gHeld = false; g_gKind = 0; g_flood = NAN;
     AcquireSRWLockExclusive(&g_roadLock); g_roadQ.clear(); ReleaseSRWLockExclusive(&g_roadLock); g_roadOk = false; g_chain = {};
     g_qsteps.clear(); g_qReward = 500; g_qUid = -1; g_title.clear(); g_naming = false; g_startOk = false; g_startYaw = 0; g_edge.clear(); g_edgeClosed = false; g_set = MapSettings{};
-    g_libOpen = false; g_searching = false; g_query.clear(); g_hits.clear(); g_hitAt = 0; g_jumpTab = -1;
+    g_searching = false; g_query.clear(); g_jumpTab = -1; EditorReset();
     g_liveOnly.clear(); g_liveFailed.clear(); g_peopleIds.clear(); g_maxQuid = 0; LiveForget();
     g_plOf[0] = 0; g_pl.clear(); g_plDirty = g_grDirty = g_chDirty = false; g_plSaved = g_grSaved = 0; g_saveState = 0; g_saveWhy[0] = 0; InterlockedExchange(&g_savedGen, g_editGen);
     g_sessW = nullptr; g_sessId = 0; g_app = -1; return true;
@@ -2359,7 +2324,8 @@ static void Notice(const char* t) { EnterCriticalSection(&g_viewCs); strcpy_s(g_
 static bool g_viewHeld;   // EditorFrame holds g_viewCs: a fault in between must let go of it (CamUpdate), or the picture thread waits for ever
 // What a picture taken in the game belongs to: the item itself, not its place in the list (a new set moves the list on).
 static int PicKey(const LibItem& l) { uint64_t h = 1469598103934665603ull ^ l.id; for (char c : l.name) h = (h ^ (uint8_t)c) * 1099511628211ull; return (int)((h ^ h >> 32) & 0x7FFFFFFF); }
-static bool GroundShows();
+static bool GroundShows(); static uint8_t* TerrObj(uint64_t id);
+#include "editor_game.inl"
 static void EditorFrame(const Pad* p) {
     void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!w) return;
     const uint64_t wid = WorldId(w); if (!wid) return;   // a loading world
@@ -2379,173 +2345,49 @@ static void EditorFrame(const Pad* p) {
         char f[MAX_PATH]; g_set = MapSettings{}; sprintf_s(f, "%ssettings.txt", g_proj); ReadSettings(f, g_set); g_edge.clear(); g_edgeClosed = false; LoadEdge();
         if (g_set.any()) PutSettings(w, wid, g_set);
         if (g_names.empty()) LoadNames(); BuildLibrary(w); LoadLife(); LoadCatalog(); LoadChanges(); LoadSizes(); LoadBrushes(); if (g_cellIds.empty()) LoadCellIds();
-        static bool toured; if (!toured) { toured = true; g_ed.touring = true; g_ed.tourTab = kTabObjects; g_ed.tourItem = 0; g_ed.tourFrames = 0; }
     }
     // The game's HUD off while editing: the debug command "ToggleHud" (registered at 0x13D3C2B, handler sub_13A22A0)
     // pushes HUD mode 14 with sub_133FD70(this = *0x4DE3788, 14) and pops it with sub_1345150(this, 14). UNVERIFIED live.
     if (!g_ed.hudHidden) { void* hm = (void*)Rd<uint32_t>(0x4DE3788); if (hm) { ((void(__thiscall*)(void*, int))0x133FD70)(hm, 14); g_ed.hudHidden = true; Log("hud: hidden"); } }
-    if (g_openFresh) { g_openFresh = false; g_ed.prevButtons = 0xFFFF; }
-    const uint16_t braw = p ? p->buttons : 0; g_libMask &= braw; const uint16_t b = braw & ~g_libMask; uint16_t down = b & ~g_ed.prevButtons; g_ed.prevButtons = b;
-    if (const uint16_t f = (uint16_t)InterlockedExchange(&g_fakeDown, 0)) { down |= f; Log("pad: test press %04X", f); }   // "press HEX" in watch.txt
-    if (g_imported && (down & ~0x0010)) { down &= 0x0010; Toast(true, "A map is being opened - wait for it (START exits)"); }   // only START (exit) still works
-    int tab = g_view.tab, item = g_view.item;
-    // The Library, full screen (RS opens it): d-pad moves over the picture grid, LB / RB the kind, X the detail, A takes the
-    // piece in hand, B (or RS) closes. Nothing else acts while it is open.
-    if (g_libOpen && !g_ed.touring && !g_searching) {
-        const bool srch = (down & 0x0080) && (b & 0x0100);   // LB + RS: search, the Library stays open
-        const int cols = kLibCols, nn = (int)g_ed.lib[tab].size();
-        if (down & 0x0100) { tab = (tab + kTabs - 1) % kTabs; if (g_app == 0 && tab < kTabPlants) tab = kTabs - 1; item = 0; }
-        if (down & 0x0200) { tab = (tab + 1) % kTabs; if (g_app == 0 && tab < kTabPlants) tab = kTabPlants; item = 0; }
-        if (nn) {
-            if (down & 0x0004) item = item > 0 ? item - 1 : 0;
-            if (down & 0x0008) item = item + 1 < nn ? item + 1 : nn - 1;
-            if (down & 0x0001) item = item >= cols ? item - cols : item;
-            if (down & 0x0002) item = item + cols < nn ? item + cols : (item / cols < (nn - 1) / cols ? nn - 1 : item);
-        }
-        if (down & 0x4000) { g_ed.detail = (g_ed.detail + 1) % kDetails; Toast(false, "Detail of what you place next: %s", kDetailNames[g_ed.detail]); }
-        if (down & (0x1000 | 0x2000 | (srch ? 0 : 0x0080))) {
-            g_libOpen = false; g_libMask = b;
-            if ((down & 0x1000) && nn) Toast(false, "In hand: %s", g_ed.lib[tab][item].name.c_str());
-            Log("library: closed");
-        }
-        down = srch ? 0x0080 : 0; g_view.tab = tab; g_view.item = item;
+    if (g_openFresh) { g_openFresh = false; g_flow.reset(); }
+    {   // the selected object can go away (its area unloads): checked twice a second
+        static int chk; if (g_sel.ent && ++chk >= 30) { chk = 0;
+            if (g_sel.pi < 0 ? EntOf(w, g_sel.id) != g_sel.ent : !InWorld(w, g_sel.ent)) { if (g_sel.pi >= 0) g_sel.ent = nullptr; else { g_carry.on = g_adjSel = false; g_sel = {}; if (g_flow.mode == fAdjust) g_flow.go(fBuild); Toast(true, "That piece is out of reach now: it stays where it was"); } } }
     }
-    bool jumped = false; if (g_jumpTab >= 0) { tab = g_jumpTab; item = g_jumpItem; g_jumpTab = -1; jumped = true; }
-    const bool lbHeld = (b & 0x0100) != 0;   // LB + d-pad tilts (the piece in hand or the selected one)
-    if ((down & 0x0004) && !lbHeld && !g_searching) { tab = (tab + kTabs - 1) % kTabs; jumped = false; }   // d-pad left / right: tool tab (the AC4 menus' tab bar)
-    if ((down & 0x0008) && !lbHeld && !g_searching) { tab = (tab + 1) % kTabs; jumped = false; }
-    if (g_app == 0 && tab < kTabPlants) tab = (down & 0x0004) && !lbHeld ? kTabs - 1 : kTabPlants;   // the Map Editor has no ground tools
-    if (tab != g_view.tab && !jumped) item = 0;
-    // Photo tour on first open: show each library item for a moment so the panel can take its picture.
-    if (g_ed.touring) {
-        if (b & 0xF03F) { g_ed.touring = false; down = 0; tab = g_view.tab; item = g_view.item; Toast(false, "Picture tour skipped - pictures are taken as you browse"); }   // any button ends it, and does nothing else
-        else {
-            tab = g_ed.tourTab; item = g_ed.tourItem;
-            if (++g_ed.tourFrames >= 14) {
-                g_ed.tourFrames = 0;
-                if (++g_ed.tourItem >= (int)g_ed.lib[g_ed.tourTab].size() || !g_ed.lib[g_ed.tourTab][g_ed.tourItem].templ) {
-                    g_ed.tourItem = 0;
-                    static const int order[] = { kTabObjects, kTabPlants, kTabMisc, kTabTerrain, kTabPaint }; int nx = -1;
-                    for (int o = 0; o < 3; ++o) if (order[o] == g_ed.tourTab) for (int q = o + 1; q < 4 && nx < 0; ++q) if (!g_ed.lib[order[q]].empty() && g_ed.lib[order[q]][0].templ) nx = order[q];
-                    if (nx >= 0) g_ed.tourTab = nx;
-                    else { g_ed.touring = false; tab = kTabObjects; item = 0; Log("tour: done"); }
-                }
-            }
-        }
-    }
-    // Select (RB + A): the map's own object nearest the cursor. While one is selected, A / B / X / Y / RS / RB + triggers act on it.
-    if (!g_ed.touring && (down & 0x1000) && (b & 0x0200) && g_cursor.ok) { SelectNear(w); down &= ~0x1000; }
-    {   // the selection's object can go away (its area unloads): checked twice a second
-        static int chk; if (g_sel.ent && g_sel.pi < 0 && ++chk >= 30) { chk = 0; if (EntOf(w, g_sel.id) != g_sel.ent) { g_sel = {}; Toast(true, "The selected object unloaded - select it again"); } }
-    }
-    if (g_sel.pi >= 0) { EditPlaced(p, b, down); down &= ~(0x1000 | 0x2000 | 0x4000 | 0x8000 | 0x0080); }
-    else if (g_sel.ent) { EditSelected(p, b, down); down &= ~(0x1000 | 0x2000 | 0x4000 | 0x8000 | 0x0080); }
-    int n = (int)g_ed.lib[tab].size();
-    if (n) {                                                            // up / down: library list (held: repeats; with RB: next letter)
-        const uint16_t lr = (lbHeld || g_searching || g_libOpen) ? 0 : (b & 0x0003); static int held = 0; held = lr ? held + 1 : 0;
-        const bool step = (down & 0x0003) || (held > 18 && held % 3 == 0);
-        const int dir = (lr & 0x0001) ? -1 : 1;
-        if (step && lr && (b & 0x0200)) {
-            // The live items from around the camera (unsorted) count as one group; the rest is sorted by name.
-            auto key = [&](int i) { const LibItem& l = g_ed.lib[tab][i]; return l.templ ? '\1' : (char)toupper((unsigned char)l.name[0]); };
-            const char c0 = key(item); int i = item;
-            for (int k = 0; k < n; ++k) { i = (i + dir + n) % n; if (key(i) != c0) break; }
-            if (dir < 0) { const char c1 = key(i); while (i > 0 && key(i - 1) == c1) --i; }
-            item = i;
-        } else if (step && lr) item = (item + dir + n) % n;
-    }
-    // RB + X: grid snapping off / 1 / 2 / 5 m (positions round to the grid; turns are always 15 degree steps)
-    static const int kSnaps[] = { 0, 1, 2, 5 }; static int snapAt = 0;
-    if ((down & 0x4000) && (b & 0x0200)) { snapAt = (snapAt + 1) % 4; if (kSnaps[snapAt]) Toast(false, "Snap to a %d m grid", kSnaps[snapAt]); else Toast(false, "Snap off"); }
-    else if (down & 0x4000) g_ed.yaw -= lbHeld ? 0.01745f : 0.2618f;    // X / Y: turn 15 degrees (LB: 1 degree)
-    if (!Selected()) { float ta = 0; const int tax = TiltPress(b, down, ta);   // LB + d-pad: tilt the piece in hand
-        if (tax == 0) g_tiltP += ta; else if (tax == 1) g_tiltR += ta;
-        if (tax >= 0) Toast(false, "Tilt %.0f\xC2\xB0 forward, %.0f\xC2\xB0 sideways  (RB + RS: straight again)", g_tiltP * 57.2958f, g_tiltR * 57.2958f); }
-    if ((down & 0x8000) && (b & 0x0200) && tab == kTabCaves) { g_chainOn = !g_chainOn; if (!g_chainOn) g_chain.ok = false; Toast(false, g_chainOn ? "Cave pieces join end to end" : "Cave pieces go anywhere"); }
-    else if (down & 0x8000) g_ed.yaw += lbHeld ? 0.01745f : 0.2618f;
-    g_view.snap = kSnaps[snapAt];
-    const bool brushing = n && item < n && (g_ed.lib[tab][item].kind == "brush" || g_ed.lib[tab][item].kind == "ground" || g_ed.lib[tab][item].kind == "surface");
-    g_sizing = false;   // the triggers always fly the camera up / down; with RB they change the thing in hand
-    if (p && (b & 0x0200) && !Selected() && brushing) { g_brushR += ((p->rt - p->lt) / 255.0f) * 9.0f * g_dt; if (g_brushR < 1) g_brushR = 1; if (g_brushR > 60) g_brushR = 60; }   // RB + triggers: brush size
-    else if (p && (b & 0x0200) && !Selected()) g_ed.lift += ((p->rt - p->lt) / 255.0f) * 3.0f * g_dt;   // RB + triggers: raise / lower
-    // Right stick click: detail of what is placed next (its own LOD levels in the saved map); with RB: reset turn and raise.
-    if ((down & 0x0080) && (b & 0x0200)) { g_ed.lift = 0; g_ed.yaw = 0; g_tiltP = g_tiltR = 0; Toast(false, "Turn, tilt and raise back to 0"); }
-    else if ((down & 0x0080) && !lbHeld && !g_searching && !g_libOpen) { g_libOpen = true; Log("library: open"); }   // RS: the Library
-    {   // search
-        static bool f3was; const bool f3 = (GetAsyncKeyState(VK_F3) & 0x8000) != 0; DWORD fg = 0; GetWindowThreadProcessId(GetForegroundWindow(), &fg);
-        const bool f3hit = f3 && !f3was && fg == GetCurrentProcessId(); f3was = f3;
-        if (!g_searching && !g_naming && !Selected() && (((down & 0x0080) && (b & 0x0100)) || f3hit)) {
-            g_searching = true; g_query.clear(); g_hits.clear(); g_hitAt = 0; down &= ~0x0080; Log("search: open");
-            if (g_typeCsOk) { EnterCriticalSection(&g_typeCs); g_typed[0] = 0; LeaveCriticalSection(&g_typeCs); }
-        } else if (g_searching) {
-            PollKeys();
-            char t[64] = ""; if (g_typeCsOk) { EnterCriticalSection(&g_typeCs); strcpy_s(t, g_typed); g_typed[0] = 0; LeaveCriticalSection(&g_typeCs); }
-            bool end = (down & (0x1000 | 0x2000)) != 0, changed = false;
-            for (char* c = t; *c && !end; ++c) { if (*c == '\n') end = true; else if (*c == '\b') { if (!g_query.empty()) { g_query.pop_back(); changed = true; } } else if (g_query.size() < 40) { g_query += *c; changed = true; } }
-            if (changed) {
-                g_hits.clear(); g_hitAt = 0; std::string q = g_query; for (auto& ch : q) ch = (char)tolower((unsigned char)ch);
-                if (!q.empty()) for (int T = 0; T < kTabs; ++T) for (int i = 0; i < (int)g_ed.lib[T].size(); ++i) {
-                    std::string nm = g_ed.lib[T][i].name; for (auto& ch : nm) ch = (char)tolower((unsigned char)ch);
-                    if (nm.find(q) != std::string::npos) g_hits.push_back({ T, i });
-                }
-                if (!g_hits.empty()) { tab = g_hits[0].first; item = g_hits[0].second; }
-                Log("search: '%s' %u found", g_query.c_str(), (unsigned)g_hits.size());
-            }
-            if (!g_hits.empty() && (down & 0x0003)) {
-                g_hitAt = (g_hitAt + ((down & 0x0001) ? -1 : 1) + (int)g_hits.size()) % (int)g_hits.size();
-                tab = g_hits[g_hitAt].first; item = g_hits[g_hitAt].second;
-            }
-            down &= ~(0x1000 | 0x2000 | 0x4000 | 0x8000 | 0x0080 | 0x000F);
-            if (end) { g_searching = false; Log("search: done ('%s', %u found)", g_query.c_str(), (unsigned)g_hits.size()); if (!g_query.empty()) Toast(false, g_hits.empty() ? "Nothing called \"%s\"" : "Search: %s", g_query.c_str()); }
-            n = (int)g_ed.lib[tab].size();
-        }
-    }
+    uint16_t held = p ? p->buttons : 0;
+    if (const uint16_t f = (uint16_t)InterlockedExchange(&g_fakeDown, 0)) { held |= f; Log("pad: test press %04X", f); }   // "press HEX" in watch.txt
+    uint16_t b = 0, down = g_imported ? 0 : PadFrame(w, p, held, b);   // a map is being opened: nothing else until it is in
+    CarryFrame();
     if (g_find[0]) {
-        EnterCriticalSection(&g_viewCs);
-        bool got = false;   // this tab first, then the others (the tab changes to the one it is on)
-        for (int tt = 0; tt < kTabs && !got; ++tt) { const int T = (tab + tt) % kTabs;
-            for (int i = 0; i < (int)g_ed.lib[T].size(); ++i) if (g_ed.lib[T][i].name.find(g_find) != std::string::npos) { tab = T; item = i; got = true; Log("find: %s -> tab %d item %d %s", g_find, T, i, g_ed.lib[T][i].name.c_str()); break; } }
-        g_find[0] = 0; LeaveCriticalSection(&g_viewCs); n = (int)g_ed.lib[tab].size();
+        bool got = false;
+        for (int T = 0; T < kTabs && !got; ++T) for (int i = 0; i < (int)g_ed.lib[T].size(); ++i) if (g_ed.lib[T][i].name.find(g_find) != std::string::npos) { TakeInHand(T, i); got = true; Log("find: %s -> tab %d item %d %s", g_find, T, i, g_ed.lib[T][i].name.c_str()); break; }
+        g_find[0] = 0;
     }
-    const LibItem* li = n ? &g_ed.lib[tab][item < n ? item : 0] : nullptr;
-    g_setPreview = li && li->kind == "set" && !Selected() ? (int)li->src[0] : -1;
-    // The Delete tool (krys 2026-12-18): what the cursor is on lights up red; A deletes it (as select + RB + B), B undoes.
-    g_eraseOn = li && li->kind == "erase" && !Selected();
-    if (g_eraseOn) {
-        static DWORD at; if (GetTickCount() - at > 150) { at = GetTickCount(); const Sel keep = g_sel; if (g_cursor.ok) SelectNear(w, true); else g_sel = {}; g_hover = g_sel; g_sel = keep; }
-        g_hoverName.clear();
-        if (g_hover.pi >= 0 && g_hover.pi < g_ed.nPlaced) g_hoverName = g_ed.placed[g_hover.pi].label;
-        else if (g_hover.ent) { auto nm = g_names.find(g_hover.id); if (nm != g_names.end()) g_hoverName = Pretty(nm->second.name); }
-        if (down & 0x1000) {
-            if (g_hover.ent || g_hover.pi >= 0) { g_sel = g_hover; g_hover = {}; if (g_sel.pi >= 0) EditPlaced(p, 0x0200, 0x2000); else EditSelected(p, 0x0200, 0x2000); g_sel = {}; }
-            else Toast(true, "Nothing under the cursor to delete (aim at it)");
-            down &= ~0x1000;
-        }
-    } else { g_hover = {}; g_hoverName.clear(); }
+    // what the tools below work with: a menu row's item for this one frame, or what is in hand
+    const int tab = g_fireTab >= 0 ? g_fireTab : g_tab;
+    const LibItem* li = g_fireTab >= 0 ? (g_fireItem >= 0 && g_fireItem < (int)g_ed.lib[tab].size() ? &g_ed.lib[tab][g_fireItem] : nullptr) : g_flow.camera() && !Selected() ? InHand() : nullptr;
+    g_setPreview = li && li->kind == "set" ? (int)li->src[0] : -1;
     const int want = li ? PicKey(*li) : -1;
     if (g_ed.ghost && g_ed.ghostItem != want) { RemoveEnt(g_ed.ghost); g_ed.ghost = nullptr; g_ed.ghostLive = false; g_ed.stable = 0; }
     if (!g_ed.ghost && li && !li->templ && (li->kind == "prop" || li->kind == "thing") && g_ed.libBuilt) {   // a piece from another island: load its block, then show it in hand
-        static uint64_t failedFor; void* t = nullptr;
-        if (li->id != failedFor && TryAcquireSRWLockExclusive(&g_loadL)) {
-            const int st = LiveCell(li->id, true); if (st == 2) t = ObjById(li->id); else if (st == 3) failedFor = li->id;
+        void* t = nullptr;
+        if (li->id != g_lookFailed && TryAcquireSRWLockExclusive(&g_loadL)) {
+            const int st = LiveCell(li->id, true); if (st == 2) t = ObjById(li->id); else if (st == 3) g_lookFailed = li->id;
             ReleaseSRWLockExclusive(&g_loadL);
         }
         if (t) { void* e = SafeInstantiate(t); if (e) { LibItem gl = *li; static const float I[12] = { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 }; bool zero = true; for (float f : gl.rows) if (f != 0) zero = false; if (zero) memcpy(gl.rows, I, sizeof I);
-            if (SafePoseAdd(w, e, gl, g_ed.yaw, g_cursor.p)) { KeepAlive(e); g_ed.ghost = e; g_ed.ghostItem = want; g_ed.ghostLive = true; Log("preview: %s live from its island -> %08X", li->name.c_str(), (unsigned)(uintptr_t)e); } } else failedFor = li->id; }
+            if (SafePoseAdd(w, e, gl, g_ed.yaw, g_cursor.p)) { KeepAlive(e); g_ed.ghost = e; g_ed.ghostItem = want; g_ed.ghostLive = true; Log("preview: %s live from its island -> %08X", li->name.c_str(), (unsigned)(uintptr_t)e); } } else g_lookFailed = li->id; }
     }
     if (!g_ed.ghost && li && li->templ) { g_ed.ghost = Instantiate(li->templ); if (g_ed.ghost) { AddTo(w, g_ed.ghost); g_ed.ghostItem = want; } Log("preview: %s -> %08X", li->name.c_str(), (unsigned)(uintptr_t)g_ed.ghost); }
     float at[3] = { g_cursor.p[0], g_cursor.p[1], g_cursor.p[2] + g_ed.lift };
-    if (g_view.snap) { const float gs = (float)g_view.snap; at[0] = floorf(at[0] / gs + 0.5f) * gs; at[1] = floorf(at[1] / gs + 0.5f) * gs; }
+    if (kSnaps[g_snapAt]) { const float gs = (float)kSnaps[g_snapAt]; at[0] = floorf(at[0] / gs + 0.5f) * gs; at[1] = floorf(at[1] / gs + 0.5f) * gs; }
     const int sock = li && tab == kTabCaves ? (int)li->src[1] : 0;
     if (li && !sock && li->id && li->kind != "brush" && li->kind != "ground" && li->kind != "surface") {   // its middle on the cursor
         const auto md = Middle(li->id); const float c = cosf(g_ed.yaw), sn = sinf(g_ed.yaw);
         at[0] -= md.first * c - md.second * sn; at[1] -= md.first * sn + md.second * c;
     }
-    g_view.chain = sock && g_chainOn && g_chain.ok; g_view.chainOn = g_chainOn;
-    if (g_view.chain) { float o[3], y; Chain nx; SocketPose(kSockets[sock - 1], g_chain, o, y, nx); memcpy(at, o, 12); g_ed.yaw = y; }
-    // While taking pictures the preview hangs 7 m in front of the camera, so it fills the picture.
-    if (g_ed.touring) for (int k = 0; k < 3; ++k) at[k] = g_cam.pos[k] + g_camFwd[k] * 7.0f;
-    if (g_ed.ghost && li && (g_cursor.ok || g_ed.touring)) {
+    if (sock && g_chainOn && g_chain.ok) { float o[3], y; Chain nx; SocketPose(kSockets[sock - 1], g_chain, o, y, nx); memcpy(at, o, 12); g_ed.yaw = y; }
+    if (g_ed.ghost && li && g_cursor.ok) {
         if (g_ed.ghostLive) { LibItem gl{}; static const float I[12] = { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 }; memcpy(gl.rows, I, sizeof I); Pose(g_ed.ghost, gl, g_ed.yaw, at); }
         else Pose(g_ed.ghost, *li, g_ed.yaw, at);
         ++g_ed.stable;
@@ -2555,17 +2397,16 @@ static void EditorFrame(const Pad* p) {
         char t[64] = ""; if (g_typeCsOk) { EnterCriticalSection(&g_typeCs); strcpy_s(t, g_typed); g_typed[0] = 0; LeaveCriticalSection(&g_typeCs); }
         bool end = false;
         if (g_naming) for (char* c = t; *c; ++c) { if (*c == '\n') { end = true; break; } if (*c == '\b') { if (!g_title.empty()) g_title.pop_back(); } else if (g_title.size() < 40) g_title += *c; }
-        if (g_naming && ((down & 0x2000) || tab != kTabWeather)) { end = true; down &= ~0x2000; }
-        if (g_naming && (down & 0x1000) && li && li->kind == "name") { end = true; down &= ~0x1000; }
+        if (g_nameEnd) end = g_naming;
         else if (!g_naming && (down & 0x1000) && li && li->kind == "name") { g_naming = true; down &= ~0x1000; Log("name: typing"); }
         if (end) { g_naming = false; while (!g_title.empty() && g_title.back() == ' ') g_title.pop_back(); KeepTitle(); Log("name: %s", g_title.c_str()); Toast(false, g_title.empty() ? "The map has no name yet" : "Map name: %s", g_title.c_str()); }
         for (auto& l : g_ed.lib[kTabWeather]) if (l.kind == "name") { const std::string nl = NameLabel(); if (l.name != nl) { EnterCriticalSection(&g_viewCs); l.name = nl; LeaveCriticalSection(&g_viewCs); } }
     }
-    // B on the Weather tab takes back the last weather or clock change first (it used to go past them to the placed pieces).
-    struct WUndo { MapSettings set; float hour; LONG hold; };
+    // Weather and clock changes are undone in turn with everything else.
+    struct WUndo { MapSettings set; float hour; LONG hold; int stroke; };
     static std::vector<WUndo> wundo; static unsigned wundoSess; if (wundoSess != g_session) { wundoSess = g_session; wundo.clear(); }
-    if ((down & 0x1000) && li && (li->kind == "weather" || li->kind == "time" || li->kind == "fog" || li->kind == "air")) { wundo.push_back({ g_set, *kGameHour, g_holdHour }); if (wundo.size() > 64) wundo.erase(wundo.begin()); }
-    if ((down & 0x2000) && tab == kTabWeather && !(li && li->kind == "edge") && !g_naming && !(b & 0x0200) && !wundo.empty()) {
+    if ((down & 0x1000) && li && (li->kind == "weather" || li->kind == "time" || li->kind == "fog" || li->kind == "air")) { wundo.push_back({ g_set, *kGameHour, g_holdHour, ++g_stroke }); if (wundo.size() > 64) wundo.erase(wundo.begin()); }
+    if ((down & 0x2000) && !(li && li->kind == "edge") && !(b & 0x0200) && !wundo.empty() && wundo.back().stroke > NewestStroke()) {
         const WUndo u = wundo.back(); wundo.pop_back(); down &= ~0x2000;
         const bool wx = u.set.weather != g_set.weather;
         g_set = u.set; *kGameHour = u.hour; g_holdHour = u.hold;
@@ -2576,29 +2417,28 @@ static void EditorFrame(const Pad* p) {
         Toast(false, wx ? (u.set.weather >= 0 ? "Undone: weather back" : "Undone: weather back to the game's own (shows after the next load)") : "Undone: clock back");
     }
     g_edgeOn = li && li->kind == "edge";
-    if (g_edgeOn && !Selected()) {
-        if ((down & 0x2000) && (b & 0x0200)) { down &= ~0x2000; g_edge.clear(); g_edgeClosed = false; KeepEdge(); Toast(false, "Play area edge removed"); Log("edge: cleared"); }
-        else if (down & 0x2000) { down &= ~0x2000; if (g_edgeClosed) g_edgeClosed = false; else if (!g_edge.empty()) g_edge.pop_back(); KeepEdge(); Toast(false, g_edge.empty() ? "No play area edge" : "Corner taken back (%u left)", (unsigned)g_edge.size()); }
+    if (g_edgeOn) {
+        if ((down & 0x2000) && !(b & 0x0200) && !g_edge.empty()) { down &= ~0x2000; if (g_edgeClosed) g_edgeClosed = false; else if (!g_edge.empty()) g_edge.pop_back(); KeepEdge(); Toast(false, g_edge.empty() ? "No play area" : "Corner taken back, %u left", (unsigned)g_edge.size()); }
         if (down & 0x1000) {
             down &= ~0x1000;
             float ep[3]; const bool on = EdgePoint(ep);
             if (!on) Toast(true, "Aim at the ground or the water for the edge");
-            else if (g_edgeClosed) Toast(true, "The edge is closed - B opens it again, RB + B removes it");
-            else if (g_edge.size() >= 3 && hypotf(ep[0] - g_edge[0][0], ep[1] - g_edge[0][1]) < (std::max)(3.0f, 0.03f * hypotf(ep[0] - g_cam.pos[0], ep[1] - g_cam.pos[1]))) { g_edgeClosed = true; KeepEdge(); Toast(false, "Play area closed: %u corners (it counts after a save)", (unsigned)g_edge.size()); Log("edge: closed, %u corners", (unsigned)g_edge.size()); }
-            else { if (g_edge.size() >= 64) Toast(true, "A play area has 64 corners at most - A at the first one closes it"); else { g_edge.push_back({ ep[0], ep[1], ep[2] }); KeepEdge(); Toast(false, g_edge.size() < 3 ? "Corner %u - A at the next corner" : "Corner %u - A at the first corner closes the edge", (unsigned)g_edge.size()); Log("edge: corner %.1f %.1f", ep[0], ep[1]); } }
+            else if (g_edgeClosed) Toast(true, "The play area is closed. Undo opens it again, Adjust removes it");
+            else if (g_edge.size() >= 3 && hypotf(ep[0] - g_edge[0][0], ep[1] - g_edge[0][1]) < (std::max)(3.0f, 0.03f * hypotf(ep[0] - g_cam.pos[0], ep[1] - g_cam.pos[1]))) { g_edgeClosed = true; KeepEdge(); Toast(false, "Play area closed, %u corners. It counts after a save and a restart", (unsigned)g_edge.size()); Log("edge: closed, %u corners", (unsigned)g_edge.size()); }
+            else { if (g_edge.size() >= 64) Toast(true, "A play area has 64 corners at most: the first one again closes it"); else { g_edge.push_back({ ep[0], ep[1], ep[2] }); KeepEdge(); Toast(false, g_edge.size() < 3 ? "Corner %u" : "Corner %u. The first corner again closes the area", (unsigned)g_edge.size()); Log("edge: corner %.1f %.1f", ep[0], ep[1]); } }
         }
     }
     g_roadOn = li && li->kind == "road"; if (!g_roadOn) g_roadOk = false;
-    if ((down & 0x1000) && li && li->kind == "road" && !Selected()) {   // A: the next point of the road
-        if (!g_cursor.ok) Toast(true, "Aim at the ground for the road");
-        else if (!g_roadOk) { memcpy(g_roadP, at, 12); g_roadOk = true; Toast(false, "The road starts here - A at the next point lays it, A here again ends it"); }
+    if ((down & 0x1000) && li && li->kind == "road") {   // A: the next point of the road
+        if (!GroundHit()) Toast(true, "Aim at the ground for the road");
+        else if (!g_roadOk) { memcpy(g_roadP, at, 12); g_roadOk = true; Toast(false, "The road starts here"); }
         else if (hypotf(at[0] - g_roadP[0], at[1] - g_roadP[1]) < 2.0f) { g_roadOk = false; Toast(false, "Road ended"); }
         else {
             const float len = hypotf(at[0] - g_roadP[0], at[1] - g_roadP[1]); const int st = ++g_stroke; const int sf = (int)li->src[0];
             RoadLeg g{ { g_roadP[0], g_roadP[1], g_roadP[2] }, { at[0], at[1], at[2] }, sf, st };
             AcquireSRWLockExclusive(&g_roadLock); g_roadQ.push_back(g); ReleaseSRWLockExclusive(&g_roadLock);
             Log("road: %s %.1f m from %.1f %.1f %.1f to %.1f %.1f %.1f, stroke %d", li->name.c_str(), len, g_roadP[0], g_roadP[1], g_roadP[2], at[0], at[1], at[2], st);
-            memcpy(g_roadP, at, 12); Edited(); Toast(false, "Road laid, %.0f m  (B takes it back; A goes on)", len);
+            memcpy(g_roadP, at, 12); Edited(); Toast(false, "Road laid, %.0f m", len);
         }
     }
     if ((down & 0x1000) && li && li->kind == "set") {   // A: the whole set around the cursor, one undo step
@@ -2612,12 +2452,12 @@ static void EditorFrame(const Pad* p) {
                 const int before = g_ed.nPlaced; PlaceLib(w, *l, p, g_ed.yaw + m.dyaw, stroke); n += g_ed.nPlaced - before;
             }
             Log("set: %s put down, %d pieces at %.2f %.2f %.2f (%d placed)", st.name.c_str(), n, at[0], at[1], at[2], g_ed.nPlaced);
-            Toast(false, "Set %s: %d pieces  (B takes them all back)", st.name.c_str(), n);
+            Toast(false, "Set %s: %d pieces put down", st.name.c_str(), n);
         }
     }
     if ((down & 0x1000) && li && li->kind == "goal") {   // A: a step of the map's quest
         const int k = (int)li->src[0];
-        if (k == 1 && !g_cursor.ok) Toast(true, "Aim at the ground where Edward has to go");
+        if (k == 1 && !GroundHit()) Toast(true, "Aim at the ground where Edward has to go");
         else if (k <= 4 && g_qsteps.size() >= 12) Toast(true, "A quest has 12 steps at most here");
         else if (k == 6 && g_qsteps.empty()) Toast(true, "The quest has no steps yet");
         else {
@@ -2630,7 +2470,7 @@ static void EditorFrame(const Pad* p) {
             else g_qsteps.clear();
             KeepQuest();
             if (k == 5) Toast(false, "Reward at the end: %d reales", g_qReward);
-            else if (k == 6) Toast(false, "Quest cleared  (B brings it back)");
+            else if (k == 6) Toast(false, "Quest cleared");
             else Toast(false, "Step %u: %s", (unsigned)g_qsteps.size(), kQText[k]);
             Log("quest: step kind %d, %u steps, reward %d", k, (unsigned)g_qsteps.size(), g_qReward);
         }
@@ -2645,7 +2485,7 @@ static void EditorFrame(const Pad* p) {
         else { armed.clear(); if (ShareImport(li->look, why)) { g_imported = true; g_importLoad = true; Toast(false, "Opening %s: it is built first (a few minutes), then the game restarts by itself", nm.c_str()); return; } else Toast(true, "%s", why); }
     }
     if ((down & 0x1000) && li && li->kind == "start") {   // A: Edward arrives here, facing the way the item is turned
-        if (!g_cursor.ok) Toast(true, "Aim at the ground to put Edward's arrival there");
+        if (!GroundHit()) Toast(true, "Aim at the ground to put Edward's arrival there");
         else {
             g_sundo.push_back({ g_startOk, { g_start[0], g_start[1], g_start[2] }, g_startYaw, ++g_stroke });
             memcpy(g_start, at, 12); g_startYaw = g_ed.yaw; g_startOk = true; KeepStart();
@@ -2654,13 +2494,13 @@ static void EditorFrame(const Pad* p) {
         }
     }
     if ((down & 0x1000) && li && li->kind == "air") {   // A: the haze colour
-        g_air = (LONG)li->src[0]; g_set.air = g_air; KeepSettings(); Log("air: %s (%06lX)", li->name.c_str(), g_air); Toast(false, "%s  (stays with the map after a save)", li->name.c_str());
+        g_air = (LONG)li->src[0]; g_set.air = g_air; KeepSettings(); Log("air: %s (%06lX)", li->name.c_str(), g_air); Toast(false, "%s", li->name.c_str());
     }
     if ((down & 0x1000) && li && li->kind == "fog") {   // A: the map's fog
         const float m = li->src[0];
         if (m < 0) { g_fogMul = 0; g_set.fog = -1; FogReset(); }
         else { g_fogMul = m; g_set.fog = (LONG)(m * 1000); }
-        KeepSettings(); Log("fog: %s (%.3f)", li->name.c_str(), m); Toast(false, "%s  (stays with the map after a save)", li->name.c_str());
+        KeepSettings(); Log("fog: %s (%.3f)", li->name.c_str(), m); Toast(false, "%s", li->name.c_str());
     }
     if ((down & 0x1000) && li && li->kind == "weather") { g_wantPreset = (LONG)li->src[0]; ApplyWeather(w); g_set.weather = (LONG)li->src[0]; KeepSettings(); Toast(false, "%s", li->name.c_str()); }
     else if ((down & 0x1000) && li && li->kind == "time") {                 // A on the Weather tab: set the clock now
@@ -2675,7 +2515,7 @@ static void EditorFrame(const Pad* p) {
     }
     const bool placeable = li && li->kind != "brush" && li->kind != "ground" && li->kind != "surface" && li->kind != "weather" && li->kind != "time" && li->kind != "name" && li->kind != "start" && li->kind != "goal" && li->kind != "set" && li->kind != "road" && li->kind != "fog" && li->kind != "air" && li->kind != "edge" && li->kind != "share" && li->kind != "load";
     if ((down & 0x1000) && placeable && !g_cursor.ok) Toast(true, "Aim at the ground to place");
-    if ((down & 0x1000) && li && g_ed.nPlaced >= 4096 && (placeable || li->kind == "brush")) Toast(true, "A map holds 4096 placed pieces at most - undo some first");
+    if ((down & 0x1000) && li && g_ed.nPlaced >= 4096 && (placeable || li->kind == "brush")) Toast(true, "A map holds 4096 placed pieces at most - delete some first");
     if ((down & 0x1000) && li && li->kind != "weather" && li->kind != "time" && li->kind != "name" && li->kind != "start" && li->kind != "goal" && li->kind != "set" && li->kind != "road" && li->kind != "fog" && li->kind != "air" && li->kind != "edge" && li->kind != "share" && li->kind != "load" && !li->templ && g_cursor.ok && g_ed.nPlaced < 4096 && li->kind != "brush" && li->kind != "ground" && li->kind != "surface") {   // A on People / Ships / Quests: a marker
         const float c = cosf(g_ed.yaw), sn = sinf(g_ed.yaw);
         float m[16] = { c, sn, 0, 0, -sn, c, 0, 0, 0, 0, 1, 0, at[0], at[1], at[2], 1 };
@@ -2696,7 +2536,7 @@ static void EditorFrame(const Pad* p) {
         else ln += "|" + li->ship + "|f:" + li->from + "|l:" + std::to_string(g_ed.detail);
         AppendPlaced(ln + "\n");
         Log("place: %s (marker) at %.2f %.2f %.2f (%d placed)", li->name.c_str(), at[0], at[1], at[2], g_ed.nPlaced);
-        if ((li->kind == "guard" || li->kind == "people") && !OnNav(at)) { Toast(true, "Nobody walks here (no walking ground) - he will not come. B undoes it"); Log("place: off the walking ground"); }
+        if ((li->kind == "guard" || li->kind == "people") && !OnNav(at)) { Toast(true, "Nobody walks here (no walking ground), so he will not come"); Log("place: off the walking ground"); }
         else if (li->kind == "people") {   // the game leaves some standing stiff, arms out, when many groups are close (20 groups: most; 6: 1 of 9 - test copy 2026-12-19)
             int n = 0; for (const LibItem& x : g_ed.lib[kTabPeople]) if (x.kind == "people") g_peopleIds.insert(x.id);   // n counts the one just placed too
             for (int i = 0; i < g_ed.nPlaced; ++i) { const PlacedRec& r = g_ed.placed[i]; const float dx = r.p[0] - at[0], dy = r.p[1] - at[1];
@@ -2714,8 +2554,8 @@ static void EditorFrame(const Pad* p) {
         if (e) AppendPlaced(PlacedText(li->name, li->id, at, g_ed.yaw, (const float*)((uintptr_t)e + 0x10)) + li->datafile + "||l:" + std::to_string(g_ed.detail) + "\n");
     }
     // ground brushes: the work is done on the render-camera thread (GroundTick), where rays are cast
-    // A stroke starts only on a free press of A (not RB + A, not while something is selected) and lasts while A is held.
-    const bool freeA = (down & 0x1000) && !Selected() && !(b & 0x0200) && !g_ed.touring;
+    // A stroke starts on a press of A and lasts while A is held (b keeps A only then).
+    const bool freeA = (down & 0x1000) != 0;
     static bool gStroke, pStroke; if (!(b & 0x1000)) gStroke = pStroke = false;
     g_gKind = li && li->kind == "ground" ? 1 : li && li->kind == "surface" ? (li->src[1] > 0 ? 3 : 2) : 0; g_gIndex = li ? (int)li->src[0] : 0;
     if (g_gKind && freeA) { gStroke = true; InterlockedExchange(&g_gPressed, 1); }
@@ -2724,15 +2564,10 @@ static void EditorFrame(const Pad* p) {
     if (li && li->kind == "brush" && pStroke && g_cursor.ok) {    // hold A: paint
         const int before = g_ed.nPlaced; PaintTick(g_brushes[(size_t)li->src[0]], g_ed.yaw, g_ed.detail); (void)before;
     }
-    // Save: hold the left stick in for half a second (a click while flying does nothing).
-    static DWORD lsAt; static bool lsDone; const DWORD nowT = GetTickCount();
-    if (((b & 0x0040) || g_wantSave) && !g_imported) { if (!lsAt) lsAt = g_wantSave ? nowT - 600 : nowT; } else { lsAt = 0; lsDone = false; }
-    if (g_wantSave && lsDone) g_wantSave = false;
-    g_view.saveHold = lsAt && !lsDone ? (float)(nowT - lsAt) / 600.0f : 0.0f;
-    if (lsAt && !lsDone && nowT - lsAt >= 600 && g_saveState == 1) { lsDone = true; Toast(true, "Still saving the last time - wait for it"); }
-    if (lsAt && !lsDone && nowT - lsAt >= 600 && g_saveState != 1) {   // left stick held: save the map (with RB: then reload the game)
-        lsDone = true;
-        g_reloadAfter = (b & 0x0200) != 0 || g_wantSave == 2; if (g_reloadAfter) Log("reload: after this save");
+    // Save, asked for in the menu (or by "save" in watch.txt)
+    if (g_wantSave && !g_imported && g_saveState == 1) { g_wantSave = 0; Toast(true, "Still saving the last time"); }
+    if (g_wantSave && !g_imported) {
+        g_reloadAfter = g_wantSave == 2; g_wantSave = 0; if (g_reloadAfter) Log("reload: after this save");
         // Tunnels carve the ground: every 2 m square under a tunnel piece's shape (its triangles seen from above)
         // becomes a hole, so the ground does not fill the tunnel (a hill raised over it stops at the rock).
         g_tunnelHoles.clear();
@@ -2785,16 +2620,16 @@ static void EditorFrame(const Pad* p) {
         g_saveState = 1; if (HANDLE th = CreateThread(nullptr, 0, SaveThread, nullptr, 0, nullptr)) CloseHandle(th); else { g_saveState = 3; strcpy_s(g_saveWhy, "the game could not start the save"); }
     }
     if (down & 0x0010) {                                                // START: leave the editor where you are
-        g_swallow = 0x0010; InterlockedExchange(&g_cam.on, 0); Log("editor: closed (START)"); return;
+        g_swallow = 0x0010; InterlockedExchange(&g_cam.on, 0); Log("editor: closed (menu)"); return;
     }
     if (down & 0x0020) {                                                // BACK: play-test - Edward goes to the cursor (if it is on the ground), editor off
         // Entity::SetGlobalMatrixInternal sub_528200 thiscall(ent, matrix*, 1), as the AC4-SDK pilot teleport (live PASS
         // 2026-11-15, there on the player frame; here on the frame function's thread - UNVERIFIED until this run).
-        void* pl = g_cursor.ok ? ((void*(__thiscall*)(void*))0x70E810)(w) : nullptr;
+        void* pl = GroundHit() ? ((void*(__thiscall*)(void*))0x70E810)(w) : nullptr;
         // At the ship's wheel (Human m_Data.m_Vehicle +0x1A0 / m_DrivableShipWheel +0x1A4, AC4-SDK scimitar Human.h offsets
         // measured with offsetof): moving him then leaves the game in ship controls on land (krys 2026-12-18: "B becomes
         // brace"). He stays at the wheel; the editor just closes.
-        if (pl && AtTheWheel(pl)) { Toast(true, "Edward is at the ship's wheel - let go of it first, then play-test from the editor"); Log("play-test: at the wheel, not moved"); pl = nullptr; }
+        if (pl && AtTheWheel(pl)) { Toast(true, "Edward is at the ship's wheel - let go of it first, then try the map from the editor"); Log("play-test: at the wheel, not moved"); pl = nullptr; }
         if (pl) {
             alignas(16) float m[16]; memcpy(m, (void*)((uintptr_t)pl + 0x10), 64);
             m[12] = g_cursor.p[0]; m[13] = g_cursor.p[1]; m[14] = g_cursor.p[2] + 0.05f;
@@ -2804,16 +2639,11 @@ static void EditorFrame(const Pad* p) {
         g_swallow = 0x0020; InterlockedExchange(&g_cam.on, 0);
         return;
     }
-    // Redo (RB + B): what the last undos took, newest last. A new placement or stroke clears it.
+    // Redo: what the last undos took, newest last. A new placement or stroke clears it.
     struct Redo { std::vector<GLine> ground; std::vector<PlacedRec> recs; std::vector<std::string> lines; };
     static std::vector<Redo> redo; static unsigned redoSess; if (redoSess != g_session) { redoSess = g_session; redo.clear(); }
-    if ((down & 0x1000) && !Selected() && !(b & 0x0200) && li && li->kind != "weather" && li->kind != "time" && li->kind != "name") redo.clear();
-    if ((down & 0x2000) && (b & 0x0200) && li && li->kind == "set" && !Selected()) {   // RB + B on a set's tile: throw the set away
-        const int si = (int)li->src[0];
-        if (si >= 0 && si < (int)g_sets.size()) { const std::string nm = g_sets[si].name; g_sets.erase(g_sets.begin() + si); KeepSets(); SetItems(); Log("set: %s thrown away", nm.c_str()); Toast(false, "Set %s thrown away (what it put down stays)", nm.c_str()); }
-        down &= ~0x2000;
-    }
-    if ((down & 0x2000) && (b & 0x0200)) {                              // RB + B: redo
+    if ((down & 0x1000) && li && li->kind != "weather" && li->kind != "time" && li->kind != "name") redo.clear();
+    if ((down & 0x2000) && (b & 0x0200)) {                              // redo
         down &= ~0x2000;
         if (redo.empty()) Toast(true, "Nothing to redo");
         else {
@@ -2826,7 +2656,7 @@ static void EditorFrame(const Pad* p) {
             }
         }
     }
-    if (down & 0x2000) {                                                // B: undo the newest thing (a ground stroke, a placement or brush stroke, a change)
+    if (down & 0x2000) { const Sel walkSel = g_sel;                     // undo the newest thing (a ground stroke, a placement or brush stroke, a change)
         const int sg = g_ground.empty() ? -1 : g_ground.back().stroke, sp = g_ed.nPlaced ? g_ed.placed[g_ed.nPlaced - 1].stroke : -1, sc = g_cundo.empty() ? -1 : g_cundo.back().stroke;
         const int sq = g_pundo.empty() ? -1 : g_pundo.back().stroke, ss0 = g_sundo.empty() ? -1 : g_sundo.back().stroke, sk = g_qundo.empty() ? -1 : g_qundo.back().stroke;
         const int ss = ss0 > sk ? ss0 : sk;
@@ -2840,18 +2670,14 @@ static void EditorFrame(const Pad* p) {
             Log("undo: start back to %.2f %.2f %.2f", g_start[0], g_start[1], g_start[2]); Toast(false, "Undone: Edward's arrival point moved back");
         }
         else if (sq > sg && sq > sp && sq > sc) UndoPlacedEdit(w);
-        else if ((sg > sp ? (sg > sc ? sg : sc) : (sp > sc ? sp : sc)) <= g_sessionStroke) Toast(true, "Nothing more to undo: the rest is from before - take single pieces off with the Delete tool");   // krys 2026-12-22: B pressed on took 130 saved pieces away
+        else if ((sg > sp ? (sg > sc ? sg : sc) : (sp > sc ? sp : sc)) <= g_sessionStroke) Toast(true, "Nothing more to undo: the rest is from before - aim at a piece and press X to delete it");   // krys 2026-12-22: B pressed on took 130 saved pieces away
         else if (sg >= sp && sg >= sc) {
             const int st = g_ground.back().stroke; Redo r;
             while (!g_ground.empty() && g_ground.back().stroke == st) { r.ground.insert(r.ground.begin(), g_ground.back()); g_ground.pop_back(); }
             redo.push_back(r); TouchesGone((int)g_ground.size());
-            SaveGround(); InterlockedExchange(&g_gReplay, 1); Log("undo: ground stroke %d, %u touches left", st, (unsigned)g_ground.size()); Toast(false, "Undone: a ground stroke  (RB + B redoes it)");
+            SaveGround(); InterlockedExchange(&g_gReplay, 1); Log("undo: ground stroke %d, %u touches left", st, (unsigned)g_ground.size()); Toast(false, "Undone: a ground stroke");
         } else if (sc >= sp) {
-            CUndo u = g_cundo.back(); g_cundo.pop_back(); void* e = EntOf(w, u.id); std::string nm = Pretty(g_names[u.id].name);
-            if (u.had) g_changes[u.id] = u.prev; else g_changes.erase(u.id);
-            if (e) { memcpy((void*)((uintptr_t)e + 0x10), u.prev.m, 48); const float at[3] = { u.prev.m[12], u.prev.m[13], u.prev.m[14] }; SetPos(e, at); }
-            if (g_sel.id == u.id && !e) g_sel = {};
-            SaveChanges(); Toast(false, e ? "Undone: change to %s" : "Undone: change to %s (shows when its area loads)", nm.c_str());
+            UndoWorldEdit(w);
         } else {
             const int st = g_ed.placed[g_ed.nPlaced - 1].stroke; int k = 0; std::string what = g_ed.placed[g_ed.nPlaced - 1].label;
             Redo rd;
@@ -2863,42 +2689,13 @@ static void EditorFrame(const Pad* p) {
                 float o[3], y; SocketPose(kk, st, o, y, g_chain); break;
             }
             TrimPlaced(k); PiecesGone(g_ed.nPlaced, k); rd.lines = g_trimmed; redo.push_back(rd); Log("undo: %d removed, %d placed", k, g_ed.nPlaced);
-            if (k > 1) Toast(false, "Undone: %d pieces of %s  (RB + B redoes it)", k, what.c_str()); else Toast(false, "Undone: %s  (RB + B redoes it)", what.empty() ? "the last piece" : what.c_str());
+            if (k > 1) Toast(false, "Undone: %d pieces of %s", k, what.c_str()); else Toast(false, "Undone: %s", what.empty() ? "the last piece" : what.c_str());
         }
+        if (g_walk && !Selected() && walkSel.pi < g_ed.nPlaced && Walker(g_ed.placed[walkSel.pi])) g_sel = walkSel;   // his walk goes on
     }
     EnterCriticalSection(&g_viewCs); g_viewHeld = true;
-    g_view.libOpen = g_libOpen; for (int T = 0; T < kTabs; ++T) g_view.tabCount[T] = (int)g_ed.lib[T].size();
-    g_view.app = g_app == 1; g_view.open = true; g_view.tab = tab; g_view.item = n ? (item < n ? item : 0) : 0; g_view.nItems = n;
-    g_view.winFirst = (std::max)(0, (g_view.item / kLibCols - 7) * kLibCols);   // whole rows of the Library, the chosen one in the middle
-    for (int i = g_view.winFirst; i < n && i < g_view.winFirst + kWin; ++i) {
-        const LibItem& l = g_ed.lib[tab][i]; const int j = i - g_view.winFirst;
-        strncpy_s(g_view.items[j], l.name.c_str(), _TRUNCATE); g_view.keys[j] = PicKey(l); g_view.ids[j] = l.kind == "quest" && !l.look.empty() ? _strtoui64(l.look.c_str(), nullptr, 16) : l.id;   // a quest item's picture is of its look
-        g_view.live[j] = l.templ != 0 && tab != kTabWeather && tab != kTabQuests && l.kind != "brush" && l.kind != "ground" && l.kind != "surface" && l.kind != "edge" && l.kind != "road";   // loaded near the camera: it shows the moment it is placed
-        g_view.tileCol[j] = l.kind == "surface" ? kSurfaces[(int)l.src[0]].rgb | 0xFF000000u : 0;
-    }
-    g_view.previewKey = g_ed.ghost ? want : -1; g_view.stable = g_ed.stable; g_view.touring = g_ed.touring;
-    memcpy(g_view.cursor, at, 12); g_view.cursorOk = g_cursor.ok; g_view.placed = g_ed.nPlaced;
-    g_view.saveState = g_saveState; g_view.unsaved = g_editGen != g_savedGen; strcpy_s(g_view.saveWhy, g_saveWhy);
-    g_view.toastAge = g_toastAt ? (int)(GetTickCount() - g_toastAt) : 1 << 30; g_view.toastBad = g_toastBad; strcpy_s(g_view.toast, g_toast);
-    g_view.searching = g_searching; strncpy_s(g_view.query, g_query.c_str(), _TRUNCATE); g_view.nHits = (int)g_hits.size(); g_view.hitAt = g_hitAt;
-    g_view.naming = g_naming; g_view.hour = *kGameHour; g_view.hold = g_holdHour >= 0; g_view.weather = g_set.weather;
-    {   // the controls for what is in hand, for the legend
-        int nl = 0; auto L = [&](const char* g, const char* t) { if (nl < kLegend) { strcpy_s(g_view.legend[nl].g, g); strcpy_s(g_view.legend[nl].t, t); ++nl; } };
-        const bool brushL = li && li->kind == "brush", groundL = li && (li->kind == "ground" || li->kind == "surface"), weatherL = tab == kTabWeather && !(li && li->kind == "edge");
-        if (g_ed.touring) L("A", "any button: skip the pictures");
-        else if (g_libOpen) { L("A", "Take in hand"); L("B", "Close"); L("+", "Move"); L("LB", "Kind"); L("RB", "Kind"); L("X", "Detail"); L("LB", "+ RS: search"); }
-        else if (g_naming) { L("A", "Done"); L("B", "Done"); }
-        else if (g_searching) { L("UP", "Found before"); L("DOWN", "Next found"); L("A", "Done"); L("B", "Done"); }
-        else if (g_sel.pi >= 0 && g_sel.pi < g_ed.nPlaced && Walker(g_ed.placed[g_sel.pi])) { L("A", "Move here"); L("X", "Turn"); L("RB", "+ X: walk to here"); L("RB", "+ RS: his own walk"); L("B", "Done"); L("RB", "+ Y: copy"); L("RB", "+ B: delete"); }
-        else if (Selected()) { L("A", "Move here"); L("X", "Turn -15\xC2\xB0"); L("Y", "Turn +15\xC2\xB0"); L("RB", "+ triggers: raise"); L("RS", "Detail"); L("B", "Done"); L("RB", "+ X: gather"); L("RB", g_gather.empty() && g_gatherObj.empty() ? "+ Y: copy" : "+ Y: make set"); L("RB", "+ B: delete"); L("LB", "+ X/Y: fine turn"); L("LB", "+ pad: tilt"); }
-        else if (weatherL) { L("A", li && li->kind == "name" ? "Type the name" : "Use"); L("B", "Undo"); L("LS", "hold: Save"); L("RB", "+ LS: save + reload"); L("BACK", "Play here"); L("START", "Exit"); }
-        else if (brushL || groundL) { L("A", groundL ? "hold: Shape" : "hold: Paint"); L("B", "Undo stroke"); L("RB", "+ triggers: size"); if (brushL) { L("X", "Turn"); } L("RS", "Library"); L("LB", "Fly fast"); L("LS", "hold: Save"); L("RB", "+ LS: save + reload"); L("BACK", "Play here"); L("START", "Exit"); }
-        else if (li && li->kind == "edge") { L("A", g_edgeClosed ? "(closed)" : g_edge.size() >= 3 ? "Next corner / first: close" : "Next corner"); L("B", "Take back a corner"); L("RB", "+ B: remove the edge"); L("LB", "Fly fast"); L("LS", "hold: Save"); L("RB", "+ LS: save + reload"); L("BACK", "Play here"); L("START", "Exit"); }
-        else if (li && li->kind == "road") { L("A", g_roadOk ? "Lay the road to here" : "Start a road"); L("B", "Undo"); L("LB", "Fly fast"); L("LS", "hold: Save"); L("RB", "+ LS: save + reload"); L("BACK", "Play here"); L("START", "Exit"); }
-        else if (li && li->kind == "set") { L("A", "Put the set down"); L("B", "Undo"); L("RS", "Library"); L("X", "Turn -15\xC2\xB0"); L("Y", "Turn +15\xC2\xB0"); L("RB", "+ B: throw the set away"); L("LB", "Fly fast"); L("LS", "hold: Save"); L("RB", "+ LS: save + reload"); L("BACK", "Play here"); L("START", "Exit"); }
-        else { L("A", "Place"); L("B", "Undo"); L("X", "Turn -15\xC2\xB0"); L("Y", "Turn +15\xC2\xB0"); L("RB", "+ triggers: raise"); L("RB", "+ X: snap"); L("RB", "+ A: select"); L("RB", "+ B: redo"); L("RS", "Library"); L("LB", "Fly fast"); L("LB", "+ X/Y: fine turn"); L("LB", "+ pad: tilt"); L("LS", "hold: Save"); L("RB", "+ LS: save + reload"); L("BACK", "Play here"); L("START", "Exit"); }
-        g_view.nLegend = nl;
-    }
+    FillPanel(li, g_ed.ghost != nullptr);
+    g_view.previewKey = g_ed.ghost ? want : -1; g_view.stable = g_ed.stable;
     // Markers: every People / Ships / Quests placement projected with the editor camera (fwd = local fwd axis, up = +Z
     // local, vertical field of view from the render camera's fov argument).
     g_view.nMarks = 0;
@@ -2922,7 +2719,7 @@ static void EditorFrame(const Pad* p) {
         const float t = tanf(g_camFov * 0.5f), t_ = t;
         g_view.pv = false;
         auto sz = li && !li->templ && !g_ed.ghostLive ? g_sizes.find(li->id) : g_sizes.end();
-        if (sz != g_sizes.end() && g_cursor.ok && !Selected()) {
+        if (sz != g_sizes.end() && g_cursor.ok) {
             const float c[3] = { at[0], at[1], at[2] + (sz->second.zmin + sz->second.zmax) * 0.5f };
             const float d[3] = { c[0] - g_cam.pos[0], c[1] - g_cam.pos[1], c[2] - g_cam.pos[2] };
             const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2];
@@ -2941,7 +2738,7 @@ static void EditorFrame(const Pad* p) {
         auto yawRows = [](float y, float* o) { const float c = cosf(y), s = sinf(y); const float q[9] = { c, s, 0, -s, c, 0, 0, 0, 1 }; memcpy(o, q, sizeof q); };
         std::vector<Job> jobs;
         g_view.pvSil = false;
-        if (li && !li->templ && !g_ed.ghostLive && li->kind != "brush" && g_cursor.ok && !Selected()) if (auto* s0 = Silhouette(li->id)) {
+        if (li && !li->templ && !g_ed.ghostLive && li->kind != "brush" && g_cursor.ok) if (auto* s0 = Silhouette(li->id)) {
             Job jb{ s0, { at[0], at[1], at[2] }, {}, IM_COL32_(150, 150, 150), 165, 1500 }; yawRows(g_ed.yaw, jb.rows);
             if ((li->kind == "prop" || li->kind == "thing" || li->kind.empty()) && (g_tiltP != 0 || g_tiltR != 0)) {
                 float m[12] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 }, R9[9]; const float X[3] = { 1, 0, 0 }, Y[3] = { 0, 1, 0 }, Z[3] = { 0, 0, 1 };
@@ -2949,14 +2746,16 @@ static void EditorFrame(const Pad* p) {
                 for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) jb.rows[i * 3 + j] = m[i * 4 + j];
             }
             jobs.push_back(jb); g_view.pvSil = true; }
-        if (g_eraseOn && (g_hover.ent || g_hover.pi >= 0)) {   // the Delete tool's target: its silhouette in red, where it stands
+        g_view.hoverOk = false; const Sel lit = g_hover.ent || g_hover.pi >= 0 ? g_hover : g_adjSel ? g_sel : Sel{};
+        if (lit.ent || (lit.pi >= 0 && lit.pi < g_ed.nPlaced)) {   // what A, X, Y or RS would act on: its silhouette in gold, where it stands
             uint64_t sid = 0; float rows[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 }, pos[3] = {};
-            if (g_hover.pi >= 0) { const PlacedRec& r = g_ed.placed[g_hover.pi]; sid = r.id; memcpy(pos, r.p, 12); if (r.tilted) memcpy(rows, r.rot, 36); else yawRows(r.yaw, rows); }
-            if (g_hover.ent) { const float* m = (const float*)((uintptr_t)g_hover.ent + 0x10); for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) rows[i * 3 + j] = m[i * 4 + j]; memcpy(pos, m + 12, 12);
-                if (!sid) { std::string lb; auto nm = g_names.find(g_hover.id); sid = nm != g_names.end() ? CatalogIdFor(nm->second.name, lb) : 0; if (!sid) sid = g_hover.id; } }
-            if (auto* sh = sid ? Silhouette(sid) : nullptr) { Job jb{ sh, { pos[0], pos[1], pos[2] }, {}, IM_COL32_(235, 60, 50), 200, 3000 }; memcpy(jb.rows, rows, 36); jobs.push_back(jb); }
-            g_view.hoverOk = true; g_view.hoverPos[0] = pos[0]; g_view.hoverPos[1] = pos[1]; g_view.hoverPos[2] = pos[2]; strncpy_s(g_view.hoverName, g_hoverName.c_str(), _TRUNCATE);
-        } else g_view.hoverOk = false;
+            if (lit.pi >= 0) { const PlacedRec& r = g_ed.placed[lit.pi]; sid = r.id; memcpy(pos, r.p, 12); if (r.tilted) memcpy(rows, r.rot, 36); else yawRows(r.yaw, rows); }
+            if (lit.ent) { const float* m = (const float*)((uintptr_t)lit.ent + 0x10); for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) rows[i * 3 + j] = m[i * 4 + j]; memcpy(pos, m + 12, 12);
+                if (!sid) { std::string lb; auto nm = g_names.find(lit.id); sid = nm != g_names.end() ? CatalogIdFor(nm->second.name, lb) : 0; if (!sid) sid = lit.id; } }
+            auto hr = g_sizes.find(sid); if (auto* sh = sid ? Silhouette(sid) : nullptr) { Job jb{ sh, { pos[0], pos[1], pos[2] }, {}, IM_COL32_(240, 196, 92), hr != g_sizes.end() && hr->second.r > 15 ? 45u : 120u, 3000 }; memcpy(jb.rows, rows, 36); jobs.push_back(jb); }
+            const float d[3] = { pos[0] - g_cam.pos[0], pos[1] - g_cam.pos[1], pos[2] - g_cam.pos[2] }, z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2];
+            if (z > 0.5f && !g_hoverName.empty()) { g_view.hoverOk = true; g_view.hoverX = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t); g_view.hoverY = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t); }
+        }
         for (int i = 0; i < g_ed.nPlaced; ++i) {
             const PlacedRec& r = g_ed.placed[i]; if (r.ent || !r.id || r.baked) continue;
             const float dd = hypotf(r.p[0] - g_cam.pos[0], r.p[1] - g_cam.pos[1]); if (dd > 400) continue;
@@ -3003,11 +2802,10 @@ static void EditorFrame(const Pad* p) {
         std::sort(tris.begin(), tris.end(), [](const T& a, const T& b) { return a.d > b.d; });
         for (const T& t : tris) { memcpy(g_view.silXY[g_view.nSil * 3], t.xy, sizeof t.xy); g_view.silCol[g_view.nSil] = t.col; ++g_view.nSil; }
         // brush circle on the ground round the cursor
-        g_view.nRing = 0; g_view.brushR = g_brushR; g_view.brushName[0] = 0;
+        g_view.nRing = 0; g_view.brushR = g_brushR;
         const bool gb = li && (li->kind == "ground" || li->kind == "surface");
         if (li && ((li->kind == "brush" && g_cursor.ok) || (gb && g_ringOk))) {
             const float* rc = gb ? g_ringC : g_cursor.p;
-            strncpy_s(g_view.brushName, li->name.c_str(), _TRUNCATE);
             for (int k = 0; k < kRing; ++k) {
                 const float a = 6.2832f * k / (kRing - 1);
                 const float wx = rc[0] + g_brushR * cosf(a), wy = rc[1] + g_brushR * sinf(a), wz0 = gb ? SeenZ((int)floorf(wx / 2 + 0.5f), (int)floorf(wy / 2 + 0.5f)) : NAN;
@@ -3061,7 +2859,7 @@ static void EditorFrame(const Pad* p) {
             nearest.push_back({ z, i });
         }
         if (nearest.size() > kMaxMarks - 1) { std::nth_element(nearest.begin(), nearest.begin() + (kMaxMarks - 1), nearest.end()); nearest.resize(kMaxMarks - 1); }
-        for (size_t i = 0; i < g_qsteps.size() && g_view.tab == kTabQuests; ++i) if (g_qsteps[i].kind == 1 && g_view.nMarks < kMaxMarks) {   // the quest's places
+        for (size_t i = 0; i < g_qsteps.size() && ((li && (li->kind == "goal" || li->kind == "quest")) || (g_flow.mode == fMenu && g_page == mQuest)); ++i) if (g_qsteps[i].kind == 1 && g_view.nMarks < kMaxMarks) {   // the quest's places
             const float* qp = g_qsteps[i].p; const float d[3] = { qp[0] - g_cam.pos[0], qp[1] - g_cam.pos[1], qp[2] - g_cam.pos[2] };
             const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2];
             if (z > 0.5f) { Mark& mk = g_view.marks[g_view.nMarks++]; mk.nx = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t); mk.ny = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t); mk.dist = z; sprintf_s(mk.label, "Quest step %u: get here", (unsigned)i + 1); }
@@ -3095,7 +2893,7 @@ static void EditorFrame(const Pad* p) {
                 }
             for (size_t i = 0; i < g_edge.size() && g_view.nMarks < kMaxMarks; ++i) {
                 const float d[3] = { g_edge[i][0] - g_cam.pos[0], g_edge[i][1] - g_cam.pos[1], g_edge[i][2] + 1.0f - g_cam.pos[2] }; const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2];
-                if (z > 0.5f) { Mark& mk = g_view.marks[g_view.nMarks++]; mk.nx = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t); mk.ny = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t); mk.dist = z; sprintf_s(mk.label, i || g_edgeClosed ? "Edge %u" : "Edge 1 (A here closes)", (unsigned)i + 1); }
+                if (z > 0.5f) { Mark& mk = g_view.marks[g_view.nMarks++]; mk.nx = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t); mk.ny = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t); mk.dist = z; sprintf_s(mk.label, i || g_edgeClosed ? "Corner %u" : "Corner 1 (closes the area)", (unsigned)i + 1); }
             }
         }
         if (g_roadOn && g_roadOk && g_cursor.ok) {   // the road's next stretch, from its last point to the cursor
@@ -3142,25 +2940,11 @@ static void EditorFrame(const Pad* p) {
                 }
             }
         }
-        g_view.selOk = false;
-        if (Selected()) {
-            const float sp[3] = { g_sel.pi >= 0 ? g_ed.placed[g_sel.pi].p[0] : Rd<float>((uintptr_t)g_sel.ent + 0x40), g_sel.pi >= 0 ? g_ed.placed[g_sel.pi].p[1] : Rd<float>((uintptr_t)g_sel.ent + 0x44), g_sel.pi >= 0 ? g_ed.placed[g_sel.pi].p[2] : Rd<float>((uintptr_t)g_sel.ent + 0x48) };
-            const float d[3] = { sp[0] - g_cam.pos[0], sp[1] - g_cam.pos[1], sp[2] - g_cam.pos[2] };
-            const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2];
-            if (z > 0.5f) { g_view.selOk = true; g_view.selX = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t); g_view.selY = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t); }
-        }
     }
-    g_view.sel = Selected(); g_view.changes = (int)g_changes.size();
-    g_view.nQuest = 0; g_view.questReward = g_qReward;
-    for (auto& q : g_qsteps) { if (g_view.nQuest >= 12) break; char* o = g_view.quest[g_view.nQuest]; const int n = ++g_view.nQuest;
-        if (q.kind == 1) sprintf_s(o, 64, "%d.  Get to the marked place (%.0f m)", n, q.r); else if (q.kind == 4) sprintf_s(o, 64, "%d.  Wait %.0f s", n, q.r); else sprintf_s(o, 64, "%d.  %s", n, kQText[q.kind]); }
-    if (g_sel.pi >= 0) { g_view.selDetail = 0; { const auto& v = PlacedLines(); const int li = PipeLine(v, g_sel.pi); size_t q = li >= 0 ? v[li].find("|l:") : std::string::npos; if (q != std::string::npos) g_view.selDetail = atoi(v[li].c_str() + q + 3) % kDetails; } strncpy_s(g_view.selName, g_ed.placed[g_sel.pi].label.c_str(), _TRUNCATE); }
-    else if (g_sel.ent) { auto it = g_changes.find(g_sel.id); g_view.selDetail = it != g_changes.end() ? it->second.detail : 0; strncpy_s(g_view.selName, Pretty(g_names[g_sel.id].name).c_str(), _TRUNCATE); }
-    g_view.detail = g_ed.detail; g_view.yawDeg = g_ed.yaw * 57.2958f; g_view.lift = g_ed.lift; memcpy(g_view.cam, g_cam.pos, 12);
     g_viewHeld = false; LeaveCriticalSection(&g_viewCs);
 }
 static void EditorClose() {
-    g_sel = {}; g_gHeld = false; g_ed.prevButtons = 0xFFFF;   // nothing carries over: the next open starts clean (buttons held then count only once released)
+    CarryLost(); g_gHeld = false; g_flow.reset(); g_adjSel = false; g_walk = false; g_searching = false;   // the next open starts clean (buttons held then count only once released); what is in hand stays in hand
     if (g_naming) { g_naming = false; KeepTitle(); }
     if (g_ed.ghost) { __try { RemoveEnt(g_ed.ghost); } __except (1) {} g_ed.ghost = nullptr; g_ed.ghostLive = false; }
     if (g_ed.hudHidden) { __try { void* hm = (void*)Rd<uint32_t>(0x4DE3788); if (hm) ((void(__thiscall*)(void*, int))0x1345150)(hm, 14); } __except (1) {} g_ed.hudHidden = false; Log("hud: shown"); }
@@ -3192,7 +2976,7 @@ static void CamUpdate(float* pos, float* quat) {
     // Pitch turns about the camera's own right axis: the local axis that is neither forward nor up-ish.
     const int rightAx = g_cam.fwdAxis == 0 ? 1 : 0;
     float fwd[3], v[3] = { 0, 0, 0 };
-    if (havePad) {
+    if (havePad && g_flow.camera() && !g_naming && !g_searching) {   // in the Library and the menu the sticks move through the lists
         const float boost = (p.buttons & 0x0100) ? 4.0f : 1.0f;   // LB = fast
         g_cam.yaw -= Axis(p.rx) * 1.8f * dt;
         g_cam.pitch += Axis(p.ry) * 1.4f * dt;
@@ -3203,7 +2987,7 @@ static void CamUpdate(float* pos, float* quat) {
         const float fx = f0[0] / h, fy = f0[1] / h, speed = 12.0f * boost * dt;
         const float mf = Axis(p.ly), ms = Axis(p.lx);
         g_cam.pos[0] += (fx * mf + fy * ms) * speed; g_cam.pos[1] += (fy * mf - fx * ms) * speed;
-        if (!(p.buttons & 0x0200) && !g_sizing) g_cam.pos[2] += ((p.rt - p.lt) / 255.0f) * speed;   // RB held: triggers raise the object instead; a brush: they size it
+        g_cam.pos[2] += ((p.rt - p.lt) / 255.0f) * speed;
     }
     float ra[3] = { 0, 0, 0 }; ra[rightAx] = 1.0f;
     const Quat q = QMul(QMul(QAxis(0, 0, 1, g_cam.yaw), g_cam.base), QAxis(ra[0], ra[1], ra[2], g_cam.pitch * (g_cam.fwdAxis == 1 ? 1.0f : -1.0f)));
@@ -3214,8 +2998,12 @@ static void CamUpdate(float* pos, float* quat) {
     const float b[3] = { pos[0] + f[0] * 400, pos[1] + f[1] * 400, pos[2] + f[2] * 400 };
     memcpy(g_camFwd, f, 12); g_camQ = q;
     Cursor c{}; c.tid = GetCurrentThreadId();
+    CarryAside(true);
     bool hit = false; __try { hit = CastRay(pos, b, c); } __except (1) { static int once; if (!once++) Log("cursor: ray faulted on thread %u", c.tid); }
-    c.ok = hit; g_cursor = c;
+    CarryAside(false);
+    // nothing there: the sea's surface, so ships and buoys can be put on the water
+    g_wet = false; if (!hit && pos[2] > 0 && f[2] < -0.02f && -pos[2] / f[2] <= 400) { const float t = -pos[2] / f[2]; c.p[0] = pos[0] + f[0] * t; c.p[1] = pos[1] + f[1] * t; c.p[2] = 0; c.n[0] = c.n[1] = 0; c.n[2] = 1; c.dist = t; g_wet = true; }
+    c.ok = hit || g_wet; g_cursor = c;
     __try { EditorFrame(havePad ? &p : nullptr); } __except (1) { if (g_viewHeld) { g_viewHeld = false; LeaveCriticalSection(&g_viewCs); } static int once; if (!once++) Log("preview: fault"); }
     static DWORD lastLog; static float lastC[3]; if (GetTickCount() - lastLog > 2000 && fabsf(lastC[0] - pos[0]) + fabsf(lastC[1] - pos[1]) + fabsf(lastC[2] - pos[2]) > 0.5f) { lastLog = GetTickCount(); memcpy(lastC, pos, 12);
         Log("cursor: %s (%.2f %.2f %.2f) n(%.2f %.2f %.2f) %.1f m, thread %u | cam (%.3f %.3f %.3f) fwd (%.3f %.3f %.3f) q (%.4f %.4f %.4f %.4f)", hit ? "hit" : "none", c.p[0], c.p[1], c.p[2], c.n[0], c.n[1], c.n[2], c.dist, c.tid,
@@ -3423,7 +3211,12 @@ static void LiveTiles(const std::set<std::pair<int, int>>& pts) {
 static bool GroundShows() {
     unsigned sw, up, fl; OverlayTileStats(&sw, &up, &fl);
     const bool ok = !g_liveTiles.empty() && (sw + up > 0 || fl < 8);
-    static bool told; if (!ok && !told && (g_gHeld || g_roadOn)) { told = true; Toast(true, g_liveTiles.empty() ? "Ground shows as lines on this map until you save once" : "The ground can't be shown live just now: the lines are its new shape"); }
+    static bool told; if (!ok && !told && (g_gHeld || g_roadOn)) { told = true; Toast(true, g_liveTiles.empty() ? "Ground shows as lines on this map until you save and restart once" : "The ground can't be shown live just now: the lines are its new shape"); }
+    return ok;
+}
+static bool GroundHere() {
+    static DWORD at; static bool ok = true; if (GetTickCount() - at < 250) return ok; at = GetTickCount(); ok = false;
+    for (auto& t : g_liveTiles) if (fabsf(g_cursor.p[0] - t.p[0]) <= t.size / 2 && fabsf(g_cursor.p[1] - t.p[1]) <= t.size / 2 && TerrObj(t.mesh)) { ok = true; break; }
     return ok;
 }
 static std::vector<GLine> g_testStrokes; static SRWLOCK g_testL = SRWLOCK_INIT;   // test aid (watch "stroke op x y r s level")
@@ -3649,7 +3442,7 @@ static DWORD WINAPI WatchThread(LPVOID) {
         if (!strcmp(word, "savereload")) g_wantSave = 2;
         if (!strcmp(word, "creator")) Command(L"ac4map_creator");
         if (!strcmp(word, "editor")) Command(L"ac4map_editor");
-        if (!strcmp(word, "lib")) { g_libOpen = !g_libOpen; Log("library: %s (watch)", g_libOpen ? "open" : "closed"); }
+        if (!strcmp(word, "lib")) InterlockedExchange(&g_fakeDown, g_flow.mode == fLibrary ? bStart : bRB);
         if (!strcmp(word, "perf")) { int sec = 20; fscanf_s(w, "%d", &sec); char m[16] = ""; fscanf_s(w, "%15s", m, (unsigned)sizeof m);
             OverlayUnsync(!strcmp(m, "free")); g_perfSecs = sec; }
         char fnd[64] = ""; if (!strcmp(word, "find")) fscanf_s(w, " %63[^\r\n]", fnd, (unsigned)sizeof fnd);

@@ -220,19 +220,27 @@ Never send the built forge from `Mods`: it holds Ubisoft's files. Check 2026-12-
 "game folder.txt"; writes next to itself; installs into the game it found). Checked 2026-12-16 from an empty folder without any of this PC's settings: found the
 game, built the two shared maps, 0 files different. Not tried on another PC, nor with the Ubisoft version.
 
-## Map creator inside the game (2026-12-17)
+## Map creator inside the game (reworked 2026-12-22)
 
 Needs `AC4MapCreator.asi` in `plugins` and the `MapCreator` folder (names.txt, life.txt, ac4map.exe) in the game folder. Open it from the pause
-menu ("map creator"). Controls (pad): left stick fly, right stick look, triggers up/down, LB fast; d-pad up/down picks the tab, left/right the item;
-A place, B undo, X/Y turn, RB + triggers raise/lower, BACK play here (Edward goes to the cursor), left stick click saves the map.
+menu ("map creator" for your own map, "map editor" for the open sea map). It takes a pad. The bottom line of the screen always names the buttons that do
+something now; no two buttons are pressed together.
 
-- Objects and Plants: copies of what stands near the camera, with pictures taken in the game.
-- People: soldiers (posts and patrols), townsfolk, animals, birds, powder kegs. Ships: ten warships; they sail out when you come near by sea.
-- Quests: quest items (golden light or one of 11 objects). All items of a map are one goal: owning all of them pays 500 reales.
-- Weather: time of day (or keep the clock still) and five weathers, sunny to storm. A saved map keeps them.
-- Save: about 13 s; the map is `Mods\MapCreatorMap` from the next start. It holds Ubisoft files: share `MapCreator\placed.txt`, not the forge.
-- Terrain: land pieces (islets, cliffs, coasts, beaches). Paint: ground covers (ground plates, sand, floors, seabed). The sea map has no height field to brush. Ships are all stored in one sea area (one area stopped the game loading, cause unknown).
-Details: `docs/evidence/in-game-editor-2026-12-17.md`.
+- Flying: left stick moves, right stick looks, triggers go down and up, LB is fast.
+- Empty hand: what you point at lights up in gold with its name. A picks it up, X deletes it, Y copies it, right stick click adjusts it.
+- RB opens the Library: LB and RB change the kind, Y searches (type on the keyboard), A takes the piece. "x5" on a tile: it has five looks, A shows them.
+- A piece in hand: A puts it down, X and Y turn it, d-pad up and down raise and lower it, right stick click opens Adjust (fine turn, lean, grid), B puts it away.
+- A brush in hand (land, shaping, paint, plants): hold A, X and Y change the size. A road, a play area or a soldier's walk: A sets each point, B ends it.
+- D-pad left is undo, right is redo, at any time. B never undoes. Undo stops at the work of this session.
+- START opens the menu: save, save and restart, try it here, time and weather, map setup (name, arrival, play area), quest, older versions, leave.
+  BACK is a short way to "try it here".
+- A save takes about two minutes; you can go on building. People, animals, ships and quest items come to life after a save and a restart.
+- Ground shows as you shape it wherever the map has land or sea floor of its own near you. Elsewhere the line under the brush says "Shows after a save here".
+- Sets: Adjust a piece, "Add to a new set", do the same on the others, then "Make the set" on the last. It is under "My sets" in the Library.
+
+Code: `asi/editor_flow.h` (buttons), `editor_names.h` (names and kinds), `editor_game.inl` (between the pad and the tools), `editor_ui.inl` (screens).
+Checked without the game: `asi/test/flow_test.cpp`, `names_test.cpp`, `ui_shots.cpp`. The rework has not been run in the game yet (2026-12-22).
+The build before it: `docs/evidence/in-game-editor-2026-12-17.md`.
 
 ## Keeping your work safe (2026-12-22)
 

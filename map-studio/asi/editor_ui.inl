@@ -3,7 +3,7 @@
 //
 // Build: the world, and four small things round it: the map and whether it is saved (top left), what is in hand (bottom left),
 // what the buttons do now (bottom middle), the Library and the menu (bottom right). Everything else opens when asked for.
-struct Ease1 { float v = -1; float to(float target, float far = 40) { if (v < -0.5f || fabsf(v - target) > far) v = target; else v += (target - v) * 0.3f; if (fabsf(v - target) < 0.002f) v = target; return v; } };
+struct Ease1 { float v = -1; float to(float target, float jump = 40) { if (v < -0.5f || fabsf(v - target) > jump) v = target; else v += (target - v) * 0.3f; if (fabsf(v - target) < 0.002f) v = target; return v; } };
 
 void Draw(const EditorView& v) {
     ImGuiIO& io = ImGui::GetIO();
