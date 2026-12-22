@@ -72,16 +72,32 @@ pub struct Sky {
     /// How rough the sea is, 0 to 12.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sea: Option<f32>,
+    /// A map of its own only, for as long as one is on it: how far away the fog is (1 is the game's, 0.1 thick).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fog: Option<f32>,
+    /// A map of its own only: the colour of the haze, 0xRRGGBB, at every hour and in every weather.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub haze: Option<u32>,
 }
 
 impl Sky {
     pub fn is_empty(&self) -> bool {
         *self == Sky::default()
     }
+    /// What a mission sets; fog and haze are in the season's own file instead ([`crate::season`]).
+    pub fn by_mission(&self) -> Sky {
+        Sky { fog: None, haze: None, ..self.clone() }
+    }
 }
 
 /// The weathers of the game's own season (file 0x3683240DA), which every world uses. First the dry ones, then the wet, then the one after rain; the order is the season's own.
 pub const WEATHERS: &[(&str, u64)] = &[("sunny", 0x3_6832_40DE), ("fog", 0x6_A96F_8141), ("rain", 0x5_F282_14CD), ("storm", 0x6_065B_965A), ("after rain", 0x8_0466_0F94)];
+
+/// `own`: the map brings weathers with a haze of its own, under these numbers ([`crate::season::preset`]).
+fn preset(name: &str, own: Option<u16>) -> Result<u64, String> {
+    let id = weather(name)?;
+    Ok(own.map_or(id, |tag| crate::season::preset(tag, WEATHERS.iter().position(|w| w.1 == id).unwrap())))
+}
 
 pub fn weather(name: &str) -> Result<u64, String> {
     WEATHERS.iter().find(|w| w.0 == name).map(|w| w.1).ok_or(format!("\"{name}\" is not a weather"))
@@ -234,6 +250,8 @@ struct Out<'a> {
     next: u64,
     end: u64,
     say: &'a mut dyn FnMut(&str) -> u32,
+    /// The map's tag when its weathers are its own.
+    weathers: Option<u16>,
 }
 type Bytes = Vec<u8>;
 
@@ -286,7 +304,7 @@ impl Out<'_> {
         let mut out = Vec::new();
         if let Some(w) = &s.weather {
             // Smooth, at once, and no other weather by chance.
-            out.push(self.change("WeatherPreset", &[&handle(weather(w)?), &[0, 1, 1]])?);
+            out.push(self.change("WeatherPreset", &[&handle(preset(w, self.weathers)?), &[0, 1, 1]])?);
         }
         if s.hour.is_some() || s.still {
             // Set the hour, the hour, set whether it stands still, does it; no latest hour; normal speed.
@@ -450,7 +468,8 @@ pub fn arrival(sky: &Sky) -> Mission {
 pub const ARRIVAL: u16 = 14;
 
 /// The game's mission file with these missions in it. `say` files a line of text and gives its number.
-pub fn file(game: &Path, tag: u16, missions: &[Mission], parts: &dyn Fn(usize, usize) -> Vec<Goal>, item: &dyn Fn(u16) -> u64, say: &mut dyn FnMut(&str) -> u32) -> Result<OutEntry, String> {
+pub fn file(game: &Path, tag: u16, missions: &[Mission], parts: &dyn Fn(usize, usize) -> Vec<Goal>, item: &dyn Fn(u16) -> u64, own_weathers: bool, say: &mut dyn FnMut(&str) -> u32) -> Result<OutEntry, String> {
+    let weathers = own_weathers.then_some(tag);
     let unknown = "the missions of this game version are not what I know";
     let base = ids::base(ids::Space::Missions, tag);
     let id_of = |uid: u16| base | ((uid as u64 + 1) << 12);
@@ -480,7 +499,7 @@ pub fn file(game: &Path, tag: u16, missions: &[Mission], parts: &dyn Fn(usize, u
     let group = base | 1;
     root.body[13..17].copy_from_slice(&int(n as u32 + 1));
     root.body.splice(end..end, cat(&[&[1, 0], &group.to_le_bytes()]));
-    let mut o = Out { next: base | 2, end: base | 0xFFF, say };
+    let mut o = Out { next: base | 2, end: base | 0xFFF, say, weathers };
     let (unlock, complete) = (o.all_done(None, &[])?, o.all_done(None, &missions.iter().map(|q| id_of(q.uid)).collect::<Vec<_>>())?);
     let pack = o.managed("MissionGroupActionPack", &[0; 12])?;
     let all: Vec<Bytes> = missions.iter().map(|q| cat(&[&[1, 0], &id_of(q.uid).to_le_bytes()])).collect();
@@ -489,7 +508,7 @@ pub fn file(game: &Path, tag: u16, missions: &[Mission], parts: &dyn Fn(usize, u
     d.records.push(Record { id: group, name: format!("AC4Map_{tag:04X}"), body, table_extra: vec![], ..like_group });
     for (m, q) in missions.iter().enumerate() {
         let me = id_of(q.uid);
-        let mut o = Out { next: me + 1, end: me | 0xFFF, say: o.say };
+        let mut o = Out { next: me + 1, end: me | 0xFFF, say: o.say, weathers };
         let after: Vec<u64> = q.after.iter().map(|a| id_of(*a)).collect();
         let body = o.mission(q, me, group, &|s| parts(m, s), &after, item)?;
         d.records.push(Record { id: me, name: format!("AC4Map_{tag:04X}_{}", q.uid), body, table_extra: vec![], ..like_mission.clone() });

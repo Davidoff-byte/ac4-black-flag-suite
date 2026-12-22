@@ -1069,8 +1069,8 @@ pub fn build(forge: &Path, edits: &MapEdits, name: &str, out_root: &Path, dict: 
     let halves = crate::halves::Halves::read(forge, &entries)?;
     lap!("halves");
     let mut edits = edits.clone();
-    if let Some(sky) = edits.own.as_ref().map(|o| &o.sky).filter(|s| !s.is_empty()) {
-        edits.missions.push(mission::arrival(sky));
+    if let Some(sky) = edits.own.as_ref().map(|o| o.sky.by_mission()).filter(|s| !s.is_empty()) {
+        edits.missions.push(mission::arrival(&sky));
     }
     if !edits.missions.is_empty() {
         if edits.own.is_none() {
@@ -1701,7 +1701,7 @@ pub fn build(forge: &Path, edits: &MapEdits, name: &str, out_root: &Path, dict: 
             n
         };
         let item = |uid: u16| quest::item_id(tag16, uid);
-        out.push(mission::file(&crate::paths::game_dir(), tag16, &edits.missions, &|m, s| watched.get(&(m, s)).cloned().unwrap_or_default(), &item, &mut say)?);
+        out.push(mission::file(&crate::paths::game_dir(), tag16, &edits.missions, &|m, s| watched.get(&(m, s)).cloned().unwrap_or_default(), &item, edits.own.as_ref().is_some_and(|o| o.sky.haze.is_some()), &mut say)?);
         log.push(format!("{} quests", edits.missions.len()));
     }
     if !texts.is_empty() {

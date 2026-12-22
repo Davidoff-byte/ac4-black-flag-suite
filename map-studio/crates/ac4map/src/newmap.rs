@@ -57,7 +57,7 @@ pub struct OwnMap {
 }
 
 /// `GEN_Default_Season`, the list of weathers every world uses.
-const SEASON: u64 = 0x3_6832_40DA;
+pub(crate) const SEASON: u64 = 0x3_6832_40DA;
 
 /// Worlds the game lists but does not ship: name and id, from the bootstrap record.
 pub const FREE_WORLDS: &[(&str, u64)] = &[("AI_Integration", 0x608B_0FF8)];
@@ -402,29 +402,11 @@ pub(crate) fn finish(forge: &Path, entries: &[Entry], lent: &crate::modmap::Lent
     }
     let mut files = vec![(entry(b.world)?, w), (entry(b.fakes)?, fakes)];
     files.extend(places);
-    if let Some(weather) = &map.sky.weather {
-        // A season of its own. The game's has three kinds of weather, one after the other: dry (sun, fog), wet (rain,
-        // storm), after the rain. Each has a chance in 100 to go on to the next kind, each weather a chance within its kind.
-        // The others stay in, because a quest can ask for them.
-        let one = mission::weather(weather)?;
+    if map.sky.weather.is_some() || map.sky.fog.is_some() || map.sky.haze.is_some() {
         let mut d = open(forge, entry(SEASON)?)?;
-        let int = |v: u32| v.to_le_bytes();
-        let known = [int(15), int(100), int(100), int(5), int(80), int(19), int(30), int(70), int(100), int(5)].concat();
-        let b = &mut d.records[0].body;
-        let at = b.windows(known.len()).position(|w| w == known).ok_or("the weathers are not what I know")?;
-        let list = at + known.len();
-        let preset = |b: &[u8], i: usize| u64::from_le_bytes(b[list + 2 + 10 * i..list + 10 + 10 * i].try_into().unwrap());
-        let i = (0..5).find(|i| b.len() > list + 59 && preset(b, *i) == one).ok_or("the weathers are not what I know")?;
-        let kind = [0..2, 2..4, 4..5].into_iter().position(|k| k.contains(&i)).unwrap();
-        b[at + 4 * kind..at + 4 * kind + 4].copy_from_slice(&int(0));
-        for j in [0..2, 2..4, 4..5][kind].clone() {
-            b[at + 16 + 4 * j..at + 20 + 4 * j].copy_from_slice(&int(if i == j { 100 } else { 0 }));
-        }
-        // What it starts with.
-        b[list + 51..list + 59].copy_from_slice(&one.to_le_bytes());
+        crate::season::change(&mut d, &map.sky, tag, &mut ids, log)?;
         ids.insert(SEASON, own(0xF007));
         files.push((entry(SEASON)?, d));
-        log.push(format!("the weather is always \"{weather}\""));
     }
     let ids_f = crate::modmap::Low16::of(ids.keys());
     for (e, d) in &mut files {

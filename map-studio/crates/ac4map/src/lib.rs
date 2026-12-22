@@ -56,6 +56,7 @@ pub mod newmap;
 pub mod halves;
 pub mod ids;
 pub mod quest;
+pub mod season;
 pub mod stamps;
 pub mod terrain;
 pub mod tiles;
