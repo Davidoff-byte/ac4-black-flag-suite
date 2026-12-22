@@ -245,13 +245,13 @@ The build before it: `docs/evidence/in-game-editor-2026-12-17.md`.
 ## Keeping your work safe (2026-12-22)
 
 In the game:
-- Every save keeps a copy of the map: `MapCreator\backup\creator` or `\editor`, the newest 12. The Weather tab offers the newest six as "Go back to: <date>".
+- Every save keeps a copy of the map: `MapCreator\backup\creator` or `\editor`, the newest 12. "Older versions and sharing" in the menu offers the newest six as "Go back to: <date>".
   Press A twice: it is loaded, saved (a few minutes) and the game restarts with it. The map you had is kept in `MapCreator\backup\<date>` first.
 - A map file opens only in the app it was made in: a Map Creator map in the Map Creator, a Map Editor one in the Map Editor.
 - If the game closes in the middle of a save, the installed map stays as it was. Save again.
 - The Map Editor works on the open sea map only. In another world (Havana, say) it closes with a line that says so.
 - Time, weather, fog, air and the play area belong to the world they were saved in, and stop when you leave it.
-- "Play area edge" is on the Map Editor's Weather tab (Terrain tab in the Map Creator). Corners can be set on the water too.
+- "Draw the play area" is under "Map setup" in the menu. Corners can be set on the water too.
 
 In Map Studio:
 - Changes you haven't saved are kept in the browser every 20 s and offered when the page opens again.
