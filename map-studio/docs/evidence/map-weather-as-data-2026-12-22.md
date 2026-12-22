@@ -16,3 +16,6 @@ map's own forge ("sky" in the `own` object). The Map Editor's sea map still uses
 - A curve: property number, 106 bytes on a u16 count, u16 times (120 an hour, 2880 = 24:00), then the values (rgba floats).
 - Changed records, and all that lead to them, get ids of the map's own (season.rs `change`), missions then name the own weathers.
 - Not covered: `GEN_ClearSky_Season` 0x8061CAD48 has its own ambiance. When the game picks it is not known.
+- The world file holds its own copy of the sunny weather's curves (0x3683240AA). It gets the same new id, so it gets the same haze
+  (`change_copy`): which of two copies the game keeps is not known.
+- With a haze set, six harpoon sound records in the settings file still name the game's sunny, fog and after-rain weathers. Not tested.

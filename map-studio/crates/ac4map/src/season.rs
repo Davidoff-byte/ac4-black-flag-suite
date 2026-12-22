@@ -172,6 +172,23 @@ pub fn change(d: &mut Datafile, sky: &Sky, tag: u16, renumbered: &mut BTreeMap<u
     Ok(())
 }
 
+/// Other files can hold a copy of a changed record (the world file has the sunny weather's curves). They get the same
+/// number, so they must get the same values: which copy the game keeps is not known.
+pub fn change_copy(d: &mut Datafile, sky: &Sky, renumbered: &BTreeMap<u64, u64>) -> Result<usize, String> {
+    let mut n = 0;
+    for r in d.records.iter_mut().filter(|r| renumbered.contains_key(&r.id)) {
+        if let Some(far) = sky.fog.filter(|_| !find(&r.body, WORLD_FOG).is_empty()) {
+            set_fog(&mut r.body, far)?;
+            n += 1;
+        }
+        if let Some(rgb) = sky.haze.filter(|_| HAZE.iter().all(|p| colours(&r.body, *p).is_some())) {
+            set_haze(&mut r.body, rgb)?;
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,6 +217,18 @@ mod tests {
         }
         assert_eq!(b.len(), was.len());
         assert_eq!(b.iter().zip(&was).filter(|(a, b)| a != b).count() <= 5 * 12, true);
+    }
+
+    #[test]
+    fn a_copy_elsewhere_gets_the_same_haze() {
+        let rec = |id| crate::datafile::Record { id, body: [curve(HAZE[0], &[0]), curve(HAZE[1], &[0, 1440])].concat(), class: 0, name: String::new(), name_len_raw: 0, prefix: vec![], table_extra: vec![] };
+        let mut d = Datafile { records: vec![rec(5), rec(6)], prefetch: vec![] };
+        let sky = Sky { haze: Some(0xFF0000), ..Default::default() };
+        assert_eq!(change_copy(&mut d, &sky, &BTreeMap::from([(5, 50)])).unwrap(), 1);
+        assert_ne!(d.records[0].body, d.records[1].body);
+        let mut same = rec(5).body;
+        set_haze(&mut same, 0xFF0000).unwrap();
+        assert_eq!(d.records[0].body, same);
     }
 
     #[test]

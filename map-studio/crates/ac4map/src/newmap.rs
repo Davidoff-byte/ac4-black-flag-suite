@@ -12,7 +12,7 @@ use crate::datafile::{replace_u64, Datafile};
 use crate::entity::ENTITY_CLASS;
 use crate::forgeout::OutEntry;
 use crate::ids;
-use crate::mission::{self, Sky};
+use crate::mission::Sky;
 use crate::modmap::{add_companion, carry, companion_flags, drop_refs, named, remove_companion, BOUNDING_VOLUME, GRID_CELL_DATA_BLOCK, TEXTURE_MAP};
 use crate::terrain::TERRAIN_CHUNK_MESH;
 use crate::{query, quest};
@@ -404,7 +404,12 @@ pub(crate) fn finish(forge: &Path, entries: &[Entry], lent: &crate::modmap::Lent
     files.extend(places);
     if map.sky.weather.is_some() || map.sky.fog.is_some() || map.sky.haze.is_some() {
         let mut d = open(forge, entry(SEASON)?)?;
-        crate::season::change(&mut d, &map.sky, tag, &mut ids, log)?;
+        let mut changed = BTreeMap::new();
+        crate::season::change(&mut d, &map.sky, tag, &mut changed, log)?;
+        for (_, f) in &mut files {
+            crate::season::change_copy(f, &map.sky, &changed)?;
+        }
+        ids.extend(changed);
         ids.insert(SEASON, own(0xF007));
         files.push((entry(SEASON)?, d));
     }
