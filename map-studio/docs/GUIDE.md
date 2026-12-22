@@ -238,7 +238,7 @@ Details: `docs/evidence/in-game-editor-2026-12-17.md`.
 
 In the game:
 - Every save keeps a copy of the map: `MapCreator\backup\creator` or `\editor`, the newest 12. The Weather tab offers the newest six as "Go back to: <date>".
-  Press A twice: the game restarts with it. The map you had is kept in `MapCreator\backup\<date>` first.
+  Press A twice: it is loaded, saved (a few minutes) and the game restarts with it. The map you had is kept in `MapCreator\backup\<date>` first.
 - A map file opens only in the app it was made in: a Map Creator map in the Map Creator, a Map Editor one in the Map Editor.
 - If the game closes in the middle of a save, the installed map stays as it was. Save again.
 - The Map Editor works on the open sea map only. In another world (Havana, say) it closes with a line that says so.

@@ -197,7 +197,7 @@ static uint64_t WorldId(void* w);
 // at *(+0x8); entry +0x8 name, +0xC target world handle, +0x10 reference handle; a handle's id at +0xC/+0x10), and
 // the editor opens once he has stood there for 15 s.
 static volatile LONG g_wantSave;   // test aid (watch "save" / "savereload"): as if LS (+ RB) were held
-static DWORD g_importAt;   // a map file was opened: the game restarts 2.5 s later (its message is read first)
+static bool g_importLoad;   // a map file was opened: the next editor frame loads it, saves it (the builder makes it from the untouched land) and restarts the game
 static bool g_reloadAfter;   // RB + hold LS: reload the game once the save is done
 static volatile LONG g_wantApp = -1; static DWORD g_wantAt; static bool g_openOnArrive; static DWORD g_arriveSince;
 static uint64_t HandleId(uint32_t h) { if (!h || h == 0x04DD5F8C) return 0; __try { return ((uint64_t)*(uint32_t*)(h + 0x10) << 32) | *(uint32_t*)(h + 0xC); } __except (1) { return 0; } }
@@ -833,6 +833,7 @@ static bool ShareImport(const std::string& file, const char*& why) {
     for (auto fn : kShareFiles) { sprintf_s(src, "%s%s", g_proj, fn); sprintf_s(dst, "%s\\%s", bk, fn); if (GetFileAttributesA(src) != INVALID_FILE_ATTRIBUTES && !CopyFileA(src, dst, FALSE)) { Log("share: backup of %s failed (%lu)", src, GetLastError()); return false; } }
     why = "The map's files could not be written (the old ones are in MapCreator\\backup)";
     for (auto& q : parts) { sprintf_s(dst, "%s%s.in", g_proj, q.n.c_str()); if (!WriteAll(dst, q.b)) return false; }
+    if (ReadCount("ground_saved.txt") > 0 || ReadCount("removed.txt") > 0) KeepCount("ground_other.txt", 1);   // the installed land has other touches in it: these must not go on top of them (LoadGround)
     KeepCount("placed_saved.txt", 0); KeepCount("ground_saved.txt", 0);   // none of it is in the installed map yet
     for (auto fn : kShareFiles) {
         bool in = false; for (auto& q : parts) if (q.n == fn) in = true;
@@ -1096,6 +1097,7 @@ static void LoadGround() {
     fclose(in);
     g_grSaved = (std::min)((std::max)(ReadCount("ground_saved.txt"), 0L), (LONG)g_ground.size()); g_baked = (size_t)g_grSaved;
     if (g_app >= 0 && g_runGr[g_app] >= 0) g_baked = (std::min)(g_baked, (size_t)g_runGr[g_app]);
+    if (ReadCount("ground_other.txt") > 0) g_baked = g_ground.size();   // a map file opened over another map: its ground shows once it is saved
     Log("ground: %u touches, %u of them in the installed map", (unsigned)g_ground.size(), (unsigned)g_baked);
 }
 static void ReplayGround() { g_gz.clear(); g_gpaint.clear(); OverlayPaintReset(); StepReset(); if (g_baked > g_ground.size()) g_baked = g_ground.size(); for (size_t i = g_baked; i < g_ground.size(); ++i) ApplyGround(g_ground[i]); }
@@ -1187,6 +1189,7 @@ static void CheckUnsaved() {
         if (gone || g_grSaved < (LONG)g_ground.size() || g_plSaved < g_ed.nPlaced) { Edited(); Log("unsaved: %u ground touches and %d pieces are not in the saved map yet%s", (unsigned)(g_ground.size() - g_grSaved), g_ed.nPlaced - (int)g_plSaved, gone ? ", and it holds some that were taken away" : ""); }
         bool& cut = g_cutOff[g_app == 1];
         if (cut) { cut = false; Edited(); Toast(true, "The last save was cut off, so the map is as it was before it - save again"); }
+        else if (ReadCount("ground_other.txt") > 0) Toast(true, "This map's ground shows after a save (RB + hold LS: save and restart)");
         else if (gone) Toast(true, "The saved map still shows things you removed - save to take them out");
 }
 static bool g_booted;   // the Map Editor's live-only pieces were loaded at the start of play (BootLive)
@@ -1608,19 +1611,21 @@ static DWORD WINAPI SaveThread(LPVOID) {
 // Game thread, once a frame: a save that has just ended. What it holds counts as saved, less what was undone meanwhile.
 static void SaveDone() {
     if (g_plSaving < 0 || g_saveState == 1) return;
-    if (g_saveState == 2) { g_plSaved = g_plSaving; KeepCount("placed_saved.txt", g_plSaved); if (g_grSaving >= 0) { g_grSaved = g_grSaving; KeepCount("ground_saved.txt", g_grSaved); } g_savedGen = g_saveGen; ++g_saves; if (!g_goneSaving) { char f[MAX_PATH]; sprintf_s(f, "%sremoved.txt", g_proj); DeleteFileA(f); } }
+    if (g_saveState == 2) { g_plSaved = g_plSaving; KeepCount("placed_saved.txt", g_plSaved); if (g_grSaving >= 0) { g_grSaved = g_grSaving; KeepCount("ground_saved.txt", g_grSaved); } g_savedGen = g_saveGen; ++g_saves; if (!g_goneSaving) { char f[MAX_PATH]; sprintf_s(f, "%sremoved.txt", g_proj); DeleteFileA(f); } { char f[MAX_PATH]; sprintf_s(f, "%sground_other.txt", g_proj); DeleteFileA(f); } }
     g_plSaving = g_grSaving = -1; if (g_ed.libBuilt) AddShareItems();
 }
 // In play: Edward outside the play area of this world -> banner and a 10 s count, then back to where he last was inside.
 static void PlayEdgeTick() {
-    static DWORD outSince; static float back[16]; static bool haveBack; static DWORD lastCheck;
+    static DWORD outSince; static float back[16]; static bool haveBack; static DWORD lastCheck; static uint64_t backIn;
     auto banner = [](const char* t) { EnterCriticalSection(&g_viewCs); strcpy_s(g_view.banner, t); LeaveCriticalSection(&g_viewCs); };
     if (g_playEdge.size() < 3 || g_cam.on) { if (outSince) { outSince = 0; banner(""); } return; }
     const DWORD now = GetTickCount(); if (now - lastCheck < 100) return; lastCheck = now;
     void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!w || WorldId(w) != g_playWorld) { if (outSince) { outSince = 0; banner(""); } return; }
     void* pl = ((void*(__thiscall*)(void*))0x70E810)(w); if (!pl) return;
     const float* m = (const float*)((uintptr_t)pl + 0x10);
+    if (backIn != g_playWorld) { backIn = g_playWorld; haveBack = false; outSince = 0; banner(""); }   // a place in another world is no way back
     if (InsideEdge(m[12], m[13])) { memcpy(back, m, 64); haveBack = true; if (outSince) { outSince = 0; banner(""); Log("play area: back inside"); } return; }
+    if (!haveBack) return;   // he arrived outside: it counts from the first time he is in it
     if (!outSince) { outSince = now ? now : 1; Log("play area: left at %.1f %.1f", m[12], m[13]); }
     const int left = 10 - (int)((now - outSince) / 1000);
     if (left > 0) { char t[96]; sprintf_s(t, "LEAVING THE PLAY AREA  -  TURN BACK  %d", left); banner(t); return; }
@@ -2357,6 +2362,12 @@ static int PicKey(const LibItem& l) { uint64_t h = 1469598103934665603ull ^ l.id
 static void EditorFrame(const Pad* p) {
     void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!w) return;
     const uint64_t wid = WorldId(w); if (!wid) return;   // a loading world
+    if (g_importLoad) {
+        if (g_ed.ghost) { RemoveEnt(g_ed.ghost); g_ed.ghost = nullptr; }
+        const int app = g_app; if (!ResetSession()) return;
+        if (app >= 0) { g_runPl[app] = 0; g_runGr[app] = 1 << 30; }   // until the restart the world has none of its pieces, and other ground
+        g_importLoad = g_imported = false; g_wantSave = 2; Log("share: the opened map loads, is saved and comes in with a restart");
+    }
     if ((g_booted || g_ed.libBuilt) && !SameSession(w) && !ResetSession()) return;
     ApplyWeather(w);
     if (!g_ed.libBuilt) {   // once per session
@@ -2375,7 +2386,7 @@ static void EditorFrame(const Pad* p) {
     if (g_openFresh) { g_openFresh = false; g_ed.prevButtons = 0xFFFF; }
     const uint16_t braw = p ? p->buttons : 0; g_libMask &= braw; const uint16_t b = braw & ~g_libMask; uint16_t down = b & ~g_ed.prevButtons; g_ed.prevButtons = b;
     if (const uint16_t f = (uint16_t)InterlockedExchange(&g_fakeDown, 0)) { down |= f; Log("pad: test press %04X", f); }   // "press HEX" in watch.txt
-    if (g_imported && (down & ~0x0010)) { down &= 0x0010; Toast(true, "A shared map was opened - restart the game to edit it (START exits)"); }   // only START (exit) still works
+    if (g_imported && (down & ~0x0010)) { down &= 0x0010; Toast(true, "A map is being opened - wait for it (START exits)"); }   // only START (exit) still works
     int tab = g_view.tab, item = g_view.item;
     // The Library, full screen (RS opens it): d-pad moves over the picture grid, LB / RB the kind, X the detail, A takes the
     // piece in hand, B (or RS) closes. Nothing else acts while it is open.
@@ -2629,8 +2640,8 @@ static void EditorFrame(const Pad* p) {
     if ((down & 0x1000) && li && li->kind == "load") {   // A twice within 5 s: this map is replaced (and backed up)
         static std::string armed; static DWORD armedAt; const char* why = ""; const std::string nm = li->name.substr(li->name.find(": ") + 2);
         if (g_saveState == 1) Toast(true, "Still saving - wait for it");
-        else if (armed != li->look || GetTickCount() - armedAt > 5000) { armed = li->look; armedAt = GetTickCount(); Toast(true, "Press A again to open %s: this map is backed up and the game restarts", nm.c_str()); }
-        else { armed.clear(); if (ShareImport(li->look, why)) { g_imported = true; g_importAt = GetTickCount() | 1; Toast(false, "Opening %s - the game restarts now, save it there to build it", nm.c_str()); } else Toast(true, "%s", why); }
+        else if (armed != li->look || GetTickCount() - armedAt > 5000) { armed = li->look; armedAt = GetTickCount(); Toast(true, "Press A again to open %s: this map is backed up first", nm.c_str()); }
+        else { armed.clear(); if (ShareImport(li->look, why)) { g_imported = true; g_importLoad = true; Toast(false, "Opening %s: it is built first (a few minutes), then the game restarts by itself", nm.c_str()); return; } else Toast(true, "%s", why); }
     }
     if ((down & 0x1000) && li && li->kind == "start") {   // A: Edward arrives here, facing the way the item is turned
         if (!g_cursor.ok) Toast(true, "Aim at the ground to put Edward's arrival there");
@@ -3085,7 +3096,7 @@ static void EditorFrame(const Pad* p) {
                 }
             for (size_t i = 0; i < g_edge.size() && g_view.nMarks < kMaxMarks; ++i) {
                 const float d[3] = { g_edge[i][0] - g_cam.pos[0], g_edge[i][1] - g_cam.pos[1], g_edge[i][2] + 1.0f - g_cam.pos[2] }; const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2];
-                if (z > 0.5f) { Mark& mk = g_view.marks[g_view.nMarks++]; mk.nx = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t); mk.ny = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t); mk.dist = z; sprintf_s(mk.label, i ? "Edge %u" : "Edge 1 (A here closes)", (unsigned)i + 1); }
+                if (z > 0.5f) { Mark& mk = g_view.marks[g_view.nMarks++]; mk.nx = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t); mk.ny = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t); mk.dist = z; sprintf_s(mk.label, i || g_edgeClosed ? "Edge %u" : "Edge 1 (A here closes)", (unsigned)i + 1); }
             }
         }
         if (g_roadOn && g_roadOk && g_cursor.ok) {   // the road's next stretch, from its last point to the cursor
@@ -3494,7 +3505,6 @@ static void LoadResume() {
     fclose(in); DeleteFileA(f); Log("reload: resume %d at %.1f %.1f %.1f", g_resumeApp, g_resumeCam[0], g_resumeCam[1], g_resumeCam[2]);
 }
 static void ResumeTick(DWORD now) {
-    if (g_importAt && now - g_importAt > 2500) { g_importAt = 0; ReloadNow(); return; }
     if (g_reloadAfter && g_saveState == 2) { g_reloadAfter = false; ReloadNow(); return; }
     if (g_reloadAfter && g_saveState == 3) { g_reloadAfter = false; Toast(true, "The save failed, so no reload"); }
     if (g_resumeCamOn && g_cam.on && g_cam.init) { g_resumeCamOn = false; memcpy(g_cam.pos, g_resumeCam, 12); g_cam.yaw = g_resumeCam[3]; g_cam.pitch = g_resumeCam[4]; Log("reload: camera back"); }
