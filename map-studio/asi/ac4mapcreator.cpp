@@ -160,8 +160,15 @@ static LONG g_plSaved, g_plSaving = -1, g_grSaved, g_grSaving = -1;
 static void KeepCount(const char* name, LONG n) { char f[MAX_PATH]; sprintf_s(f, "%s%s", g_proj, name); if (FILE* o = OpenNew(f)) { fprintf(o, "%ld\n", n); CloseNew(o, f); } }
 static LONG ReadCount(const char* name) { char f[MAX_PATH]; sprintf_s(f, "%s%s", g_proj, name); FILE* i = nullptr; long n = -1; if (!fopen_s(&i, f, "r") && i) { if (fscanf_s(i, "%ld", &n) != 1) n = -1; fclose(i); } return n; }
 static LONG Less(LONG n, int at, int k) { return n <= at ? n : n - ((std::min)((int)n, at + k) - at); }
-static void PiecesGone(int at, int k) { const LONG was = g_plSaved; g_plSaved = Less(g_plSaved, at, k); g_plSaving = Less(g_plSaving, at, k); if (g_plSaved != was) KeepCount("placed_saved.txt", g_plSaved); }
-static void TouchesGone(int left) { g_grSaving = (std::min)(g_grSaving, (LONG)left); if (g_grSaved > left) { g_grSaved = left; KeepCount("ground_saved.txt", left); } }
+// Something the saved map holds was taken away: the counts alone would call the map saved again, while the game still shows it.
+// removed.txt stays until a save that began after it is done (SaveDone), so the next session knows too (CheckUnsaved).
+static bool g_goneSaving; static int g_saves;   // taken away while a save runs; saves finished this session
+static void Gone() { if (g_plSaving >= 0) g_goneSaving = true; KeepCount("removed.txt", 1); }
+static void PiecesGone(int at, int k) { const LONG was = g_plSaved, wasS = g_plSaving; g_plSaved = Less(g_plSaved, at, k); g_plSaving = Less(g_plSaving, at, k); if (g_plSaved != was) KeepCount("placed_saved.txt", g_plSaved); if (g_plSaved != was || g_plSaving != wasS) Gone(); }
+static void TouchesGone(int left) { const bool gone = g_grSaved > left || g_grSaving > left; g_grSaving = (std::min)(g_grSaving, (LONG)left); if (g_grSaved > left) { g_grSaved = left; KeepCount("ground_saved.txt", left); } if (gone) Gone(); }
+// How much of an app's lists the map loaded in this run of the game holds (a save only comes in at the next start): kept when
+// the lists are dropped (ResetSession), for when Edward comes back. -1: as the saved counts say.
+static LONG g_runPl[2] = { -1, -1 }, g_runGr[2] = { -1, -1 };
 // placed.txt loses its last k lines (an undo).
 static std::vector<std::string> g_trimmed;   // the lines the last TrimPlaced took off, oldest first (for redo)
 static void TrimPlaced(int k) {
@@ -1061,6 +1068,7 @@ static void LoadGround() {
     }
     fclose(in);
     g_grSaved = (std::min)((std::max)(ReadCount("ground_saved.txt"), 0L), (LONG)g_ground.size()); g_baked = (size_t)g_grSaved;
+    if (g_app >= 0 && g_runGr[g_app] >= 0) g_baked = (std::min)(g_baked, (size_t)g_runGr[g_app]);
     Log("ground: %u touches, %u of them in the installed map", (unsigned)g_ground.size(), (unsigned)g_baked);
 }
 static void ReplayGround() { g_gz.clear(); g_gpaint.clear(); OverlayPaintReset(); StepReset(); if (g_baked > g_ground.size()) g_baked = g_ground.size(); for (size_t i = g_baked; i < g_ground.size(); ++i) ApplyGround(g_ground[i]); }
@@ -1147,9 +1155,9 @@ static bool GroundPoint(float p[3]) {
 static unsigned g_maxQuid;
 static void CheckUnsaved() {
     // work from an earlier session that was never saved still counts as unsaved
-        bool open = g_baked < g_ground.size();
-        for (int i = 0; i < g_ed.nPlaced && !open; ++i) if (!g_ed.placed[i].baked) open = true;
-        if (open) { Edited(); Log("unsaved: %u ground touches and some placements from an earlier session are not in the saved map yet", (unsigned)(g_ground.size() - g_baked)); }
+        const bool gone = ReadCount("removed.txt") > 0;
+        if (gone || g_grSaved < (LONG)g_ground.size() || g_plSaved < g_ed.nPlaced) { Edited(); Log("unsaved: %u ground touches and %d pieces are not in the saved map yet%s", (unsigned)(g_ground.size() - g_grSaved), g_ed.nPlaced - (int)g_plSaved, gone ? ", and it holds some that were taken away" : ""); }
+        if (gone) Toast(true, "The saved map still shows things you removed - save to take them out");
 }
 static bool g_booted;   // the Map Editor's live-only pieces were loaded at the start of play (BootLive)
 static void LoadPlaced() {
@@ -1174,7 +1182,7 @@ static void LoadPlaced() {
         if (k < 4) continue;
         PlacedRec r{}; r.label = c[0]; r.id = _strtoui64(c[1], nullptr, 16); float yawDeg = 0;
         if (sscanf_s(c[2], "%f %f %f %f", &r.p[0], &r.p[1], &r.p[2], &yawDeg) != 4) continue;
-        r.yaw = yawDeg / 57.2958f; r.baked = n < saved; r.stroke = ++g_stroke;
+        r.yaw = yawDeg / 57.2958f; r.baked = n < saved && (g_app < 0 || g_runPl[g_app] < 0 || n < g_runPl[g_app]); r.stroke = ++g_stroke;
         { float m[12]; if (sscanf_s(c[3], "%f %f %f %f %f %f %f %f %f %f %f %f", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5], &m[6], &m[7], &m[8], &m[9], &m[10], &m[11]) == 12 && (fabsf(m[2]) > 0.01f || fabsf(m[6]) > 0.01f)) {
             r.tilted = true; for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) r.rot[i * 3 + j] = m[i * 4 + j]; } }
         if (k == 4) { const char* q = strstr(c[3], "|r:"); if (q) { r.route = q + 3; const size_t e = r.route.find_first_of("|\r\n"); if (e != std::string::npos) r.route.resize(e); } }
@@ -1548,7 +1556,7 @@ static DWORD WINAPI SaveThread(LPVOID) {
 // Game thread, once a frame: a save that has just ended. What it holds counts as saved, less what was undone meanwhile.
 static void SaveDone() {
     if (g_plSaving < 0 || g_saveState == 1) return;
-    if (g_saveState == 2) { g_plSaved = g_plSaving; KeepCount("placed_saved.txt", g_plSaved); if (g_grSaving >= 0) { g_grSaved = g_grSaving; KeepCount("ground_saved.txt", g_grSaved); } g_savedGen = g_saveGen; }
+    if (g_saveState == 2) { g_plSaved = g_plSaving; KeepCount("placed_saved.txt", g_plSaved); if (g_grSaving >= 0) { g_grSaved = g_grSaving; KeepCount("ground_saved.txt", g_grSaved); } g_savedGen = g_saveGen; ++g_saves; if (!g_goneSaving) { char f[MAX_PATH]; sprintf_s(f, "%sremoved.txt", g_proj); DeleteFileA(f); } }
     g_plSaving = g_grSaving = -1; if (g_ed.libBuilt) AddShareItems();
 }
 // In play: Edward outside the play area of this world -> banner and a 10 s count, then back to where he last was inside.
@@ -1757,7 +1765,7 @@ static void PushCUndo(uint64_t id, void* e) {
 // Your own placed pieces: edits change the record (what the editor draws), its placed.txt line (what a save builds)
 // and, when it is in the world, the entity. Undo keeps the record, the line and the entity's matrix from before.
 static unsigned g_serial;
-struct PUndo { int idx; PlacedRec rec; std::string line; bool del; void* ent; float m[16]; int stroke; bool saved, saving; };   // saved, saving: a deleted piece was in the saved map (the one being saved)
+struct PUndo { int idx; PlacedRec rec; std::string line; bool del; void* ent; float m[16]; int stroke; bool saved, saving; int saves; };   // saved, saving: a deleted piece was in the saved map (the one being saved)
 static std::vector<PUndo> g_pundo;
 static void PushPUndo(int idx, void* e) {
     if (!g_ed.placed[idx].serial) g_ed.placed[idx].serial = ++g_serial;
@@ -2157,7 +2165,7 @@ static void EditPlaced(const Pad* p, uint16_t b, uint16_t down) {
         auto& v = PlacedLines(); const int li = PipeLine(v, pi); if (li >= 0) v.erase(v.begin() + li); PlacedChanged();
         if (e) { if (r.ent) RemoveEnt(r.ent); else { const float at[3] = { r.p[0], r.p[1], r.p[2] - 500.0f }; SetPos(e, at); } }
         if (r.ent) g_pundo.back().ent = nullptr;   // a live copy is gone for good: undo brings it back as a marker
-        g_pundo.back().del = true; g_pundo.back().saved = pi < g_plSaved; g_pundo.back().saving = pi < g_plSaving; PiecesGone(pi, 1);
+        g_pundo.back().del = true; g_pundo.back().saved = pi < g_plSaved; g_pundo.back().saving = pi < g_plSaving; g_pundo.back().saves = g_saves; PiecesGone(pi, 1);
         const std::string nm = r.label;
         for (int i = pi; i + 1 < g_ed.nPlaced; ++i) g_ed.placed[i] = g_ed.placed[i + 1];
         g_ed.placed[--g_ed.nPlaced] = PlacedRec{};
@@ -2184,11 +2192,14 @@ static void UndoPlacedEdit(void* w) {
     PUndo u = g_pundo.back(); g_pundo.pop_back();
     auto& v = PlacedLines();
     if (u.del) {
-        const int at = u.idx < g_ed.nPlaced ? u.idx : g_ed.nPlaced;
+        // saves done since the delete: the first of them holds the piece only if it had begun before it, a later one never does
+        const bool in = u.saves == g_saves ? u.saved : u.saves == g_saves - 1 && u.saving, inNext = u.saves == g_saves && u.saving && g_plSaving >= 0;
+        // the saved map has none of it any more: to the end of the list, behind what it has
+        const int at = !in && !inNext && u.idx < (std::max)(g_plSaved, g_plSaving) ? g_ed.nPlaced : u.idx < g_ed.nPlaced ? u.idx : g_ed.nPlaced;
         for (int i = g_ed.nPlaced; i > at; --i) g_ed.placed[i] = g_ed.placed[i - 1];
         g_ed.placed[at] = u.rec; g_ed.placed[at].ent = u.rec.ent && u.ent ? u.rec.ent : nullptr; ++g_ed.nPlaced;
         const int li = PipeLine(v, at); if (li >= 0) v.insert(v.begin() + li, u.line); else v.push_back(u.line);
-        if (u.saved) KeepCount("placed_saved.txt", ++g_plSaved); if (u.saving && g_plSaving >= 0) ++g_plSaving;
+        if (in) KeepCount("placed_saved.txt", ++g_plSaved); if (inNext) ++g_plSaving; u.idx = at;
         if (!g_ed.placed[at].ent && !u.ent && !u.rec.baked) g_ed.placed[at].ent = LiveAgain(w, g_ed.placed[at], u.line);
     } else {
         int at = -1; for (int i = 0; i < g_ed.nPlaced; ++i) if (g_ed.placed[i].serial == u.rec.serial) { at = i; break; }
@@ -2255,6 +2266,7 @@ static void EditSelected(const Pad* p, uint16_t b, uint16_t down) {
 static bool ResetSession() {
     if (g_saveState == 1 || g_plSaving >= 0) return false;
     FlushFiles(true); ++g_session;
+    if (g_app >= 0 && g_ed.libBuilt) { int n = 0; while (n < g_ed.nPlaced && g_ed.placed[n].baked) ++n; g_runPl[g_app] = n; g_runGr[g_app] = (LONG)(std::min)(g_baked, g_ground.size()); }
     Log("session %u: another world (was %llX) - pieces, ground and library load again", g_session, (unsigned long long)g_sessId);
     g_ed.ghost = nullptr; g_ed.ghostLive = false; g_ed.ghostItem = -1; g_ed.stable = 0; g_ed.touring = false; g_ed.nPlaced = 0; g_ed.libBuilt = false; g_booted = false;
     for (auto& v : g_ed.lib) v.clear();
@@ -2275,7 +2287,7 @@ static bool SeaWorld(void* w) {
     if (WorldId(w) == 0x78B3BF749ull) return true;
     if (g_names.empty()) LoadNames(); if (g_names.empty()) return true;
     const uint32_t arr = Rd<uint32_t>((uintptr_t)w + 0x80), cnt = Rd<uint32_t>((uintptr_t)w + 0x84); int n = 0;
-    for (uint32_t i = 0; arr && i < cnt && i < 200000 && n < 20; ++i) { const uint32_t rec = Rd<uint32_t>(arr + 4 * i); if (rec && Rd<int32_t>(rec + 8) < 0 && g_names.count(Rd<uint64_t>(rec + 0xC))) ++n; }
+    for (uint32_t i = 0; arr && i < cnt && i < 200000; ++i) { const uint32_t rec = Rd<uint32_t>(arr + 4 * i); if (rec && Rd<int32_t>(rec + 8) < 0 && g_names.count(Rd<uint64_t>(rec + 0xC))) ++n; }
     Log("world %llX: %d of the sea map's objects seen", (unsigned long long)WorldId(w), n); return n >= 20;
 }
 static DWORD g_noticeAt;   // a line over the game with the editor closed; AppTick takes it away
@@ -2697,7 +2709,7 @@ static void EditorFrame(const Pad* p) {
         g_snap.dabs = g_mouthDabs; g_saveGen = g_editGen; g_saveWhy[0] = 0;
         FlushFiles(true); g_snap.lines = PlacedLines(); g_snap.edge.clear(); if (g_edgeClosed) g_snap.edge = g_edge; g_snap.set = g_set; g_snap.world = WorldId(w);
         g_snap.guards.clear(); for (auto& l : g_ed.lib[kTabPeople]) if (l.kind == "guard") g_snap.guards.insert(l.id); g_snap.liveOnly.clear(); g_snap.liveOnly.insert(g_liveOnly.begin(), g_liveOnly.end());
-        g_plSaving = g_ed.nPlaced; g_grSaving = OwnMap() ? (LONG)g_ground.size() : -1;
+        g_goneSaving = false; g_plSaving = g_ed.nPlaced; g_grSaving = OwnMap() ? (LONG)g_ground.size() : -1;
         g_saveState = 1; if (HANDLE th = CreateThread(nullptr, 0, SaveThread, nullptr, 0, nullptr)) CloseHandle(th); else { g_saveState = 3; strcpy_s(g_saveWhy, "the game could not start the save"); }
     }
     if (down & 0x0010) {                                                // START: leave the editor where you are

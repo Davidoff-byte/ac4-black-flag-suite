@@ -357,7 +357,7 @@ void Draw(const EditorView& v) {
             sprintf_s(ln, "%s  \xC2\xB7  %d of %d", tn, v.item + 1, v.nItems); T(g_fUiS, ImVec2(dx + pad, cy), cMute, ln); cy += g_fUiS->FontSize + 16 * s;
             const ImU32 lc = v.live[j] ? cGreen : cMute;
             dl->AddCircleFilled(ImVec2(dx + pad + 5 * s, cy + g_fUiS->FontSize / 2), 4.5f * s, lc);
-            T(g_fUiS, ImVec2(dx + pad + 18 * s, cy), lc, v.live[j] ? "loads live: shows the moment you place it" : "a ghost for now: real after RB + hold LS (save + reload)"); cy += g_fUiS->FontSize + 18 * s;
+            T(g_fUiS, ImVec2(dx + pad + 18 * s, cy), lc, v.live[j] ? "loads live: shows the moment you place it" : "a ghost for now: real after a save + reload"); cy += g_fUiS->FontSize + 18 * s;
             char dn[16]; Lower(kDetailNames[v.detail < kDetails ? v.detail : 0], dn, sizeof dn);
             const ImVec2 ca(dx + pad, cy), cb(dx + dw - pad, cy + 50 * s);
             dl->AddRectFilled(ca, cb, Col(239, 230, 210, 15));
@@ -478,7 +478,7 @@ void Draw(const EditorView& v) {
         T(g_fUi, ImVec2(bx, byc - g_fUi->FontSize * 0.5f), cGoldF, where); bx += TW(g_fUi, where) + 34 * s;
     }
     // tool tabs: segments, the chosen one solid gold (it slides there)
-    const int firstTab = v.app ? 0 : kTabPlants;
+    const int firstTab = v.app ? 0 : kTabPlants; float tabsEnd = 0;
     {
         float x = bx; x += GlyphImg("LEFT", x, byc, 34 * s) + 10 * s;
         float tx[kTabs], tw[kTabs];
@@ -493,7 +493,7 @@ void Draw(const EditorView& v) {
             const bool on = i == v.tab;
             T(on ? g_fUiB : g_fUi, ImVec2(tx[i] + 18 * s, byc - g_fUi->FontSize * 0.52f), on ? Col(16, 24, 30) : cSoft, ln);
         }
-        GlyphImg("RIGHT", x + 6 * s, byc, 34 * s);
+        tabsEnd = x + 6 * s + GlyphImg("RIGHT", x + 6 * s, byc, 34 * s);
     }
     // budget: "Budget [bar] 34%" then the count
     {
@@ -504,7 +504,7 @@ void Draw(const EditorView& v) {
         const float bw = 190 * s; x -= bw + 18 * s;
         dl->AddRectFilled(ImVec2(x, byc - 4 * s), ImVec2(x + bw, byc + 4 * s), Col(239, 230, 210, 50));
         if (f > 0) dl->AddRectFilled(ImVec2(x, byc - 4 * s), ImVec2(x + (std::max)(bw * f, 3 * s), byc + 4 * s), f > 0.9f ? Col(224, 106, 90) : f > 0.75f ? Col(230, 160, 70) : cGoldF);
-        x -= TW(g_fUi, "budget") + 14 * s; T(g_fUi, ImVec2(x, byc - g_fUi->FontSize * 0.52f), cSoft, "budget");
+        x -= TW(g_fUi, "budget") + 14 * s; if (x > tabsEnd + 10 * s) T(g_fUi, ImVec2(x, byc - g_fUi->FontSize * 0.52f), cSoft, "budget");   // the Map Creator's ten tabs leave no room for the word
         // save state under the bar, right
         const char* st = nullptr; ImU32 sc = cGoldL; char sb[200];
         if (v.saveState == 1) st = "saving the map...";
@@ -576,14 +576,14 @@ void Draw(const EditorView& v) {
                 static const char* const WN[5] = { "sunny", "fair", "wet", "storm", "rain" };
                 const int mins = (int)(v.hour * 60 + 0.5f), hh = mins / 60, mm = mins;
                 sprintf_s(t, "%02d:%02d", hh % 24, mm % 60); C("time", t, false); C("clock", v.hold ? "held" : "running", v.hold);
-                C("weather", v.weather >= 0 && v.weather < 5 ? WN[v.weather] : "the game's", v.weather >= 0);
+                C("weather", v.weather >= 0 && v.weather < 5 ? WN[v.weather] : "default", v.weather >= 0);
             } else {
                 sprintf_s(t, "%.0f\xC2\xB0", v.yawDeg); C("turn", t, false);
                 sprintf_s(t, "%.2f m", v.lift); C("raise", t, v.lift > 0.005f || v.lift < -0.005f);
                 char dn[16]; Lower(kDetailNames[v.detail < kDetails ? v.detail : 0], dn, sizeof dn); C("detail", dn, v.detail != 0);
                 if (v.snap) sprintf_s(t, "%d m", v.snap); else strcpy_s(t, "off"); C("snap", t, v.snap != 0);
                 if (v.live[j]) status = "loads live: shows now, no save needed";
-                else { status = "a ghost for now: real after RB + hold LS (save + reload)"; statusCol = cMute; }
+                else { status = "a ghost for now: real after a save + reload"; statusCol = cMute; }
             }
         }
         if (label) {

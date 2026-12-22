@@ -514,7 +514,10 @@ function drawChanges() {
 
 // ---------------------------------------------------------------- the land
 const TOOLS = { raise: ['Raise', 'Hold to pull the ground up.'], lower: ['Lower', 'Hold to push the ground down. Below the sea it becomes water.'], smooth: ['Smooth', 'Hold to take the edges off.'], water: ['Lake or river', 'Click for a lake, drag for a river. It is dug to below the sea, so it fills by itself and you can swim in it. The ring shows the water; the banks need room around it.'], flatten: ['Flatten', 'Makes everything as high as where you start the drag.'], plant: ['Plants', 'Drag to plant. Strength is how close together. “Take away” removes what this brush put down.'], paint: ['Paint', 'Drag to paint. Each 64 m square of the map can show four kinds.'], fill: ['Add land', 'Fills holes, level with what is around them.'], cut: ['Cut', 'Takes the ground away. Below is only the sea.'] };
-const PAINTS = { dirt: 'Dirt', mud: 'Mud', moss: 'Grass', rock: 'Rocky', leaves: 'Leaves', sand: 'Sand', roughsand: 'Dry sand', wetsand: 'Wet sand' };
+const PAINTS = { dirt: 'Dirt', mud: 'Mud', moss: 'Grass', rock: 'Rocky', leaves: 'Leaves', sand: 'Sand', roughsand: 'Dry sand', wetsand: 'Wet sand',
+  eroded: 'Red soil', pleaves: 'Forest', psand: 'Fine sand', pwetsand: 'Wet fine sand', swampmoss: 'Swamp', moss2: 'Moss', lawn: 'Lawn', gravel: 'Gravel', jungleleaves: 'Jungle', cliff: 'Cliff', darkrock: 'Dark rock' };
+// What a kind of ground looks like where its picture can't be read.
+const PLAIN = { dirt: [190, 150, 100], mud: [130, 100, 70], moss: [120, 190, 90], rock: [185, 185, 180], leaves: [170, 120, 60], sand: [235, 215, 160], roughsand: [210, 190, 140], wetsand: [170, 150, 110], eroded: [185, 110, 70], pleaves: [200, 140, 70], psand: [225, 200, 150], pwetsand: [160, 140, 105], swampmoss: [95, 120, 60], moss2: [110, 150, 70], lawn: [100, 170, 70], gravel: [165, 155, 140], jungleleaves: [140, 105, 60], cliff: [150, 140, 125], darkrock: [90, 85, 80] };
 const brush = { tool: null, kind: 'moss', plant: 'palms', group: 0, on: false, at: null, level: 0, last: null };
 const ring = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(64 * 3), 3)), new THREE.LineBasicMaterial({ color: 0xffd23f, depthTest: false, transparent: true, fog: false }));
 ring.visible = false; ring.renderOrder = 10; ring.frustumCulled = false; root.add(ring);
@@ -592,10 +595,10 @@ for (const k of ['#bsize', '#bstr']) { const f = () => { $(`${k}v`).textContent 
 async function openLand() {
   const kinds = await api('/api/kinds'), picture = (k) => fetch(`/api/mat?v=2&map=${map.id}&id=${k.tex}`).then((r) => r.blob()).then((b) => createImageBitmap(b, { premultiplyAlpha: 'none' })).catch(() => null);
   const [b, ...p] = await Promise.all([api(`/api/ground?map=${map.id}`), ...kinds.map(picture)]);
-  land = new Land(b, kinds.map((k) => k.key), p);
+  land = new Land(b, kinds.map((k) => k.key), p, kinds.map((k) => PLAIN[k.key]));
   const g = new THREE.Group(); g.matrixAutoUpdate = false; g.userData = { key: 'ground', item: { id: 'ground', name: 'The ground', kind: 'prop', edit: false, copy: false, m: new THREE.Matrix4().elements, parts: [] } };
   land.mesh.userData.owner = g; g.add(land.mesh); objects.set('ground', g); root.add(g); moveWalk();
-  $('#paints').replaceChildren(...kinds.map((k) => { const q = document.createElement('button'); q.textContent = PAINTS[k.key]; q.style.backgroundImage = `url(/api/mat?v=2&map=${map.id}&id=${k.tex})`; q.setAttribute('aria-pressed', k.key === brush.kind); q.onclick = () => { brush.kind = k.key; for (const o of $('#paints').children) o.setAttribute('aria-pressed', o === q); q.blur(); }; return q; }));
+  $('#paints').replaceChildren(...kinds.map((k) => { const q = document.createElement('button'); q.textContent = q.title = PAINTS[k.key] || k.key; if (PLAIN[k.key]) q.style.backgroundColor = `rgb(${PLAIN[k.key]})`; q.style.backgroundImage = `url(/api/mat?v=2&map=${map.id}&id=${k.tex})`; q.setAttribute('aria-pressed', k.key === brush.kind); q.onclick = () => { brush.kind = k.key; for (const o of $('#paints').children) o.setAttribute('aria-pressed', o === q); q.blur(); }; return q; }));
 }
 
 // ---------------------------------------------------------------- mouse and keys
