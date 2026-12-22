@@ -3505,7 +3505,7 @@ static void LoadResume() {
     fclose(in); DeleteFileA(f); Log("reload: resume %d at %.1f %.1f %.1f", g_resumeApp, g_resumeCam[0], g_resumeCam[1], g_resumeCam[2]);
 }
 static void ResumeTick(DWORD now) {
-    if (g_reloadAfter && g_saveState == 2) { g_reloadAfter = false; ReloadNow(); return; }
+    if (g_reloadAfter && g_saveState == 2 && g_plSaving < 0) { g_reloadAfter = false; ReloadNow(); return; }
     if (g_reloadAfter && g_saveState == 3) { g_reloadAfter = false; Toast(true, "The save failed, so no reload"); }
     if (g_resumeCamOn && g_cam.on && g_cam.init) { g_resumeCamOn = false; memcpy(g_cam.pos, g_resumeCam, 12); g_cam.yaw = g_resumeCam[3]; g_cam.pitch = g_resumeCam[4]; Log("reload: camera back"); }
     if (g_resumeApp < 0) return;
