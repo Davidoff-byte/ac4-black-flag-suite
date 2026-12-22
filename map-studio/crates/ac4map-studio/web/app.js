@@ -799,6 +799,22 @@ function project() {
 let saved = { s: JSON.stringify([[], [], EXTRA()]), t: EMPTY }, savedName = '';
 const unsaved = () => !same(snap(), saved) || $('#name').value.trim() !== savedName;
 setInterval(() => { $('#save').textContent = unsaved() ? 'Save •' : 'Save'; $('#save').title = unsaved() ? 'Changes not saved yet' : 'Saved'; }, 700);
+// Changes not saved yet are kept in this browser every 20 s, and offered when the page opens again (closed tab, crash, power cut).
+const DRAFT = 'ac4map-draft'; let drafted = false;
+function keepDraft() {
+  if (!map || !$('#build').hidden) return;
+  try {
+    if (unsaved()) { localStorage.setItem(DRAFT, JSON.stringify({ at: Date.now(), key: openedKey, p: project() })); drafted = true; }
+    else if (drafted) { localStorage.removeItem(DRAFT); drafted = false; }
+  } catch (e) { console.warn('draft not kept', e); } // too big for the browser's store
+}
+setInterval(keepDraft, 20000); addEventListener('pagehide', keepDraft);
+async function offerDraft() {
+  let d = null; try { d = JSON.parse(localStorage.getItem(DRAFT)); } catch { /* damaged */ }
+  if (!d || !d.p) return;
+  if (!confirm(`“${d.p.name || 'A map without a name'}” had changes that weren’t saved (${new Date(d.at).toLocaleString()}). Bring them back?`)) { localStorage.removeItem(DRAFT); return; }
+  await showProject(d.p, d.key); saved = { s: '', t: null }; savedName = ''; drafted = true; say('Your unsaved changes are back. Save to keep them.');
+}
 // The file a map is saved in, and the mod it goes into the game as: its name, letters A-Z and digits only.
 const keyOf = (n) => `Map${n.replace(/[^A-Za-z0-9]/g, '')}`;
 let installed = [], openedKey = '';
@@ -834,7 +850,18 @@ $('#file').onchange = guard(async () => {
   say(`Added ${$('#name').value}. Press “Put in game” to play it.${more.length ? ` A boat leads to ${more.join(' and ')}: open that one and put it in the game too.` : ''}`);
 });
 async function openProject(n) {
-  const p = await api(`/api/project?name=${n}`);
+  await showProject(await api(`/api/project?name=${n}`), n); saved = snap(); savedName = $('#name').value.trim(); say(`Opened ${savedName}.`);
+}
+// p: a saved map or a draft, n: its file. All of it or nothing: half a map under its name would be saved over the whole one.
+async function showProject(p, n) {
+  try { await fillProject(p); } catch (e) {
+    if (e instanceof Stale) throw e;
+    $('#name').value = ''; if (map) await openMap(map.which).catch(() => {});
+    throw new Error(`“${p.name}” could not be opened (${e.message}). Its saved file is unchanged.`);
+  }
+  openedKey = n; await refreshGame();
+}
+async function fillProject(p) {
   $('#name').value = p.name;
   await openMap(p.edits.own ? `${p.map}+${p.edits.own.land}` : p.map); $('#name').value = p.name;
   const at = (x) => x.matrix || [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x.x, x.y, x.z, 1], D = p.edits;
@@ -855,7 +882,7 @@ async function openProject(n) {
   }
   extra = { missions: D.missions || [], sky: (D.own && D.own.sky) || {} };
   const first = [...doc.values()].find((e) => e.m); if (first) go(first.m[12], first.m[13], first.m[14]);
-  restore(snap()); saved = snap(); savedName = p.name.trim(); openedKey = n; await refreshGame(); say(`Opened ${p.name}.`);
+  restore(snap());
 }
 $('#open').onchange = guard(async () => {
   const n = $('#open').value; $('#open').value = ''; if (!n) return;
@@ -868,8 +895,8 @@ $('#install').onclick = guard(async () => {
   await save();
   try { await api('/api/install', project()); }
   catch (e) {
-    const m = /^room:(.*)$/s.exec(e.message); if (!m) throw e;
-    if (!confirm(`The game has room for one map of your own, and “${m[1]}” is in it now. Take “${m[1]}” out of the game and put this one in? (“${m[1]}” stays saved here.)`)) return;
+    const m = /^room:(.*)$/s.exec(e.message); if (!m && e.message !== 'ingame:') throw e;
+    if (!confirm(!m ? 'The game has room for one map of your own, and the one you made with the in-game Map Creator is in it now. Put this one in instead? (The other one is set aside, and comes back when you take this one out.)' : `The game has room for one map of your own, and “${m[1]}” is in it now. Take “${m[1]}” out of the game and put this one in? (“${m[1]}” stays saved here.)`)) return;
     await api('/api/install?replace=1', project());
   }
   const t0 = Date.now(), panel = $('#build'); let b; lock(true); panel.hidden = false;
@@ -888,11 +915,11 @@ $('#remove').onclick = guard(async () => {
   if (!inGame()) return;
   const n = savedName || openedKey.replace(/^Map/, '');
   if (!confirm(`Take “${n}” out of the game? It stays saved here, and “Put in game” brings it back.`)) return;
-  await api('/api/uninstall', { name: openedKey.replace(/^Map/, '') }); await refreshGame(); say(`${n} is out of the game. It is still saved here.`);
+  const r = await api('/api/uninstall', { name: openedKey.replace(/^Map/, '') }); await refreshGame(); say(`${n} is out of the game. It is still saved here.${r.back ? ' The map you made in the game is back in.' : ''}`);
 });
 $('#quit').onclick = guard(async () => {
   if (unsaved() && !confirm('Close Map Studio? Changes you haven’t saved are lost.')) return;
-  await api('/api/quit', {}); removeEventListener('beforeunload', leave);
+  await api('/api/quit', {}); removeEventListener('beforeunload', leave); removeEventListener('pagehide', keepDraft); localStorage.removeItem(DRAFT);
   document.body.innerHTML = '<p style="margin:40px;font:16px Georgia,serif;color:#d8a94a">Map Studio is closed. You can close this tab.</p>';
 });
 function leave(e) { if (unsaved()) e.preventDefault(); }
@@ -954,5 +981,6 @@ guard(async () => {
   maps = await api('/api/maps'); $('#map').replaceChildren(...maps.map((m) => new Option(m.title, m.id)), ...Object.entries(NEW).map(([k, v]) => new Option(v[0], k)));
   await listProjects(); await openMap('Havana');
   const s = await refreshGame(); if (!s.ready) { say(`Community Patches isn’t installed in ${s.target}, so maps can’t be put in the game.`, true); cpReady = false; $('#install').disabled = true; $('#install').title = 'Community Patches is needed to put maps in the game'; }
+  await offerDraft();
 })();
 window.studio = { tale: () => tale, extra: () => extra, add, objects, land: () => land, terrain: () => terrain, brush, doc: () => doc, goals: () => goals, props: () => props, project, go, loaded, camera, orbit, select, openProject, standing, walk, ground, startPlacing, pending: () => pending }; // for tests

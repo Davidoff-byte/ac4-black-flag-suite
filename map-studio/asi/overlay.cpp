@@ -21,6 +21,7 @@
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "ole32.lib")
 #include <unordered_map>
+#include <cstdint>
 #include <string>
 #include "third_party/imgui/imgui.h"
 #include "third_party/imgui/backends/imgui_impl_dx11.h"
@@ -553,7 +554,7 @@ void Draw(const EditorView& v) {
         const char* label = nullptr; char name[96] = "", sub[128] = ""; ID3D11ShaderResourceView* pic = nullptr; int j = v.item - v.winFirst; char t[48];
         const char* qlines[12]; int nq = 0; const char* status = nullptr; ImU32 statusCol = cGreen;
         if (v.sel) {
-            label = "selected"; Title(v.selName, name, sizeof name); strcpy_s(sub, "in the world  \xC2\xB7  A: pick up, B: drop it back");
+            label = "selected"; Title(v.selName, name, sizeof name); strcpy_s(sub, "in the world  \xC2\xB7  A: move it here, B: done");
             char dn[16]; Lower(kDetailNames[v.selDetail < kDetails ? v.selDetail : 0], dn, sizeof dn); C("detail", dn, v.selDetail != 0);
         } else if (v.tab == kTabQuests) {
             label = "the map's quest"; strcpy_s(name, nq || v.nQuest ? "Your quest" : "No steps yet");
@@ -573,7 +574,7 @@ void Draw(const EditorView& v) {
             else if (v.brushName[0]) { sprintf_s(t, "%.1f m", v.brushR); C("size", t, false); sprintf_s(t, "%.0f\xC2\xB0", v.yawDeg); C("turn", t, false); }
             else if (v.tab == kTabWeather) {
                 static const char* const WN[5] = { "sunny", "fair", "wet", "storm", "rain" };
-                const int hh = (int)v.hour, mm = (int)((v.hour - hh) * 60 + 0.5f);
+                const int mins = (int)(v.hour * 60 + 0.5f), hh = mins / 60, mm = mins;
                 sprintf_s(t, "%02d:%02d", hh % 24, mm % 60); C("time", t, false); C("clock", v.hold ? "held" : "running", v.hold);
                 C("weather", v.weather >= 0 && v.weather < 5 ? WN[v.weather] : "the game's", v.weather >= 0);
             } else {
@@ -664,7 +665,7 @@ void Draw(const EditorView& v) {
         if (v.touring) sprintf_s(b, "taking a picture of each piece  \xC2\xB7  any button skips");
         else if (v.nItems) sprintf_s(b, "%d of %d", v.item + 1, v.nItems); else b[0] = 0;
         T(g_fUiS, ImVec2(x, hy), cSoft, b); x += TW(g_fUiS, b) + 28 * s;
-        if (!v.touring && v.nItems > 8) T(g_fUiS, ImVec2(x, hy), cMute, "up / down: browse   \xC2\xB7   type on the keyboard to search");
+        if (!v.touring && v.nItems > 8) T(g_fUiS, ImVec2(x, hy), cMute, "up / down: browse   \xC2\xB7   LB + RS: search");
     }
     const float tileW = 186 * s, tileH = 118 * s, gap = 14 * s, ty0 = dy + 54 * s;
     if (!v.nItems) {

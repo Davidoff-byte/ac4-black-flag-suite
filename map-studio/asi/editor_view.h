@@ -2,7 +2,7 @@
 // Editor state shared between the game-frame side (ac4mapcreator.cpp) and the overlay (overlay.cpp).
 enum { kTabTerrain, kTabPaint, kTabCaves, kTabPlants, kTabObjects, kTabMisc, kTabPeople, kTabShips, kTabQuests, kTabWeather, kTabs };
 enum { kSilTris = 16000, kRing = 40, kLines = 12000 };
-enum { kMaxItems = 4096, kWin = 32, kMaxMarks = 64, kLegend = 16, kLibCols = 6 };   // kLibCols: the full-screen Library's columns   // kWin: the strip's window of items sent to the panel
+enum { kMaxItems = 4096, kWin = 96, kMaxMarks = 64, kLegend = 16, kLibCols = 6 };   // kLibCols: the full-screen Library's columns   // kWin: the strip's window of items sent to the panel
 struct Mark { float nx, ny, dist; char label[48]; };
 struct LegendItem { char g[8]; char t[40]; };   // a pad button and what it does now   // nx, ny: -1..1 of the half height from the screen centre
 struct EditorView {
@@ -19,7 +19,7 @@ struct EditorView {
     unsigned tileCol[kWin];   // a colour swatch for the tile (surfaces), 0 = none
     bool pvSil;   // the preview is drawn as a silhouette (no picture then)
     bool unsaved; char saveWhy[160]; float saveHold;   // saveHold: 0..1 while the left stick is held
-    char toast[120]; int toastAge; bool toastBad;   // the last action's line, and how old it is (ms)
+    char toast[200]; int toastAge; bool toastBad;   // the last action's line, and how old it is (ms)
     bool searching; char query[48]; int nHits, hitAt;
     bool naming; float hour; bool hold; long weather;
     bool selOk; float selX, selY;   // the selected object on screen
