@@ -212,6 +212,25 @@ static void* FindOwnMapEntry() {
     } __except (1) {}
     return nullptr;
 }
+// Which world this is. World +0x20 (WorldId) is not it: that is the object Edward arrived at (0xD01347272 is the sea map's
+// CAR_Naval_FastTravel_Havanna; found in the forges 2026-12-22), so one map shows several. The fast travel entries name
+// their target world by a handle: the one that leads to w has the world's own id (0 when none does).
+static const uint64_t kSeaWorld = 0x373CA8CEEull;   // the world of DataPC_CaribbeanSea.forge
+static uint64_t RealWorld(void* w) {
+    __try {
+        const uint32_t m = *(uint32_t*)0x04E376F4; if (!m || !w) return 0;
+        const int n = *(uint16_t*)(m + 0xE); const uint32_t arr = *(uint32_t*)(m + 0x8); if (!arr) return 0;
+        for (int i = 0; i < n; ++i) {
+            const uint32_t e = (uint32_t)(uintptr_t)HObj(((uint32_t*)(uintptr_t)arr)[i]); if (!e) continue;
+            const uint32_t t = *(uint32_t*)(e + 0xC); if (HObj(t) == w) return HandleId(t);
+        }
+    } __except (1) {}
+    return 0;
+}
+static bool OwnWorld(void* w) {   // by its arrival point, or by the world the way to it leads to
+    if (!w) return false; if (WorldId(w) == kOwnWorld) return true;
+    void* e = FindOwnMapEntry(); return e && HObj(*(uint32_t*)((uintptr_t)e + 0xC)) == w;
+}
 static bool SafeTravel(void* e, void* w) { __try { ((int(__thiscall*)(void*, void*))0x01A91BC0)(e, w); return true; } __except (ExAt(GetExceptionInformation())) { return false; } }
 static void OpenEditor() { static bool once; if (!once) { once = true; g_view.tab = kTabObjects; } HookPad(); g_cam.init = false; g_openFresh = true; InterlockedExchange(&g_cam.on, 1); Log("editor camera on"); }
 static void Command(const wchar_t* id) {
@@ -1627,7 +1646,7 @@ static void LoadMapSettings() {
             fclose(in); if (q.edge.size() < 3) q.edge.clear();
             Log("play area: %s %u corners, world %llX", mod, (unsigned)q.edge.size(), w);
         }
-        if (k) q.world = kOwnWorld;
+        q.world = k ? kOwnWorld : kSeaWorld;   // the Map Editor makes maps of the sea only (older files name its arrival point)
     }
     sprintf_s(f, "%ssettings.txt", g_proj); ReadSettings(f, g_set);
     LoadEdge();
@@ -1640,18 +1659,20 @@ static void PutSettings(void* w, uint64_t id, const MapSettings& m) {
     g_setWorld = id; Log("map settings applied in %llX: hour %.2f hold %ld weather %ld fog %ld", (unsigned long long)id, *kGameHour, g_holdHour, m.weather, m.fog);
 }
 static void* g_sessW; static uint64_t g_sessId; static unsigned g_session;   // the world the lists (library, pieces, ground) belong to; a number for each time they were loaded
+static uint64_t PlaceId(void* w);
 static void ApplyMapSettings() {   // render-camera hook, every frame: each time another world has had Edward in it for ~10 s (600 frames)
     static int frames; static void* seen; static uint64_t seenId; static bool done;
     void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!w) { seen = nullptr; return; }
     const uint64_t id = WorldId(w); if (!id) return;   // a loading world
     if (w != seen || id != seenId) {
-        seen = w; seenId = id; frames = 0; done = false; g_playEdge.clear(); g_playWorld = id;
-        for (auto& q : g_inst) if (q.world == id) g_playEdge = q.edge;
+        seen = w; seenId = id; frames = 0; done = false; g_playEdge.clear();
         if (g_setWorld && g_setWorld != id) { Log("map settings: left %llX, time and fog are the game's again", (unsigned long long)g_setWorld); g_holdHour = -1; g_fogMul = 0; g_air = -1; g_setWorld = 0; }
     }
     if (done || !((void*(__thiscall*)(void*))0x70E810)(w) || ++frames < 600) return;
-    done = true; if (g_ed.libBuilt && g_sessW == w) return;   // the editor is at work here: what was chosen there stands
-    for (auto& q : g_inst) if (q.world == id && q.set.any()) PutSettings(w, id, q.set);
+    done = true; if (!g_inst[0].set.any() && g_inst[0].edge.empty() && !g_inst[1].set.any() && g_inst[1].edge.empty()) return;
+    const uint64_t place = PlaceId(w); for (auto& q : g_inst) if (q.world == place) { g_playEdge = q.edge; g_playWorld = id; }
+    if (g_ed.libBuilt && g_sessW == w) return;   // the editor is at work here: what was chosen there stands
+    for (auto& q : g_inst) if (q.world == place && q.set.any()) PutSettings(w, id, q.set);
 }
 
 // Changes to the map's own objects (RE: an entity's matrix is +0x10..+0x4F, rows then position, as placed copies are written;
@@ -2284,12 +2305,16 @@ static bool SameSession(void* w) { return (g_booted || g_ed.libBuilt) && w == g_
 // The Map Editor's lists (names, cells, the project) are the open sea map's. Any other world, Havana say, would get pieces
 // that belong elsewhere. Its id, or enough of its named objects in the world.
 static bool SeaWorld(void* w) {
-    if (WorldId(w) == 0x78B3BF749ull) return true;
-    if (g_names.empty()) LoadNames(); if (g_names.empty()) return true;
+    static void* seen; static uint64_t seenId; static bool was; if (w == seen && WorldId(w) == seenId) return was;
+    seen = w; seenId = WorldId(w); const uint64_t real = RealWorld(w);
+    if (real) { Log("world %llX: arrived at %llX", (unsigned long long)real, (unsigned long long)seenId); return was = real == kSeaWorld; }
+    if (g_names.empty()) LoadNames(); if (g_names.empty()) return was = true;
     const uint32_t arr = Rd<uint32_t>((uintptr_t)w + 0x80), cnt = Rd<uint32_t>((uintptr_t)w + 0x84); int n = 0;
     for (uint32_t i = 0; arr && i < cnt && i < 200000; ++i) { const uint32_t rec = Rd<uint32_t>(arr + 4 * i); if (rec && Rd<int32_t>(rec + 8) < 0 && g_names.count(Rd<uint64_t>(rec + 0xC))) ++n; }
-    Log("world %llX: %d of the sea map's objects seen", (unsigned long long)WorldId(w), n); return n >= 20;
+    Log("world %llX: %d of the sea map's objects seen", (unsigned long long)WorldId(w), n); return was = n >= 20;
 }
+// A world by one id however Edward came: what saved settings and play areas are kept under.
+static uint64_t PlaceId(void* w) { if (OwnWorld(w)) return kOwnWorld; if (const uint64_t r = RealWorld(w)) return r; return SeaWorld(w) ? kSeaWorld : WorldId(w); }
 static DWORD g_noticeAt;   // a line over the game with the editor closed; AppTick takes it away
 static void Notice(const char* t) { EnterCriticalSection(&g_viewCs); strcpy_s(g_view.banner, t); LeaveCriticalSection(&g_viewCs); g_noticeAt = GetTickCount() | 1; }
 static bool g_viewHeld;   // EditorFrame holds g_viewCs: a fault in between must let go of it (CamUpdate), or the picture thread waits for ever
@@ -2301,7 +2326,7 @@ static void EditorFrame(const Pad* p) {
     if ((g_booted || g_ed.libBuilt) && !SameSession(w) && !ResetSession()) return;
     ApplyWeather(w);
     if (!g_ed.libBuilt) {   // once per session
-        const int app = wid == kOwnWorld ? 1 : 0;
+        const int app = OwnWorld(w) ? 1 : 0;
         if (app == 0 && !SeaWorld(w)) { Notice("THE MAP EDITOR WORKS ON THE OPEN SEA MAP ONLY FOR NOW"); g_swallow = 0x3030; InterlockedExchange(&g_cam.on, 0); Log("editor: world %llX is not the sea map - closed", (unsigned long long)wid); return; }
         if (app != g_app) UseApp(app);
         g_sessW = w; g_sessId = wid;
@@ -2707,7 +2732,7 @@ static void EditorFrame(const Pad* p) {
         }
         g_snap.ground = g_ground; g_snap.changes = g_changes; g_snap.title = g_title; g_snap.startOk = g_startOk; memcpy(g_snap.start, g_start, 12); g_snap.startYaw = g_startYaw; g_snap.quest = g_qsteps; g_snap.reward = g_qReward; g_snap.uid = g_qUid < 0 ? 0 : g_qUid; g_snap.holes = g_tunnelHoles; g_snap.mouths = g_tunnelMouths;
         g_snap.dabs = g_mouthDabs; g_saveGen = g_editGen; g_saveWhy[0] = 0;
-        FlushFiles(true); g_snap.lines = PlacedLines(); g_snap.edge.clear(); if (g_edgeClosed) g_snap.edge = g_edge; g_snap.set = g_set; g_snap.world = WorldId(w);
+        FlushFiles(true); g_snap.lines = PlacedLines(); g_snap.edge.clear(); if (g_edgeClosed) g_snap.edge = g_edge; g_snap.set = g_set; g_snap.world = PlaceId(w);
         g_snap.guards.clear(); for (auto& l : g_ed.lib[kTabPeople]) if (l.kind == "guard") g_snap.guards.insert(l.id); g_snap.liveOnly.clear(); g_snap.liveOnly.insert(g_liveOnly.begin(), g_liveOnly.end());
         g_goneSaving = false; g_plSaving = g_ed.nPlaced; g_grSaving = OwnMap() ? (LONG)g_ground.size() : -1;
         g_saveState = 1; if (HANDLE th = CreateThread(nullptr, 0, SaveThread, nullptr, 0, nullptr)) CloseHandle(th); else { g_saveState = 3; strcpy_s(g_saveWhy, "the game could not start the save"); }
@@ -3443,7 +3468,7 @@ static void ResumeTick(DWORD now) {
     if (!g_resumeSince) { g_resumeSince = now ? now : 1; return; }
     if (now - g_resumeSince < 12000) return;
     const int app = g_resumeApp; g_resumeApp = -1;
-    if (app == 1 && WorldId(w) != kOwnWorld) { g_wantApp = 1; g_wantAt = now - 2000; g_resumeCamOn = true; Log("reload: back to the own map"); return; }
+    if (app == 1 && !OwnWorld(w)) { g_wantApp = 1; g_wantAt = now - 2000; g_resumeCamOn = true; Log("reload: back to the own map"); return; }
     g_resumeCamOn = true; if (!g_cam.on) OpenEditor(); Log("reload: editor open again");
 }
 static void AppTick() {
@@ -3455,13 +3480,13 @@ static void AppTick() {
     {   static DWORD since;
         void* w = !g_cam.on ? ((void*(__cdecl*)())0x54D4D0)() : nullptr;
         static void* sinceW;   // the loading world (id 0) is thrown away ~23 s after play starts: wait for a real one, unchanged
-        if (!w || WorldId(w) == 0 || WorldId(w) == kOwnWorld || SameSession(w) || w != sinceW || !((void*(__thiscall*)(void*))0x70E810)(w)) { since = 0; sinceW = w; }
+        if (!w || WorldId(w) == 0 || OwnWorld(w) || SameSession(w) || w != sinceW || !((void*(__thiscall*)(void*))0x70E810)(w)) { since = 0; sinceW = w; }
         else if (!since) since = now ? now : 1;
         else if (now - since > 12000 && ((!g_booted && !g_ed.libBuilt) || ResetSession())) BootLive(w); }
     if (g_wantApp >= 0 && now - g_wantAt > 1500) {   // after the pause menu has closed
         const int app = InterlockedExchange(&g_wantApp, -1);
         void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!w) return;
-        const bool own = WorldId(w) == kOwnWorld;
+        const bool own = OwnWorld(w);
         if (app == 0 || own) { if (!g_cam.on) OpenEditor(); Log("menu: %s opens here", app ? "Map Creator" : "Map Editor"); return; }
         void* e = FindOwnMapEntry();
         if (!e) { Log("menu: Map Creator - no fast-travel point to the own map (is MapCreatorMap installed?)"); return; }
@@ -3471,7 +3496,7 @@ static void AppTick() {
     }
     if (g_openOnArrive && now - g_wantAt > 5000) {
         void* w = ((void*(__cdecl*)())0x54D4D0)();
-        const bool there = w && WorldId(w) == kOwnWorld && ((void*(__thiscall*)(void*))0x70E810)(w);
+        const bool there = w && WorldId(w) && OwnWorld(w) && ((void*(__thiscall*)(void*))0x70E810)(w);
         if (!there) { g_arriveSince = 0; return; }
         if (!g_arriveSince) g_arriveSince = now ? now : 1;
         else if (now - g_arriveSince > 15000) { g_openOnArrive = false; OpenEditor(); Log("menu: arrived on the own map - Map Creator open"); }

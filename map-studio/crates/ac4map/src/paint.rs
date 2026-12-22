@@ -70,6 +70,11 @@ const FOREIGN: [(&str, &str); 11] = [
     ("cliff", "Principe"),
     ("darkrock", "Principe"),
 ];
+/// The other map whose files hold the texture of a kind of ground (None: the island's own).
+pub fn lender(texture: u64) -> Option<&'static str> {
+    let k = KINDS.iter().find(|k| k.2 == texture)?;
+    FOREIGN.iter().find(|f| f.0 == k.0).map(|f| f.1)
+}
 /// Kinds no ground layer uses, made from another kind's layer of the same map with the textures swapped:
 /// (kind, its normal map, the kind whose layer and texture set it copies). The set gets an id of its own (`MADE_SET`).
 const MADE: [(&str, u64, &str); 2] = [("cliff", 0x5_37DA_A8ED, "eroded"), ("darkrock", 0x6_94F8_9A0F, "eroded")];

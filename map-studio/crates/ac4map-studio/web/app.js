@@ -140,7 +140,8 @@ renderer.setAnimationLoop(() => {
 
 // ---------------------------------------------------------------- data
 const geos = new Map(), mats = new Map();
-function geometry(id, from = map.id) {
+const here = () => { if (!map) throw new Stale(); return map.id; }; // no map while another one opens
+function geometry(id, from = here()) {
   const k = `${from} ${id}`;
   if (!geos.has(k)) geos.set(k, api(`/api/mesh?map=${from}&id=${id}`).then((b) => {
     const d = new DataView(b), n = d.getUint32(0, true), out = []; let o = 4;
@@ -157,7 +158,7 @@ function geometry(id, from = map.id) {
 }
 const loader = new THREE.TextureLoader();
 // solid: ground, whose colour maps keep something else than see-through in their alpha.
-function material(id, solid, from = map.id) {
+function material(id, solid, from = here()) {
   const k = `${from} ${id}${solid ? ' solid' : ''}`;
   if (!mats.has(k)) {
     const m = new THREE.MeshLambertMaterial({ color: solid ? 0x8a8a58 : 0xa89f8c, side: THREE.DoubleSide, alphaTest: solid ? 0 : 0.4 });
@@ -230,7 +231,7 @@ function loadCell(name) {
       if (map !== forMap) return;
       g.userData.key = item.id; g.userData.cell = name;
       objects.set(item.id, g); root.add(g); applyDoc(g);
-    }))).catch((e) => { loaded.delete(name); say(`${name}: ${e.message}`, true); }).finally(() => busy(-1)));
+    }))).catch((e) => { if (map === forMap) loaded.delete(name); if (!(e instanceof Stale)) say(`${name}: ${e.message}`, true); }).finally(() => busy(-1)));
   }
   return loaded.get(name);
 }

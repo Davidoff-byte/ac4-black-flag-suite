@@ -13,6 +13,8 @@ METHOD: read `asi/*.cpp`, `asi/editor_view.h`, `crates/ac4map-studio` in full. C
 | Redone and undeleted pieces were invisible | a live copy is made again |
 | Undo steps that did nothing | no step is kept for a refused action |
 | Travelling to another world kept the old world's lists and dead pointers | `ResetSession`: all lists load again for the new world |
+| World +0x20 was taken for the world id; it is the arrival point (forge search 2026-12-22: 0xD01347272 = CAR_Naval_FastTravel_Havanna) | the world is told by the fast travel entries' target handles, else by its objects |
+| Maps with ground did not open in Map Studio: 19 kinds of ground, the page knew 8 | the page takes what the server sends; lent kinds get their picture from the lending map |
 | The Map Editor wrote to the sea map's project in any world | it opens on the sea map only |
 | Saved time, weather, fog and play area went to whichever world came first; the Map Editor's never | each belongs to its world and is let go on leaving |
 | A Map Editor file opened in the Map Creator removed the own map | refused with a message |
