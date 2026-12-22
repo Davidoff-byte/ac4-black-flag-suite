@@ -80,8 +80,8 @@ impl Sky {
     }
 }
 
-/// The weathers of the game's own season (file 0x3683240DA), which every world uses. First the dry ones, then the wet.
-pub const WEATHERS: &[(&str, u64)] = &[("sunny", 0x3_6832_40DE), ("fog", 0x6_A96F_8141), ("rain", 0x5_F282_14CD), ("storm", 0x6_065B_965A)];
+/// The weathers of the game's own season (file 0x3683240DA), which every world uses. First the dry ones, then the wet, then the one after rain; the order is the season's own.
+pub const WEATHERS: &[(&str, u64)] = &[("sunny", 0x3_6832_40DE), ("fog", 0x6_A96F_8141), ("rain", 0x5_F282_14CD), ("storm", 0x6_065B_965A), ("after rain", 0x8_0466_0F94)];
 
 pub fn weather(name: &str) -> Result<u64, String> {
     WEATHERS.iter().find(|w| w.0 == name).map(|w| w.1).ok_or(format!("\"{name}\" is not a weather"))

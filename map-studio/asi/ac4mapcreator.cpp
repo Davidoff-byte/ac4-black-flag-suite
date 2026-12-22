@@ -639,7 +639,8 @@ static void FogLog(void* w) {
 }
 // The map's own time and weather: chosen on the Weather tab, kept in MapCreator\settings.txt, written beside the saved map as
 // Mods\MapCreatorMap\mapsettings.txt ("hour H hold 0|1 weather N", H x100 or -1, N -1 = the game's) and applied by this plug-in
-// about 10 s after a world with a player is up. Needs the plug-in: no data-only way to fix the clock or weather was found.
+// about 10 s after a world with a player is up. Since 2026-12-22 the own map's weather and time are data instead (WithSky);
+// that file still carries its fog and haze, and all four for the Map Editor's sea map, which has no missions or season of its own.
 struct MapSettings { LONG hour = -1, hold = 0, weather = -1, fog = -1, air = -1; bool any() const { return hour >= 0 || weather >= 0 || fog >= 0 || air >= 0; } };   // air: the haze colour 0xRRGGBB, -1 = the game's   // fog: the fog distance multiplier x1000, -1 = the game's
 static MapSettings g_set;
 static uint64_t g_setWorld;   // the world whose own time, fog or air is on now (0: none): leaving it gives them back to the game
@@ -729,6 +730,18 @@ static void LoadStart() {
 static void KeepStart() {
     Edited(); char f[MAX_PATH]; sprintf_s(f, "%sstart.txt", g_proj);
     if (FILE* o = OpenNew(f)) { fprintf(o, "%.3f %.3f %.3f %.1f\n", g_start[0], g_start[1], g_start[2], g_startYaw * 57.2958f); CloseNew(o, f); }
+}
+// own.txt's object with the map's weather and time put in: "sky" (mission.rs Sky). The builder writes them into the map's season
+// and a hidden mission that sets them on arrival, so a finished map needs no plug-in for them.
+static std::string WithSky(std::string oj, LONG weather, LONG hour, bool hold) {
+    static const char* const kNames[] = { "sunny", "fog", "rain", "storm", "after rain" };   // mission.rs WEATHERS, the season's order
+    const bool wx = weather >= 0 && weather < 5; if ((!wx && hour < 0) || oj.size() < 2 || oj.back() != '}') return oj;
+    size_t a = oj.find("\"sky\":{");
+    if (a != std::string::npos) { size_t b = oj.find('}', a); if (b == std::string::npos) return oj; ++b; if (oj[b] == ',') ++b; else if (oj[a - 1] == ',') --a; oj.erase(a, b - a); }
+    std::string sky; char t[48];
+    if (wx) sky = std::string("\"weather\":\"") + kNames[weather] + "\"";
+    if (hour >= 0) { sprintf_s(t, "%s\"hour\":%.2f%s", wx ? "," : "", hour / 100.0f, hold ? ",\"still\":true" : ""); sky += t; }
+    oj.insert(oj.size() - 1, std::string(oj.size() > 2 ? "," : "") + "\"sky\":{" + sky + "}"); return oj;
 }
 // own.txt's object with the start and turn put in (save thread; values copied at save time).
 static std::string WithStart(std::string oj, bool ok, const float* p, float yawDeg) {
@@ -1512,6 +1525,7 @@ static DWORD WINAPI SaveThread(LPVOID) {
     fprintf(out, "\n],\"moves\":[%s],\"hides\":[%s]", mv.c_str(), hd.c_str());
     if (ownj[0]) {
         std::string oj = WithStart(ownj, g_snap.startOk, g_snap.start, g_snap.startYaw * 57.2958f);   // the map's name and start go into "own"
+        oj = WithSky(oj, g_snap.set.weather, g_snap.set.hour, g_snap.set.hold != 0);
         if (!g_snap.title.empty() && oj.size() > 1 && oj.back() == '}' && oj.find("\"title\"") == std::string::npos) oj.insert(oj.size() - 1, std::string(oj.size() > 2 ? "," : "") + "\"title\":\"" + J(g_snap.title) + "\"");
         fprintf(out, ",\"own\":%s,\"ground\":{%s%s\"sculpt\":[", oj.c_str(), extra, extra[0] ? "," : ""); int ns = 0, np = 0;
         for (auto& k : g_snap.ground) if (!k.paint) fprintf(out, "%s{\"x\":%.2f,\"y\":%.2f,\"radius\":%.2f,\"strength\":%.3f,\"op\":\"%s\",\"level\":%.2f}", ns++ ? "," : "", k.x, k.y, k.r, k.s, k.op.c_str(), k.level);
@@ -1592,6 +1606,7 @@ static DWORD WINAPI SaveThread(LPVOID) {
         char f[MAX_PATH]; sprintf_s(f, "%s\\edge.txt", made); FILE* o = nullptr;
         if (!fopen_s(&o, f, "w") && o) { fprintf(o, "world %llX\n", (unsigned long long)g_snap.world); for (auto& c : g_snap.edge) fprintf(o, "%.2f %.2f\n", c[0], c[1]); fclose(o); Log("save: play area, %u corners", (unsigned)g_snap.edge.size()); }
     }
+    if (ownj[0]) { g_snap.set.hour = g_snap.set.weather = -1; g_snap.set.hold = 0; }   // in the map's own files (WithSky); the plug-in would set them a second time
     if (code == 0 && g_snap.set.any()) { char f[MAX_PATH]; sprintf_s(f, "%s\\mapsettings.txt", made); WriteSettings(f, g_snap.set, g_snap.world); Log("save: time %ld hold %ld weather %ld", g_snap.set.hour, g_snap.set.hold, g_snap.set.weather); }
     if (code == 0) {   // whole: in the place of the one before
         char old[MAX_PATH]; sprintf_s(old, "%sbuild\\old", g_proj); WipeDir(old); MoveFileExA(ready, old, 0);
