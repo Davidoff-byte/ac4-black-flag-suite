@@ -197,6 +197,7 @@ static uint64_t WorldId(void* w);
 // at *(+0x8); entry +0x8 name, +0xC target world handle, +0x10 reference handle; a handle's id at +0xC/+0x10), and
 // the editor opens once he has stood there for 15 s.
 static volatile LONG g_wantSave;   // test aid (watch "save" / "savereload"): as if LS (+ RB) were held
+static DWORD g_importAt;   // a map file was opened: the game restarts 2.5 s later (its message is read first)
 static bool g_reloadAfter;   // RB + hold LS: reload the game once the save is done
 static volatile LONG g_wantApp = -1; static DWORD g_wantAt; static bool g_openOnArrive; static DWORD g_arriveSince;
 static uint64_t HandleId(uint32_t h) { if (!h || h == 0x04DD5F8C) return 0; __try { return ((uint64_t)*(uint32_t*)(h + 0x10) << 32) | *(uint32_t*)(h + 0xC); } __except (1) { return 0; } }
@@ -656,6 +657,12 @@ static void KeepSettings() { Edited(); if (void* w = ((void*(__cdecl*)())0x54D4D
 // it a banner counts 10 s down, then Edward goes back to the last place inside.
 static std::vector<std::array<float, 3>> g_edge; static bool g_edgeClosed; static volatile bool g_edgeOn;
 static std::vector<std::array<float, 2>> g_playEdge; static unsigned long long g_playWorld;
+// Where a corner goes: the cursor, or out on the water, which stops no ray, the sea's surface under the middle of the view.
+static bool EdgePoint(float p[3]) {
+    if (g_cursor.ok) { memcpy(p, g_cursor.p, 12); return true; }
+    const float t = g_camFwd[2] < -0.01f ? -g_cam.pos[2] / g_camFwd[2] : -1; if (t <= 0 || t > 1500) return false;
+    p[0] = g_cam.pos[0] + g_camFwd[0] * t; p[1] = g_cam.pos[1] + g_camFwd[1] * t; p[2] = 0; return true;
+}
 static void KeepEdge() {
     char f[MAX_PATH]; sprintf_s(f, "%sedge.txt", g_proj); FILE* o = OpenNew(f); if (!o) return;
     fprintf(o, "closed %d\n", g_edgeClosed ? 1 : 0); for (auto& c : g_edge) fprintf(o, "%.2f %.2f %.2f\n", c[0], c[1], c[2]); CloseNew(o, f); Edited();
@@ -866,6 +873,7 @@ static void AddTimeItems() {
     LoadTitle(); { LibItem li{}; li.kind = "name"; li.name = NameLabel(); g_ed.lib[kTabWeather].insert(g_ed.lib[kTabWeather].begin(), li); }
     AddQuestItems();
     if (OwnMap()) { LoadStart(); LibItem li{}; li.kind = "start"; li.name = "Edward arrives here"; g_ed.lib[kTabWeather].insert(g_ed.lib[kTabWeather].begin() + 1, li); }
+    if (g_app == 0) { LibItem li{}; li.kind = "edge"; li.name = "Play area edge"; g_ed.lib[kTabWeather].push_back(li); }   // the Map Editor has no Terrain tab, where the Map Creator keeps it
     AddShareItems();
 }
 // Everything else in the game: MapCreator\catalog.txt (tools/mkcatalog.py, from Map Studio's lending list: the props, town people,
@@ -2545,7 +2553,7 @@ static void EditorFrame(const Pad* p) {
     struct WUndo { MapSettings set; float hour; LONG hold; };
     static std::vector<WUndo> wundo; static unsigned wundoSess; if (wundoSess != g_session) { wundoSess = g_session; wundo.clear(); }
     if ((down & 0x1000) && li && (li->kind == "weather" || li->kind == "time" || li->kind == "fog" || li->kind == "air")) { wundo.push_back({ g_set, *kGameHour, g_holdHour }); if (wundo.size() > 64) wundo.erase(wundo.begin()); }
-    if ((down & 0x2000) && tab == kTabWeather && !g_naming && !(b & 0x0200) && !wundo.empty()) {
+    if ((down & 0x2000) && tab == kTabWeather && !(li && li->kind == "edge") && !g_naming && !(b & 0x0200) && !wundo.empty()) {
         const WUndo u = wundo.back(); wundo.pop_back(); down &= ~0x2000;
         const bool wx = u.set.weather != g_set.weather;
         g_set = u.set; *kGameHour = u.hour; g_holdHour = u.hold;
@@ -2561,10 +2569,11 @@ static void EditorFrame(const Pad* p) {
         else if (down & 0x2000) { down &= ~0x2000; if (g_edgeClosed) g_edgeClosed = false; else if (!g_edge.empty()) g_edge.pop_back(); KeepEdge(); Toast(false, g_edge.empty() ? "No play area edge" : "Corner taken back (%u left)", (unsigned)g_edge.size()); }
         if (down & 0x1000) {
             down &= ~0x1000;
-            if (!g_cursor.ok) Toast(true, "Aim at the ground for the edge");
+            float ep[3]; const bool on = EdgePoint(ep);
+            if (!on) Toast(true, "Aim at the ground or the water for the edge");
             else if (g_edgeClosed) Toast(true, "The edge is closed - B opens it again, RB + B removes it");
-            else if (g_edge.size() >= 3 && hypotf(at[0] - g_edge[0][0], at[1] - g_edge[0][1]) < 3.0f) { g_edgeClosed = true; KeepEdge(); Toast(false, "Play area closed: %u corners (it counts after a save)", (unsigned)g_edge.size()); Log("edge: closed, %u corners", (unsigned)g_edge.size()); }
-            else { g_edge.push_back({ at[0], at[1], at[2] }); KeepEdge(); Toast(false, g_edge.size() < 3 ? "Corner %u - A at the next corner" : "Corner %u - A at the first corner closes the edge", (unsigned)g_edge.size()); Log("edge: corner %.1f %.1f", at[0], at[1]); }
+            else if (g_edge.size() >= 3 && hypotf(ep[0] - g_edge[0][0], ep[1] - g_edge[0][1]) < (std::max)(3.0f, 0.03f * hypotf(ep[0] - g_cam.pos[0], ep[1] - g_cam.pos[1]))) { g_edgeClosed = true; KeepEdge(); Toast(false, "Play area closed: %u corners (it counts after a save)", (unsigned)g_edge.size()); Log("edge: closed, %u corners", (unsigned)g_edge.size()); }
+            else { if (g_edge.size() >= 64) Toast(true, "A play area has 64 corners at most - A at the first one closes it"); else { g_edge.push_back({ ep[0], ep[1], ep[2] }); KeepEdge(); Toast(false, g_edge.size() < 3 ? "Corner %u - A at the next corner" : "Corner %u - A at the first corner closes the edge", (unsigned)g_edge.size()); Log("edge: corner %.1f %.1f", ep[0], ep[1]); } }
         }
     }
     g_roadOn = li && li->kind == "road"; if (!g_roadOn) g_roadOk = false;
@@ -2620,8 +2629,8 @@ static void EditorFrame(const Pad* p) {
     if ((down & 0x1000) && li && li->kind == "load") {   // A twice within 5 s: this map is replaced (and backed up)
         static std::string armed; static DWORD armedAt; const char* why = ""; const std::string nm = li->name.substr(li->name.find(": ") + 2);
         if (g_saveState == 1) Toast(true, "Still saving - wait for it");
-        else if (armed != li->look || GetTickCount() - armedAt > 5000) { armed = li->look; armedAt = GetTickCount(); Toast(true, "Press A again to open %s instead of this map (this map is backed up)", nm.c_str()); }
-        else { armed.clear(); if (ShareImport(li->look, why)) { g_imported = true; Toast(false, "Opened %s - restart the game to edit it, then save to build it", nm.c_str()); } else Toast(true, "%s", why); }
+        else if (armed != li->look || GetTickCount() - armedAt > 5000) { armed = li->look; armedAt = GetTickCount(); Toast(true, "Press A again to open %s: this map is backed up and the game restarts", nm.c_str()); }
+        else { armed.clear(); if (ShareImport(li->look, why)) { g_imported = true; g_importAt = GetTickCount() | 1; Toast(false, "Opening %s - the game restarts now, save it there to build it", nm.c_str()); } else Toast(true, "%s", why); }
     }
     if ((down & 0x1000) && li && li->kind == "start") {   // A: Edward arrives here, facing the way the item is turned
         if (!g_cursor.ok) Toast(true, "Aim at the ground to put Edward's arrival there");
@@ -2865,7 +2874,7 @@ static void EditorFrame(const Pad* p) {
     g_view.naming = g_naming; g_view.hour = *kGameHour; g_view.hold = g_holdHour >= 0; g_view.weather = g_set.weather;
     {   // the controls for what is in hand, for the legend
         int nl = 0; auto L = [&](const char* g, const char* t) { if (nl < kLegend) { strcpy_s(g_view.legend[nl].g, g); strcpy_s(g_view.legend[nl].t, t); ++nl; } };
-        const bool brushL = li && li->kind == "brush", groundL = li && (li->kind == "ground" || li->kind == "surface"), weatherL = tab == kTabWeather;
+        const bool brushL = li && li->kind == "brush", groundL = li && (li->kind == "ground" || li->kind == "surface"), weatherL = tab == kTabWeather && !(li && li->kind == "edge");
         if (g_ed.touring) L("A", "any button: skip the pictures");
         else if (g_libOpen) { L("A", "Take in hand"); L("B", "Close"); L("+", "Move"); L("LB", "Kind"); L("RB", "Kind"); L("X", "Detail"); L("LB", "+ RS: search"); }
         else if (g_naming) { L("A", "Done"); L("B", "Done"); }
@@ -3067,7 +3076,7 @@ static void EditorFrame(const Pad* p) {
         if (!g_edge.empty()) {   // the play area's edge: red-gold lines, and on to the cursor while it is in hand
             auto pj = [&](const float* q, float o[2]) { const float d[3] = { q[0] - g_cam.pos[0], q[1] - g_cam.pos[1], q[2] + 1.0f - g_cam.pos[2] }; const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2]; if (z < 0.5f) return false; o[0] = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t); o[1] = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t); return true; };
             std::vector<std::array<float, 3>> P(g_edge.begin(), g_edge.end());
-            if (g_edgeClosed) P.push_back(g_edge[0]); else if (g_edgeOn && g_cursor.ok) P.push_back({ g_cursor.p[0], g_cursor.p[1], g_cursor.p[2] });
+            float ep[3]; if (g_edgeClosed) P.push_back(g_edge[0]); else if (g_edgeOn && EdgePoint(ep)) P.push_back({ ep[0], ep[1], ep[2] });
             for (size_t i = 0; i + 1 < P.size(); ++i)
                 for (int k = 0; k < 24 && g_view.nLines < kLines - 1; ++k) {
                     float p0[3], p1[3], a[2], c[2];
@@ -3474,7 +3483,7 @@ static void ReloadNow() {
     STARTUPINFOA si{ sizeof si }; si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE; PROCESS_INFORMATION pi{};
     // Out of the game's job, if it has one (a job that ends with the game would end the helper too).
     if (!CreateProcessA(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB, nullptr, dir, &si, &pi) &&
-        !CreateProcessA(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir, &si, &pi)) { Log("reload: helper did not start (%lu)", GetLastError()); Toast(true, "Saved, but the reload could not start - restart the game yourself"); return; }
+        !CreateProcessA(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir, &si, &pi)) { Log("reload: helper did not start (%lu)", GetLastError()); Toast(true, "The game could not restart itself - close it and start it again"); return; }
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     FlushFiles(true); Log("reload: game ends now, helper restarts it"); Sleep(300);
     TerminateProcess(GetCurrentProcess(), 0);
@@ -3485,6 +3494,7 @@ static void LoadResume() {
     fclose(in); DeleteFileA(f); Log("reload: resume %d at %.1f %.1f %.1f", g_resumeApp, g_resumeCam[0], g_resumeCam[1], g_resumeCam[2]);
 }
 static void ResumeTick(DWORD now) {
+    if (g_importAt && now - g_importAt > 2500) { g_importAt = 0; ReloadNow(); return; }
     if (g_reloadAfter && g_saveState == 2) { g_reloadAfter = false; ReloadNow(); return; }
     if (g_reloadAfter && g_saveState == 3) { g_reloadAfter = false; Toast(true, "The save failed, so no reload"); }
     if (g_resumeCamOn && g_cam.on && g_cam.init) { g_resumeCamOn = false; memcpy(g_cam.pos, g_resumeCam, 12); g_cam.yaw = g_resumeCam[3]; g_cam.pitch = g_resumeCam[4]; Log("reload: camera back"); }
