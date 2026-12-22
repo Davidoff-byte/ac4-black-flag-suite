@@ -233,3 +233,18 @@ A place, B undo, X/Y turn, RB + triggers raise/lower, BACK play here (Edward goe
 - Save: about 13 s; the map is `Mods\MapCreatorMap` from the next start. It holds Ubisoft files: share `MapCreator\placed.txt`, not the forge.
 - Terrain: land pieces (islets, cliffs, coasts, beaches). Paint: ground covers (ground plates, sand, floors, seabed). The sea map has no height field to brush. Ships are all stored in one sea area (one area stopped the game loading, cause unknown).
 Details: `docs/evidence/in-game-editor-2026-12-17.md`.
+
+## Keeping your work safe (2026-12-22)
+
+In the game:
+- Every save keeps a copy of the map: `MapCreator\backup\creator` or `\editor`, the newest 12. The Weather tab offers the newest six as "Go back to: <date>".
+  Press A twice, then restart the game. The map you had is kept in `MapCreator\backup\<date>` first.
+- A map file opens only in the app it was made in: a Map Creator map in the Map Creator, a Map Editor one in the Map Editor.
+- If the game closes in the middle of a save, the installed map stays as it was. Save again.
+- The Map Editor works on the open sea map only. In another world (Havana, say) it closes with a line that says so.
+- Time, weather, fog, air and the play area belong to the world they were saved in, and stop when you leave it.
+
+In Map Studio:
+- Changes you haven't saved are kept in the browser every 20 s and offered when the page opens again.
+- The game has room for one map of your own. If the in-game Map Creator's map is in it, "Put in game" asks first and sets that map aside
+  (`DataPC_MapCreatorMap.forge.off`). "Take out" brings it back. The other map only goes once the new one is built.
