@@ -251,6 +251,7 @@ In the game:
 - If the game closes in the middle of a save, the installed map stays as it was. Save again.
 - The Map Editor works on the open sea map only. In another world (Havana, say) it closes with a line that says so.
 - Time, weather, fog, air and the play area belong to the world they were saved in, and stop when you leave it.
+- On a map of your own, time, weather, fog and air are saved in the map's own files, so the plug-in sets none of them once the map is saved. They count after you save and restart. The play area, and the Map Editor's sea map, are still handled by the plug-in.
 - "Draw the play area" is under "Map setup" in the menu. Corners can be set on the water too.
 
 In Map Studio:
