@@ -229,7 +229,7 @@ A place, B undo, X/Y turn, RB + triggers raise/lower, BACK play here (Edward goe
 - Objects and Plants: copies of what stands near the camera, with pictures taken in the game.
 - People: soldiers (posts and patrols), townsfolk, animals, birds, powder kegs. Ships: ten warships; they sail out when you come near by sea.
 - Quests: quest items (golden light or one of 11 objects). All items of a map are one goal: owning all of them pays 500 reales.
-- Weather: time of day (or keep the clock still) and five weathers, sunny to storm. These are live only; a saved map doesn't keep them yet.
+- Weather: time of day (or keep the clock still) and five weathers, sunny to storm. A saved map keeps them.
 - Save: about 13 s; the map is `Mods\MapCreatorMap` from the next start. It holds Ubisoft files: share `MapCreator\placed.txt`, not the forge.
 - Terrain: land pieces (islets, cliffs, coasts, beaches). Paint: ground covers (ground plates, sand, floors, seabed). The sea map has no height field to brush. Ships are all stored in one sea area (one area stopped the game loading, cause unknown).
 Details: `docs/evidence/in-game-editor-2026-12-17.md`.
@@ -243,9 +243,9 @@ In the game:
 - If the game closes in the middle of a save, the installed map stays as it was. Save again.
 - The Map Editor works on the open sea map only. In another world (Havana, say) it closes with a line that says so.
 - Time, weather, fog, air and the play area belong to the world they were saved in, and stop when you leave it.
+- "Play area edge" is on the Map Editor's Weather tab (Terrain tab in the Map Creator). Corners can be set on the water too.
 
 In Map Studio:
 - Changes you haven't saved are kept in the browser every 20 s and offered when the page opens again.
 - The game has room for one map of your own. If the in-game Map Creator's map is in it, "Put in game" asks first and sets that map aside
   (`DataPC_MapCreatorMap.forge.off`). "Take out" brings it back. The other map only goes once the new one is built.
-- "Play area edge" is on the Map Editor's Weather tab (Terrain tab in the Map Creator). Corners can be set on the water too.
