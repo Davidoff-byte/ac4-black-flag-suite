@@ -57,7 +57,7 @@ pub struct OwnMap {
 }
 
 /// `GEN_Default_Season`, the list of weathers every world uses.
-pub(crate) const SEASON: u64 = 0x3_6832_40DA;
+const SEASON: u64 = 0x3_6832_40DA;
 
 /// Worlds the game lists but does not ship: name and id, from the bootstrap record.
 pub const FREE_WORLDS: &[(&str, u64)] = &[("AI_Integration", 0x608B_0FF8)];

@@ -1,6 +1,6 @@
 //! A season of a map's own: the one weather it always has, how far away its fog is, the colour of its haze.
 //!
-//! Every world uses `GEN_Default_Season` (file [`newmap::SEASON`]). It holds five `WeatherPreset`s, each with a
+//! Every world uses `GEN_Default_Season` (file 0x3683240DA). It holds five `WeatherPreset`s, each with a
 //! `PropertyControllerData` of curves over the day, and one `WorldAmbiance` with the `WorldFog` block. Where the values
 //! are was read from the files and the game's code 2026-12-22 (docs/evidence/map-weather-as-data-2026-12-22.md):
 //! - the season's ambiance is copied into the live one when the season changes, the fog's distance multiplier with it. No
@@ -12,7 +12,7 @@
 
 use crate::datafile::Datafile;
 use crate::mission::{self, Sky};
-use crate::{ids, newmap};
+use crate::ids;
 use std::collections::BTreeMap;
 
 const WORLD_FOG: u32 = 0xACF7_3D89;
