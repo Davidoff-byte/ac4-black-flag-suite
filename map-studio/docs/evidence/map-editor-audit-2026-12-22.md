@@ -8,7 +8,8 @@ METHOD: read `asi/*.cpp`, `asi/editor_view.h`, `crates/ac4map-studio` in full. C
 | A long map or file name in a message ended the game (`vsprintf_s`) | messages are cut to fit |
 | A crash or full disk while writing left half a map file | written beside the old one, then swapped; failures are shown and tried again |
 | A save read the lists while they were being edited | it works from a copy taken when it starts |
-| A game closed during a save could install half a map | `build\BUSY` marks an unfinished save; the next start skips it |
+| A game closed during a save could install half a map, and a failed save threw the last good one away | built in `build\new`, swapped in when whole; the builder ends with the game; the next start says the save was cut off |
+| A Map Editor save with only time, fog or a play area was thrown away at the next start | those files are installed without a forge |
 | Undoing or deleting saved work gave wrong "already in the map" counts: pieces missing or doubled | counts follow every removal and undo |
 | Redone and undeleted pieces were invisible | a live copy is made again |
 | Undo steps that did nothing | no step is kept for a refused action |

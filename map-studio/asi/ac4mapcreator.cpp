@@ -1172,11 +1172,14 @@ static bool GroundPoint(float p[3]) {
 // What earlier sessions placed (placed.txt): known again, so undo, tunnel holes and the chain carry on after a restart.
 // They are in the saved map already, so they are not drawn.
 static unsigned g_maxQuid;
+static bool g_cutOff[2];   // by app (1 the Map Creator): the last run of the game ended in the middle of a save
 static void CheckUnsaved() {
     // work from an earlier session that was never saved still counts as unsaved
         const bool gone = ReadCount("removed.txt") > 0;
         if (gone || g_grSaved < (LONG)g_ground.size() || g_plSaved < g_ed.nPlaced) { Edited(); Log("unsaved: %u ground touches and %d pieces are not in the saved map yet%s", (unsigned)(g_ground.size() - g_grSaved), g_ed.nPlaced - (int)g_plSaved, gone ? ", and it holds some that were taken away" : ""); }
-        if (gone) Toast(true, "The saved map still shows things you removed - save to take them out");
+        bool& cut = g_cutOff[g_app == 1];
+        if (cut) { cut = false; Edited(); Toast(true, "The last save was cut off, so the map is as it was before it - save again"); }
+        else if (gone) Toast(true, "The saved map still shows things you removed - save to take them out");
 }
 static bool g_booted;   // the Map Editor's live-only pieces were loaded at the start of play (BootLive)
 static void LoadPlaced() {
@@ -1406,6 +1409,17 @@ static volatile LONG g_saveState;   // 0 idle, 1 saving, 2 saved, 3 failed
 struct SaveSnap { std::vector<GLine> ground; std::map<uint64_t, Change> changes; std::string title; std::map<std::pair<int, int>, std::pair<float, float>> holes;
                   std::map<std::pair<int, int>, float> mouths; std::vector<std::pair<float, float>> dabs; std::vector<std::string> lines; std::vector<std::array<float, 3>> edge; MapSettings set; uint64_t world; std::set<uint64_t> guards, liveOnly; bool startOk; float start[3], startYaw; std::vector<QStep> quest; int reward, uid; };
 static SaveSnap g_snap; static char g_saveWhy[160];
+// A save is built in build\new and takes the place of build\Mods\<mod> (what the next start installs) only when it is whole:
+// a failed or cut-off save leaves the last good one. build\BUSY is there while it runs; a start that finds it says so.
+static void WipeDir(const char* d) {   // a flat folder, its files and itself
+    char m[MAX_PATH]; sprintf_s(m, "%s\\*", d); WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA(m, &fd); if (h == INVALID_HANDLE_VALUE) return;
+    do if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) { sprintf_s(m, "%s\\%s", d, fd.cFileName); DeleteFileA(m); } while (FindNextFileA(h, &fd));
+    FindClose(h); RemoveDirectoryA(d);
+}
+static HANDLE BuilderJob() {   // what runs in it ends with the game: a builder left behind would write into the next run's save
+    static HANDLE j; if (!j && (j = CreateJobObjectA(nullptr, nullptr)) != nullptr) { JOBOBJECT_EXTENDED_LIMIT_INFORMATION l{}; l.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; SetInformationJobObject(j, JobObjectExtendedLimitInformation, &l, sizeof l); }
+    return j;
+}
 static DWORD WINAPI SaveThread(LPVOID) {
     char js[MAX_PATH]; sprintf_s(js, "%sedits.json", g_proj); FILE* out = nullptr; int n = 0, nq = 0;
     KeepBackup();
@@ -1524,46 +1538,57 @@ static DWORD WINAPI SaveThread(LPVOID) {
     { const bool bad = ferror(out) != 0; if (fclose(out) || bad) { Log("save: edits.json was not written whole"); strcpy_s(g_saveWhy, "could not write MapCreator\\edits.json - is the disk full?"); g_saveState = 3; return 0; } }
     Log("save: %d moves, %d hidden", nm, nh);
     char game[MAX_PATH]; strcpy_s(game, g_work); game[strlen(game) - strlen("MapCreator\\")] = 0;
-    char cmd[2048]; sprintf_s(cmd, "\"%sac4map.exe\" build-mod \"%s%s\" \"%s\" %s \"%sbuild\"", g_work, game, forge, js, g_mod, g_proj);
+    char cmd[2048]; sprintf_s(cmd, "\"%sac4map.exe\" build-mod \"%s%s\" \"%s\" %s \"%sbuild\\new\"", g_work, game, forge, js, g_mod, g_proj);
     char logf[MAX_PATH]; sprintf_s(logf, "%sbuild.log", g_proj);
     SECURITY_ATTRIBUTES sa{ sizeof sa, nullptr, TRUE };
     HANDLE lh = CreateFileA(logf, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, 0, nullptr);
     STARTUPINFOA si{ sizeof si }; si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE; si.hStdOutput = si.hStdError = lh;
     PROCESS_INFORMATION pi{};
-    // an older build waiting to be installed goes first: a failed or stopped build then installs nothing
-    { char old[MAX_PATH]; sprintf_s(old, "%sbuild\\Mods\\%s\\DataPC_%s.forge", g_proj, g_mod, g_mod); DeleteFileA(old); sprintf_s(old, "%sbuild\\Mods\\%s\\EMPTY", g_proj, g_mod); DeleteFileA(old); }
-    // BUSY: gone when the save is whole. A game closed in the middle leaves it, and the next start installs nothing (InstallSavedMap).
-    char busy[MAX_PATH]; sprintf_s(busy, "%sbuild", g_proj); CreateDirectoryA(busy, nullptr); strcat_s(busy, "\\BUSY"); { FILE* o = nullptr; if (!fopen_s(&o, busy, "w") && o) fclose(o); }
+    char made[MAX_PATH], ready[MAX_PATH], busy[MAX_PATH]; sprintf_s(busy, "%sbuild", g_proj); CreateDirectoryA(busy, nullptr);
+    { char d[MAX_PATH]; sprintf_s(d, "%s\\Mods", busy); CreateDirectoryA(d, nullptr); sprintf_s(ready, "%s\\%s", d, g_mod); sprintf_s(d, "%s\\new", busy); CreateDirectoryA(d, nullptr); strcat_s(d, "\\Mods"); CreateDirectoryA(d, nullptr); sprintf_s(made, "%s\\%s", d, g_mod); }
+    WipeDir(made); strcat_s(busy, "\\BUSY"); { FILE* o = nullptr; if (!fopen_s(&o, busy, "w") && o) fclose(o); }
     Log("save: %d placements -> %s", n, cmd);
-    if (!CreateProcessA(nullptr, cmd, nullptr, nullptr, TRUE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, g_work, &si, &pi)) {
+    bool none = !ownj[0] && !n && !nm && !nh;   // nothing for the builder (it would read the whole sea map to say so: 77 s)
+    if (!none && !CreateProcessA(nullptr, cmd, nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS, nullptr, g_work, &si, &pi)) {
+        DeleteFileA(busy);
         Log("save: cannot start ac4map.exe (%lu)", GetLastError()); CloseHandle(lh); strcpy_s(g_saveWhy, "could not start the map builder (MapCreator\\ac4map.exe)"); g_saveState = 3; return 0;
     }
     DWORD code = 1;
-    if (WaitForSingleObject(pi.hProcess, 300000) == WAIT_TIMEOUT) { TerminateProcess(pi.hProcess, 2); WaitForSingleObject(pi.hProcess, 5000); Log("save: build-mod took over 5 minutes - stopped"); }
+    if (none) CloseHandle(lh);
+    else {
+    if (!AssignProcessToJobObject(BuilderJob(), pi.hProcess)) Log("save: the builder is not tied to the game (%lu)", GetLastError());
+    ResumeThread(pi.hThread);
+    if (WaitForSingleObject(pi.hProcess, 600000) == WAIT_TIMEOUT) { TerminateProcess(pi.hProcess, 2); WaitForSingleObject(pi.hProcess, 5000); Log("save: build-mod took over 10 minutes - stopped"); }
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hProcess); CloseHandle(pi.hThread); CloseHandle(lh);
     Log("save: build-mod exit %lu (log %s)", code, logf);
+    }
     if (code != 0) {   // nothing for the add-on (only live pieces, or everything undone): a good save, and an empty add-on
-        FILE* lf = nullptr; bool none = false;
-        if (!fopen_s(&lf, logf, "r") && lf) { char ln[512]; while (fgets(ln, sizeof ln, lf)) if (strstr(ln, "nothing changed yet")) none = true; fclose(lf); }
-        if (none) { char d[MAX_PATH]; sprintf_s(d, "%sbuild", g_proj); CreateDirectoryA(d, nullptr); strcat_s(d, "\\Mods"); CreateDirectoryA(d, nullptr); sprintf_s(d, "%sbuild\\Mods\\%s", g_proj, g_mod); CreateDirectoryA(d, nullptr);
-            strcat_s(d, "\\EMPTY"); FILE* e = nullptr; if (!fopen_s(&e, d, "w") && e) fclose(e); code = 0; Log("save: nothing for the add-on - the pieces kept live are saved"); }
+        FILE* lf = nullptr;
+        if (!none && !fopen_s(&lf, logf, "r") && lf) { char ln[512]; while (fgets(ln, sizeof ln, lf)) if (strstr(ln, "nothing changed yet")) none = true; fclose(lf); }
+        if (none) { char d[MAX_PATH]; CreateDirectoryA(made, nullptr); sprintf_s(d, "%s\\EMPTY", made);
+            FILE* e = nullptr; if (!fopen_s(&e, d, "w") && e) fclose(e); code = 0; Log("save: nothing for the add-on - the pieces kept live are saved"); }
     }
     if (code == 0) {   // the live ground's index of the new build (ac4map live-tiles): which objects hold the solid and the tiles
-        char forge[MAX_PATH], outf[MAX_PATH], c2[2048]; sprintf_s(forge, "%sbuild\\Mods\\%s\\DataPC_%s.forge", g_proj, g_mod, g_mod); sprintf_s(outf, "%sbuild\\Mods\\%s\\livetiles.txt", g_proj, g_mod);
+        char forge[MAX_PATH], outf[MAX_PATH], c2[2048]; sprintf_s(forge, "%s\\DataPC_%s.forge", made, g_mod); sprintf_s(outf, "%s\\livetiles.txt", made);
         if (GetFileAttributesA(forge) != INVALID_FILE_ATTRIBUTES) {
             sprintf_s(c2, "\"%sac4map.exe\" live-tiles \"%s\" \"%s\"", g_work, forge, outf);
             STARTUPINFOA s2{ sizeof s2 }; PROCESS_INFORMATION p2{};
-            if (CreateProcessA(nullptr, c2, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, g_work, &s2, &p2)) { WaitForSingleObject(p2.hProcess, 120000); DWORD c3 = 1; GetExitCodeProcess(p2.hProcess, &c3); CloseHandle(p2.hProcess); CloseHandle(p2.hThread); Log("save: live tiles exit %lu", c3); }
+            if (CreateProcessA(nullptr, c2, nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, g_work, &s2, &p2)) { AssignProcessToJobObject(BuilderJob(), p2.hProcess); ResumeThread(p2.hThread); WaitForSingleObject(p2.hProcess, 120000); DWORD c3 = 1; GetExitCodeProcess(p2.hProcess, &c3); CloseHandle(p2.hProcess); CloseHandle(p2.hThread); Log("save: live tiles exit %lu", c3); }
         }
     }
     if (code == 0 && g_snap.edge.size() >= 3 && g_snap.world) {
-        char f[MAX_PATH]; sprintf_s(f, "%sbuild\\Mods\\%s\\edge.txt", g_proj, g_mod); FILE* o = nullptr;
+        char f[MAX_PATH]; sprintf_s(f, "%s\\edge.txt", made); FILE* o = nullptr;
         if (!fopen_s(&o, f, "w") && o) { fprintf(o, "world %llX\n", (unsigned long long)g_snap.world); for (auto& c : g_snap.edge) fprintf(o, "%.2f %.2f\n", c[0], c[1]); fclose(o); Log("save: play area, %u corners", (unsigned)g_snap.edge.size()); }
     }
-    if (code == 0 && g_snap.set.any()) { char f[MAX_PATH]; sprintf_s(f, "%sbuild\\Mods\\%s\\mapsettings.txt", g_proj, g_mod); WriteSettings(f, g_snap.set, g_snap.world); Log("save: time %ld hold %ld weather %ld", g_snap.set.hour, g_snap.set.hold, g_snap.set.weather); }
-    if (code == 0) DeleteFileA(busy);   // the counts are kept by the game thread (SaveDone)
-    else {   // the builder's own words: the last line of its log
+    if (code == 0 && g_snap.set.any()) { char f[MAX_PATH]; sprintf_s(f, "%s\\mapsettings.txt", made); WriteSettings(f, g_snap.set, g_snap.world); Log("save: time %ld hold %ld weather %ld", g_snap.set.hour, g_snap.set.hold, g_snap.set.weather); }
+    if (code == 0) {   // whole: in the place of the one before
+        char old[MAX_PATH]; sprintf_s(old, "%sbuild\\old", g_proj); WipeDir(old); MoveFileExA(ready, old, 0);
+        if (MoveFileExA(made, ready, 0)) WipeDir(old);
+        else { Log("save: %s could not be put in place (%lu)", made, GetLastError()); MoveFileExA(old, ready, 0); DeleteFileA(busy); strcpy_s(g_saveWhy, "the built map could not be put in place - save again"); g_saveState = 3; return 0; }
+    }
+    DeleteFileA(busy);   // the counts are kept by the game thread (SaveDone)
+    if (code != 0) {   // the builder's own words: the last line of its log
         g_saveWhy[0] = 0; FILE* lf = nullptr;
         if (!fopen_s(&lf, logf, "r") && lf) { char ln[512]; while (fgets(ln, sizeof ln, lf)) { char* e = strpbrk(ln, "\r\n"); if (e) *e = 0; if (ln[0]) strncpy_s(g_saveWhy, ln, _TRUNCATE); } fclose(lf); }
         const char* tag = strstr(g_saveWhy, "build-mod: "); if (tag) memmove(g_saveWhy, tag + 11, strlen(tag + 11) + 1);
@@ -1597,20 +1622,20 @@ static void PlayEdgeTick() {
 static void InstallSavedMap(const char* proj, const char* mod) {
     char src[MAX_PATH], dst[MAX_PATH], game[MAX_PATH]; strcpy_s(game, g_work); game[strlen(game) - strlen("MapCreator\\")] = 0;
     sprintf_s(src, "%sbuild\\Mods\\%s", proj, mod); sprintf_s(dst, "%sMods\\%s", game, mod);
+    { char bz[MAX_PATH]; sprintf_s(bz, "%sbuild\\BUSY", proj); if (GetFileAttributesA(bz) != INVALID_FILE_ATTRIBUTES) { DeleteFileA(bz); g_cutOff[!strcmp(mod, "MapCreatorMap")] = true; Log("saved map: %s - the last save was cut off, the one before it stays", mod); } }
     if (GetFileAttributesA(src) == INVALID_FILE_ATTRIBUTES) return;
     char df[MAX_PATH], sf[MAX_PATH]; sprintf_s(df, "%s\\DataPC_%s.forge", dst, mod); sprintf_s(sf, "%s\\DataPC_%s.forge", src, mod);
-    { char em[MAX_PATH]; sprintf_s(em, "%s\\EMPTY", src);
-      if (GetFileAttributesA(em) != INVALID_FILE_ATTRIBUTES) { DeleteFileA(em); DeleteFileA(df); RemoveDirectoryA(src); Log("saved map: %s has nothing of its own now - its add-on removed", mod); return; } }
-    if (GetFileAttributesA(sf) == INVALID_FILE_ATTRIBUTES) return;
-    { char bz[MAX_PATH]; sprintf_s(bz, "%sbuild\\BUSY", proj); if (GetFileAttributesA(bz) != INVALID_FILE_ATTRIBUTES) { Log("saved map: %s was cut off while saving - not installed, save it again", mod); return; } }
+    char em[MAX_PATH]; sprintf_s(em, "%s\\EMPTY", src); const bool empty = GetFileAttributesA(em) != INVALID_FILE_ATTRIBUTES;   // no forge: only live pieces, or only time, fog and a play area
+    if (!empty && GetFileAttributesA(sf) == INVALID_FILE_ATTRIBUTES) return;
     { char mods[MAX_PATH]; sprintf_s(mods, "%sMods", game); CreateDirectoryA(mods, nullptr); } CreateDirectoryA(dst, nullptr);
     // the map first: when it cannot be replaced, the installed one keeps the files that belong to it
-    if (!MoveFileExA(sf, df, MOVEFILE_REPLACE_EXISTING)) { Log("saved map not installed (%lu)", GetLastError()); return; }
+    if (empty) { DeleteFileA(df); Log("saved map: %s has no objects of its own now", mod); }
+    else if (!MoveFileExA(sf, df, MOVEFILE_REPLACE_EXISTING)) { Log("saved map not installed (%lu)", GetLastError()); return; }
     for (auto fn : { "edge.txt", "livetiles.txt", "mapsettings.txt" }) {
         char a[MAX_PATH], b[MAX_PATH]; sprintf_s(a, "%s\\%s", src, fn); sprintf_s(b, "%s\\%s", dst, fn);
         if (GetFileAttributesA(a) != INVALID_FILE_ATTRIBUTES) MoveFileExA(a, b, MOVEFILE_REPLACE_EXISTING); else DeleteFileA(b);
     }
-    RemoveDirectoryA(src); Log("saved map installed: %s", df);
+    DeleteFileA(em); RemoveDirectoryA(src); if (!empty) Log("saved map installed: %s", df);
 }
 // First start after the split: the files in MapCreator\ are the own map's (Pirate Cove): moved to maps\creator\.
 static void MigrateProjects() {
@@ -1661,13 +1686,14 @@ static void PutSettings(void* w, uint64_t id, const MapSettings& m) {
 static void* g_sessW; static uint64_t g_sessId; static unsigned g_session;   // the world the lists (library, pieces, ground) belong to; a number for each time they were loaded
 static uint64_t PlaceId(void* w);
 static void ApplyMapSettings() {   // render-camera hook, every frame: each time another world has had Edward in it for ~10 s (600 frames)
-    static int frames; static void* seen; static uint64_t seenId; static bool done;
+    static int frames; static void* seen; static uint64_t seenId; static bool done; static float hourWas = -1;
     void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!w) { seen = nullptr; return; }
     const uint64_t id = WorldId(w); if (!id) return;   // a loading world
     if (w != seen || id != seenId) {
         seen = w; seenId = id; frames = 0; done = false; g_playEdge.clear();
-        if (g_setWorld && g_setWorld != id) { Log("map settings: left %llX, time and fog are the game's again", (unsigned long long)g_setWorld); g_holdHour = -1; g_fogMul = 0; g_air = -1; g_setWorld = 0; }
+        if (g_setWorld && g_setWorld != id) { Log("map settings: left %llX, time and fog are the game's again", (unsigned long long)g_setWorld); g_holdHour = -1; g_fogMul = 0; g_air = -1; g_setWorld = 0; if (hourWas >= 0) *kGameHour = hourWas; }
     }
+    if (!g_setWorld) hourWas = *kGameHour;   // the game's own time, before a map or the editor sets one
     if (done || !((void*(__thiscall*)(void*))0x70E810)(w) || ++frames < 600) return;
     done = true; if (!g_inst[0].set.any() && g_inst[0].edge.empty() && !g_inst[1].set.any() && g_inst[1].edge.empty()) return;
     const uint64_t place = PlaceId(w); for (auto& q : g_inst) if (q.world == place) { g_playEdge = q.edge; g_playWorld = id; }
