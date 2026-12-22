@@ -2359,6 +2359,7 @@ static void Notice(const char* t) { EnterCriticalSection(&g_viewCs); strcpy_s(g_
 static bool g_viewHeld;   // EditorFrame holds g_viewCs: a fault in between must let go of it (CamUpdate), or the picture thread waits for ever
 // What a picture taken in the game belongs to: the item itself, not its place in the list (a new set moves the list on).
 static int PicKey(const LibItem& l) { uint64_t h = 1469598103934665603ull ^ l.id; for (char c : l.name) h = (h ^ (uint8_t)c) * 1099511628211ull; return (int)((h ^ h >> 32) & 0x7FFFFFFF); }
+static bool GroundShows();
 static void EditorFrame(const Pad* p) {
     void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!w) return;
     const uint64_t wid = WorldId(w); if (!wid) return;   // a loading world
@@ -2839,9 +2840,7 @@ static void EditorFrame(const Pad* p) {
             Log("undo: start back to %.2f %.2f %.2f", g_start[0], g_start[1], g_start[2]); Toast(false, "Undone: Edward's arrival point moved back");
         }
         else if (sq > sg && sq > sp && sq > sc) UndoPlacedEdit(w);
-        else if ((sg > sp ? (sg > sc ? sg : sc) : (sp > sc ? sp : sc)) <= g_sessionStroke && GetTickCount() - g_olderAsk > 3000) {
-            g_olderAsk = GetTickCount(); Toast(true, "That is older work from an earlier session - press B again to undo it");   // a second B within 3 s goes on
-        }
+        else if ((sg > sp ? (sg > sc ? sg : sc) : (sp > sc ? sp : sc)) <= g_sessionStroke) Toast(true, "Nothing more to undo: the rest is from before - take single pieces off with the Delete tool");   // krys 2026-12-22: B pressed on took 130 saved pieces away
         else if (sg >= sp && sg >= sc) {
             const int st = g_ground.back().stroke; Redo r;
             while (!g_ground.empty() && g_ground.back().stroke == st) { r.ground.insert(r.ground.begin(), g_ground.back()); g_ground.pop_back(); }
@@ -3020,7 +3019,7 @@ static void EditorFrame(const Pad* p) {
         }
         // the reshaped ground near the camera: a line along each 2 m side between two changed points
         g_view.nLines = 0;
-        if (!g_gz.empty() || !g_gpaint.empty()) {
+        if ((!g_gz.empty() || !g_gpaint.empty()) && !GroundShows()) {   // only where the ground itself cannot be shown
             auto proj = [&](float x, float y, float zz, float out[2]) {
                 const float d[3] = { x - g_cam.pos[0], y - g_cam.pos[1], zz + 0.08f - g_cam.pos[2] };
                 const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2]; if (z < 0.5f) return false;
@@ -3419,6 +3418,14 @@ static void LiveTiles(const std::set<std::pair<int, int>>& pts) {
         OverlayTileUpload(mesh, std::move(v)); ++done; it = g_liveTilePending.erase(it);
     }
 }
+// True while strokes show as real ground. False (then the lines are drawn, and a message says why): no tiles from a save of
+// this version yet, or every tile failed.
+static bool GroundShows() {
+    unsigned sw, up, fl; OverlayTileStats(&sw, &up, &fl);
+    const bool ok = !g_liveTiles.empty() && (sw + up > 0 || fl < 8);
+    static bool told; if (!ok && !told && (g_gHeld || g_roadOn)) { told = true; Toast(true, g_liveTiles.empty() ? "Ground shows as lines on this map until you save once" : "The ground can't be shown live just now: the lines are its new shape"); }
+    return ok;
+}
 static std::vector<GLine> g_testStrokes; static SRWLOCK g_testL = SRWLOCK_INIT;   // test aid (watch "stroke op x y r s level")
 static bool EnsureSolid() {   // the loaded solid of the ground, its points and triangles found
     uint8_t* o = TerrObj(g_liveSolid); if (!o) return false;
@@ -3449,7 +3456,7 @@ static void LiveTick() {
             for (size_t i = 0; i < g_lpSx.size(); ++i) if (g_lpSx[i] == sx && g_lpSy[i] == sy) { vb.push_back(b); sq.push_back((int)i); break; } }
         OverlayPaintTiles(vb.data(), sq.data(), (int)vb.size());
         { static unsigned gw; const unsigned g = OverlayPaintGaveWay(); if (g != gw) { const bool more = g > gw; gw = g; if (more && !InterlockedCompareExchange(&g_gReplay, 0, 0)) Toast(false, "This 64 m piece of ground already had 4 materials: the least used one turned into the new one"); } }
-        static unsigned miss; const unsigned mm = OverlayPaintMissing(); if (mm != miss) { miss = mm; Log("live paint: %u dabs of a material no ground on screen has shown yet (it shows after a save)", mm); } } }
+        static unsigned miss; const unsigned mm = OverlayPaintMissing(); if (mm != miss) { miss = mm; Log("live paint: %u dabs of a material no ground on screen has shown yet (it shows after a save)", mm); if (mm && !InterlockedCompareExchange(&g_gReplay, 0, 0)) Toast(true, "This material shows after a save: this map has none of it yet"); } } }
     std::set<std::pair<int, int>> pts; AcquireSRWLockExclusive(&g_liveL); pts.swap(g_liveDirtyPts); ReleaseSRWLockExclusive(&g_liveL);
     { static DWORD at; static unsigned last; unsigned sw, up, fl; OverlayTileStats(&sw, &up, &fl);
       if (sw + up + fl + g_liveMoved != last && GetTickCount() - at > 2000) { at = GetTickCount(); last = sw + up + fl + g_liveMoved; Log("live ground: %u points moved, %u not in the solid; tiles: %u new buffers, %u updates, %u failed", g_liveMoved, g_liveMissed, sw, up, fl); } }

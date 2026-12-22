@@ -908,14 +908,21 @@ struct TileUp { void* mesh; std::vector<uint8_t> data; };
 static std::vector<TileUp> g_tileUp;
 static std::unordered_map<void*, ID3D11Buffer*> g_tileMine;
 static unsigned g_tileSwaps, g_tileUpdates, g_tileFails;
-static ID3D11Buffer** TileSlots(void* mesh, ID3D11Buffer* match, ID3D11Buffer*** out, int max) {
+// The places in a loaded tile that hold its vertex buffer (or `match`). Returns how many went into `out`, all of it cleared first.
+// Each group is read on its own: a tile whose second one points nowhere still has its first.
+static int TileSlotsAt(void* mesh, int q, ID3D11Buffer* match, ID3D11Buffer*** out, int max) {
     int n = 0;
     __try {
-        uint8_t* P = *(uint8_t**)((uint8_t*)mesh + 0x44); if (!P) return nullptr;
-        for (int q : { 0x34, 0x74 }) { uint8_t* Q = *(uint8_t**)(P + q); if (!Q) continue;
-            for (int k : { 0x0C, 0x3C }) { ID3D11Buffer** sl = (ID3D11Buffer**)(Q + k); if (*sl && (!match || *sl == match) && n < max) out[n++] = sl; } }
-    } __except (1) { return nullptr; }
-    return n ? out[0] : nullptr;
+        uint8_t* P = *(uint8_t**)((uint8_t*)mesh + 0x44); if (!P) return 0;
+        uint8_t* Q = *(uint8_t**)(P + q); if (!Q) return 0;
+        for (int k : { 0x0C, 0x3C }) { ID3D11Buffer** sl = (ID3D11Buffer**)(Q + k); if (*sl && (!match || *sl == match) && n < max) out[n++] = sl; }
+    } __except (1) {}
+    return n;
+}
+static int TileSlots(void* mesh, ID3D11Buffer* match, ID3D11Buffer*** out, int max) {
+    for (int i = 0; i < max; ++i) out[i] = nullptr;
+    int n = 0; for (int q : { 0x34, 0x74 }) n += TileSlotsAt(mesh, q, match, out + n, max - n);
+    return n;
 }
 bool OverlayTileOrig(void* mesh, std::vector<uint8_t>& out) {
     AcquireSRWLockExclusive(&g_tileL);
@@ -933,37 +940,58 @@ void OverlayTileStats(unsigned* swaps, unsigned* updates, unsigned* fails) { *sw
 static void TileFailLog(void* mesh, const char* why) {
     static std::vector<void*> seen; if (seen.size() >= 40 || std::find(seen.begin(), seen.end(), mesh) != seen.end()) return; seen.push_back(mesh);
     uint32_t d[4] = {}; __try { uint8_t* P = *(uint8_t**)((uint8_t*)mesh + 0x44); d[0] = (uint32_t)(uintptr_t)P; if (P) { d[1] = *(uint32_t*)(P + 0x34); d[2] = *(uint32_t*)(P + 0x74); } } __except (1) {}
-    OverlayLog("live ground: tile %p not read: %s (+44 %08X, its +34 %08X, +74 %08X)", mesh, why, d[0], d[1], d[2]);
+    OverlayLog("live ground: tile %p: %s (+44 %08X, its +34 %08X, +74 %08X)", mesh, why, d[0], d[1], d[2]);
+}
+// The corners as the game has them: copied to a staging buffer and read into `st`, which the caller maps. Null: `why`.
+static ID3D11Buffer* TileRead(void* mesh, unsigned* bytes, const char** why) {
+    ID3D11Buffer* st = nullptr;
+    __try {
+        ID3D11Buffer** sl[4]; if (!TileSlots(mesh, nullptr, sl, 4)) { *why = "no buffer slots yet"; return nullptr; }   // loaded but too far off to be drawn: LiveTiles asks again
+        ID3D11Buffer* b = *sl[0]; unsigned us, cpu, bind;
+        if (!OverlayBufferInfo(b, bytes, &us, &cpu, &bind) || !(bind & D3D11_BIND_VERTEX_BUFFER) || *bytes % 20) { *why = "its first slot is not a vertex buffer"; return nullptr; }
+        D3D11_BUFFER_DESC d{}; d.ByteWidth = *bytes; d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (FAILED(g_dev->CreateBuffer(&d, nullptr, &st)) || !st) { *why = "no staging buffer"; return nullptr; }
+        g_ctx->CopyResource(st, b);
+    } __except (1) { *why = "fault while reading"; if (st) st->Release(); return nullptr; }
+    return st;
+}
+// New corners into the tile: into our own buffer if it has one, else a new buffer in the place of the game's.
+// Returns null and `made` = our new buffer (if one was made), or why it failed.
+static const char* TilePut(void* mesh, const uint8_t* data, unsigned bytes, ID3D11Buffer* mine, ID3D11Buffer** made) {
+    __try {
+        ID3D11Buffer** sl[4];
+        if (mine && TileSlots(mesh, mine, sl, 4)) { g_ctx->UpdateSubresource(mine, 0, nullptr, data, 0, 0); return nullptr; }
+        if (!TileSlots(mesh, nullptr, sl, 4)) return "no buffer slots";
+        ID3D11Buffer* old = *sl[0]; const int n = TileSlots(mesh, old, sl, 4);
+        D3D11_BUFFER_DESC d{}; d.ByteWidth = bytes; d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+        D3D11_SUBRESOURCE_DATA sd{ data, 0, 0 }; ID3D11Buffer* nb = nullptr;
+        if (FAILED(g_dev->CreateBuffer(&d, &sd, &nb)) || !nb) return "no new vertex buffer";
+        for (int i = 0; i < n; ++i) nb->AddRef();   // one for each slot the engine will release; the one it was made with is ours
+        old->AddRef();   // the engine's releases of the old one never free it from under a frame in flight
+        for (int i = 0; i < n; ++i) *sl[i] = nb;
+        *made = nb; return nullptr;
+    } __except (1) { return "fault while writing"; }
 }
 static void TilesFrame() {
     if (!g_dev || !g_ctx) return;
     std::vector<void*> reads; std::vector<TileUp> ups;
     AcquireSRWLockExclusive(&g_tileL); reads.swap(g_tileReadReq); ups.swap(g_tileUp); ReleaseSRWLockExclusive(&g_tileL);
-    for (void* mesh : reads) {   // the corners as the game has them: copy to a staging buffer and read it
-        ID3D11Buffer** sl[4]; if (!TileSlots(mesh, nullptr, sl, 4)) { TileFailLog(mesh, "no buffer slots yet"); continue; }   // loaded but too far off to be drawn: no failure, LiveTiles asks again
-        ID3D11Buffer* b = *sl[0]; unsigned by, us, cpu, bind; if (!OverlayBufferInfo(b, &by, &us, &cpu, &bind) || !(bind & D3D11_BIND_VERTEX_BUFFER) || by % 20) { ++g_tileFails; TileFailLog(mesh, "first slot is not a vertex buffer"); continue; }
-        D3D11_BUFFER_DESC d{}; d.ByteWidth = by; d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        ID3D11Buffer* st = nullptr; if (FAILED(g_dev->CreateBuffer(&d, nullptr, &st)) || !st) { ++g_tileFails; continue; }
-        g_ctx->CopyResource(st, b); D3D11_MAPPED_SUBRESOURCE m{};
+    for (void* mesh : reads) {
+        unsigned by = 0; const char* why = "";
+        ID3D11Buffer* st = TileRead(mesh, &by, &why);
+        if (!st) { TileFailLog(mesh, why); if (strcmp(why, "no buffer slots yet")) ++g_tileFails; continue; }
+        D3D11_MAPPED_SUBRESOURCE m{};
         if (SUCCEEDED(g_ctx->Map(st, 0, D3D11_MAP_READ, 0, &m))) { std::vector<uint8_t> v((uint8_t*)m.pData, (uint8_t*)m.pData + by); g_ctx->Unmap(st, 0);
             AcquireSRWLockExclusive(&g_tileL); g_tileOrig[mesh] = std::move(v); ReleaseSRWLockExclusive(&g_tileL); }
-        else ++g_tileFails;
+        else { ++g_tileFails; TileFailLog(mesh, "its copy could not be opened"); }
         st->Release();
     }
     for (auto& u : ups) {
-        AcquireSRWLockExclusive(&g_tileL); auto mine = g_tileMine.find(u.mesh); ID3D11Buffer* mb = mine != g_tileMine.end() ? mine->second : nullptr; ReleaseSRWLockExclusive(&g_tileL);
-        ID3D11Buffer** sl[4];
-        if (mb && TileSlots(u.mesh, mb, sl, 4)) { g_ctx->UpdateSubresource(mb, 0, nullptr, u.data.data(), 0, 0); ++g_tileUpdates; continue; }
-        if (!TileSlots(u.mesh, nullptr, sl, 4)) { ++g_tileFails; continue; }
-        ID3D11Buffer* old = *sl[0]; int n = 0; ID3D11Buffer** all[4]; n = 0; { ID3D11Buffer** tmp[4]; if (TileSlots(u.mesh, old, tmp, 4)) for (int i = 0; i < 4; ++i) if (tmp[i] && *tmp[i] == old) all[n++] = tmp[i]; }
-        D3D11_BUFFER_DESC d{}; d.ByteWidth = (UINT)u.data.size(); d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = D3D11_BIND_VERTEX_BUFFER;
-        D3D11_SUBRESOURCE_DATA sd{ u.data.data(), 0, 0 }; ID3D11Buffer* nb = nullptr;
-        if (FAILED(g_dev->CreateBuffer(&d, &sd, &nb)) || !nb) { ++g_tileFails; continue; }
-        nb->AddRef();   // one for each slot the engine will release, one kept by us
-        for (int i = 1; i < n; ++i) nb->AddRef();
-        old->AddRef();   // the engine's releases of the old one never free it from under a frame in flight
-        for (int i = 0; i < n; ++i) *all[i] = nb;
-        AcquireSRWLockExclusive(&g_tileL); g_tileMine[u.mesh] = nb; ReleaseSRWLockExclusive(&g_tileL); ++g_tileSwaps;
+        AcquireSRWLockExclusive(&g_tileL); auto it = g_tileMine.find(u.mesh); ID3D11Buffer* mine = it != g_tileMine.end() ? it->second : nullptr; ReleaseSRWLockExclusive(&g_tileL);
+        ID3D11Buffer* made = nullptr;
+        if (const char* why = TilePut(u.mesh, u.data.data(), (unsigned)u.data.size(), mine, &made)) { ++g_tileFails; TileFailLog(u.mesh, why); continue; }
+        if (!made) { ++g_tileUpdates; continue; }
+        AcquireSRWLockExclusive(&g_tileL); g_tileMine[u.mesh] = made; ReleaseSRWLockExclusive(&g_tileL); ++g_tileSwaps;
     }
 }
 static void LpFrame(); static void LpDumpFrame();
