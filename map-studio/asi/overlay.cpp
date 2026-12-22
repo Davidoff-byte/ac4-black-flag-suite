@@ -940,7 +940,7 @@ static void TilesFrame() {
     std::vector<void*> reads; std::vector<TileUp> ups;
     AcquireSRWLockExclusive(&g_tileL); reads.swap(g_tileReadReq); ups.swap(g_tileUp); ReleaseSRWLockExclusive(&g_tileL);
     for (void* mesh : reads) {   // the corners as the game has them: copy to a staging buffer and read it
-        ID3D11Buffer** sl[4]; if (!TileSlots(mesh, nullptr, sl, 4)) { ++g_tileFails; TileFailLog(mesh, "no buffer slots yet"); continue; }
+        ID3D11Buffer** sl[4]; if (!TileSlots(mesh, nullptr, sl, 4)) { TileFailLog(mesh, "no buffer slots yet"); continue; }   // loaded but too far off to be drawn: no failure, LiveTiles asks again
         ID3D11Buffer* b = *sl[0]; unsigned by, us, cpu, bind; if (!OverlayBufferInfo(b, &by, &us, &cpu, &bind) || !(bind & D3D11_BIND_VERTEX_BUFFER) || by % 20) { ++g_tileFails; TileFailLog(mesh, "first slot is not a vertex buffer"); continue; }
         D3D11_BUFFER_DESC d{}; d.ByteWidth = by; d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         ID3D11Buffer* st = nullptr; if (FAILED(g_dev->CreateBuffer(&d, nullptr, &st)) || !st) { ++g_tileFails; continue; }

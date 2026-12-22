@@ -3312,7 +3312,7 @@ static void LiveTiles(const std::set<std::pair<int, int>>& pts) {
         auto ob = g_liveTileObj.find(*it); if (ob != g_liveTileObj.end() && ob->second != mesh) OverlayTileForget(ob->second); g_liveTileObj[*it] = mesh;
         std::vector<uint8_t> v; if (!OverlayTileOrig(mesh, v)) {   // asked for: ready a frame later
             static std::unordered_map<size_t, int> tries;
-            if (++tries[*it] > 60) { tries.erase(*it); it = g_liveTilePending.erase(it); continue; }   // not drawn now: the once-a-second check brings it back
+            if (++tries[*it] > 8) { tries.erase(*it); it = g_liveTilePending.erase(it); continue; }   // not drawn now: the once-a-second check brings it back
             ++it; continue; }
         if (v.size() % 20) { it = g_liveTilePending.erase(it); continue; }
         std::unordered_map<uint64_t, float> corner;   // saved heights of this tile's corners by grid point
@@ -3612,6 +3612,7 @@ BOOL APIENTRY DllMain(HMODULE h, DWORD r, LPVOID) {
     char dir[MAX_PATH]; GetModuleFileNameA(h, dir, MAX_PATH);
     if (char* s = strrchr(dir, '\\')) s[1] = 0;
     sprintf_s(g_log, "%sAC4MapCreator.log", dir);
+    { WIN32_FILE_ATTRIBUTE_DATA a{}; if (GetFileAttributesExA(g_log, GetFileExInfoStandard, &a) && a.nFileSizeLow > 4u << 20) { char o[MAX_PATH]; sprintf_s(o, "%s.old", g_log); MoveFileExA(g_log, o, MOVEFILE_REPLACE_EXISTING); } }   // it only ever grew (18 MB in two days)
     Log("---- AC4MapCreator loaded (%s %s)", __DATE__, __TIME__);
     char game[MAX_PATH]; GetModuleFileNameA(nullptr, game, MAX_PATH);
     if (char* s = strrchr(game, '\\')) s[1] = 0;
