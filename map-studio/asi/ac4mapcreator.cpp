@@ -2311,7 +2311,7 @@ static bool SeaWorld(void* w) {
     if (g_names.empty()) LoadNames(); if (g_names.empty()) return was = true;
     const uint32_t arr = Rd<uint32_t>((uintptr_t)w + 0x80), cnt = Rd<uint32_t>((uintptr_t)w + 0x84); int n = 0;
     for (uint32_t i = 0; arr && i < cnt && i < 200000; ++i) { const uint32_t rec = Rd<uint32_t>(arr + 4 * i); if (rec && Rd<int32_t>(rec + 8) < 0 && g_names.count(Rd<uint64_t>(rec + 0xC))) ++n; }
-    Log("world %llX: %d of the sea map's objects seen", (unsigned long long)WorldId(w), n); return was = n >= 20;
+    Log("world %llX: %d of the sea map's objects seen", (unsigned long long)WorldId(w), n); was = n >= 20; if (!was) seen = nullptr; return was;   // too few: asked again, they may still be loading
 }
 // A world by one id however Edward came: what saved settings and play areas are kept under.
 static uint64_t PlaceId(void* w) { if (OwnWorld(w)) return kOwnWorld; if (const uint64_t r = RealWorld(w)) return r; return SeaWorld(w) ? kSeaWorld : WorldId(w); }

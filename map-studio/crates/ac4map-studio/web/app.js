@@ -140,8 +140,8 @@ renderer.setAnimationLoop(() => {
 
 // ---------------------------------------------------------------- data
 const geos = new Map(), mats = new Map();
-const here = () => { if (!map) throw new Stale(); return map.id; }; // no map while another one opens
-function geometry(id, from = here()) {
+const mapId = () => { if (!map) throw new Stale(); return map.id; }; // no map while another one opens
+function geometry(id, from = mapId()) {
   const k = `${from} ${id}`;
   if (!geos.has(k)) geos.set(k, api(`/api/mesh?map=${from}&id=${id}`).then((b) => {
     const d = new DataView(b), n = d.getUint32(0, true), out = []; let o = 4;
@@ -158,7 +158,7 @@ function geometry(id, from = here()) {
 }
 const loader = new THREE.TextureLoader();
 // solid: ground, whose colour maps keep something else than see-through in their alpha.
-function material(id, solid, from = here()) {
+function material(id, solid, from = mapId()) {
   const k = `${from} ${id}${solid ? ' solid' : ''}`;
   if (!mats.has(k)) {
     const m = new THREE.MeshLambertMaterial({ color: solid ? 0x8a8a58 : 0xa89f8c, side: THREE.DoubleSide, alphaTest: solid ? 0 : 0.4 });
