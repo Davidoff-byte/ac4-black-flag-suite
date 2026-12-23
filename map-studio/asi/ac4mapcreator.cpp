@@ -234,6 +234,33 @@ static bool OwnWorld(void* w) {   // by its arrival point, or by the world the w
     if (!w) return false; if (WorldId(w) == kOwnWorld) return true;
     void* e = FindOwnMapEntry(); return e && HObj(*(uint32_t*)((uintptr_t)e + 0xC)) == w;
 }
+// The way back from the own map. Where Edward left from is kept in home.txt (his world and the point he arrived at there);
+// without it, or if the game has no such way now, the sea off Havana (this arrival was travelled to 2026-12-17), then Havana.
+static void* FindEntry(uint64_t world, uint64_t ref) {   // 0 = any
+    __try {
+        const uint32_t m = *(uint32_t*)0x04E376F4; if (!m) return nullptr;
+        const int n = *(uint16_t*)(m + 0xE); const uint32_t arr = *(uint32_t*)(m + 0x8); if (!arr) return nullptr;
+        for (int i = 0; i < n; ++i) {
+            const uint32_t e = (uint32_t)(uintptr_t)HObj(((uint32_t*)(uintptr_t)arr)[i]); if (!e || !*(uint32_t*)(e + 0x8)) continue;
+            if ((!world || HandleId(*(uint32_t*)(e + 0xC)) == world) && (!ref || HandleId(*(uint32_t*)(e + 0x10)) == ref)) return (void*)(uintptr_t)e;
+        }
+    } __except (1) {}
+    return nullptr;
+}
+static void KeepHome(void* w) {
+    const uint64_t world = RealWorld(w), ref = WorldId(w); if (!world || world == kOwnWorld) return;
+    char f[MAX_PATH]; sprintf_s(f, "%shome.txt", g_work); FILE* o = nullptr; if (fopen_s(&o, f, "w") || !o) return;
+    fprintf(o, "%llX %llX\n", (unsigned long long)world, (unsigned long long)ref); fclose(o); Log("home: left from world %llX, point %llX", world, ref);
+}
+static void* FindHomeEntry() {
+    unsigned long long world = 0, ref = 0; char f[MAX_PATH]; sprintf_s(f, "%shome.txt", g_work); FILE* in = nullptr;
+    if (!fopen_s(&in, f, "r") && in) { if (fscanf_s(in, "%llx %llx", &world, &ref) != 2) world = ref = 0; fclose(in); }
+    void* e = world && ref ? FindEntry(world, ref) : nullptr;
+    if (!e) e = FindEntry(0, 0xD01347272ull);
+    if (!e) e = FindEntry(0, 0xB1FC945E6ull);
+    if (!e) e = FindEntry(kSeaWorld, 0);
+    return e;
+}
 static bool SafeTravel(void* e, void* w) { __try { ((int(__thiscall*)(void*, void*))0x01A91BC0)(e, w); return true; } __except (ExAt(GetExceptionInformation())) { return false; } }
 static void OpenEditor() { HookPad(); g_cam.init = false; g_openFresh = true; InterlockedExchange(&g_cam.on, 1); Log("editor camera on"); }
 static void Command(const wchar_t* id) {
@@ -250,6 +277,8 @@ static void Command(const wchar_t* id) {
         TrimPlaced(g_undoN); g_undoN = 1; Log("undo: from the menu");
     } else if (!strcmp(a, "ac4map_editor") || !strcmp(a, "ac4map_creator")) {
         g_wantAt = GetTickCount(); InterlockedExchange(&g_wantApp, a[7] == 'c' ? 1 : 0); Log("menu: %s chosen", a[7] == 'c' ? "Map Creator" : "Map Editor");
+    } else if (!strcmp(a, "ac4map_home")) {
+        g_wantAt = GetTickCount(); InterlockedExchange(&g_wantApp, 2); Log("menu: back to the game's map chosen");
     } else if (!strcmp(a, "ac4map_freecam") || !strcmp(a, "ac4map_open")) {
         HookPad(); g_cam.init = false; g_openFresh = true; InterlockedExchange(&g_cam.on, g_cam.on ? 0 : 1);
         Log("editor camera %s", g_cam.on ? "on" : "off");
@@ -3350,10 +3379,19 @@ static void AppTick() {
         const int app = InterlockedExchange(&g_wantApp, -1);
         void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!w) return;
         const bool own = OwnWorld(w);
+        if (app == 2) {
+            if (!own) { Notice("You are already on the game's own map"); return; }
+            void* e = FindHomeEntry(); if (!e) { Notice("The game has no way back from here just now"); Log("home: no fast-travel point found"); return; }
+            const uint64_t ref = HandleId(*(uint32_t*)((uintptr_t)e + 0x10));
+            g_openOnArrive = false; if (g_cam.on) InterlockedExchange(&g_cam.on, 0);
+            if (SafeTravel(e, w)) Log("home: Edward travels to point %llX", ref); else { Notice("The way back did not work"); Log("home: travel exception %08X at %08X", g_exCode, g_exAt); }
+            return;
+        }
         if (app == 0 || own) { if (!g_cam.on) OpenEditor(); Log("menu: %s opens here", app ? "Map Creator" : "Map Editor"); return; }
         void* e = FindOwnMapEntry();
         if (!e) { Log("menu: Map Creator - no fast-travel point to the own map (is MapCreatorMap installed?)"); return; }
         if (g_cam.on) InterlockedExchange(&g_cam.on, 0);
+        KeepHome(w);
         if (SafeTravel(e, w)) { g_openOnArrive = true; g_arriveSince = 0; Log("menu: Map Creator - Edward travels to the blank map"); }
         else Log("menu: Map Creator - travel exception %08X at %08X", g_exCode, g_exAt);
     }

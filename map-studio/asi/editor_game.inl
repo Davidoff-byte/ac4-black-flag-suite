@@ -232,7 +232,7 @@ static bool GroundHere();   // ground that is shown live lies under the cursor
 
 // ---- Adjust and Menu: lists of rows
 enum RowId { rNone, rTurn, rHeight, rLeanF, rLeanS, rGrid, rDetail, rStraight, rChain, rSize, rMaterial, rThrowSet, rEdgeClear, rWalk, rOwnWalk, rGather, rMakeSet,
-    rSave, rSaveReload, rPlay, rPage, rExit, rTime, rClock, rWeather, rFog, rAir, rName, rStart, rEdge, rGoal, rReward, rQuestItem, rFire };
+    rSave, rSaveReload, rPlay, rPage, rExit, rHome, rTime, rClock, rWeather, rFog, rAir, rName, rStart, rEdge, rGoal, rReward, rQuestItem, rFire };
 struct Row { RowView v{}; int id = rNone, n = 0; };
 enum MenuPage { mRoot, mWeather, mSetup, mQuest, mVersions, mPages };
 static std::vector<Row> g_rows; static int g_page, g_rowAt[mPages], g_adjAt; static bool g_adjSel;   // g_adjSel: Adjust is on a piece under the cursor, not in hand
@@ -292,7 +292,7 @@ static void MenuRows() {
         AddRow(rSave, "Save the map").v.off = g_saveState == 1; AddRow(rSaveReload, "Save and restart the game").v.off = g_saveState == 1; AddRow(rPlay, "Try it here");
         page("Time and weather", mWeather); page("Map setup", mSetup);
         if (g_qsteps.empty()) t[0] = 0; else sprintf_s(t, "%u step%s", (unsigned)g_qsteps.size(), g_qsteps.size() == 1 ? "" : "s"); page("Quest", mQuest, t);
-        page("Older versions and sharing", mVersions); AddRow(rExit, "Leave the editor");
+        page("Older versions and sharing", mVersions); AddRow(rExit, "Leave the editor"); if (OwnMap()) AddRow(rHome, "Go back to the Caribbean");
         strcpy_s(g_note, g_saveState == 1 ? "Saving now. You can close this and go on building." : g_editGen != g_savedGen ? "A save takes two to three minutes, and you can go on building meanwhile. It is in the game after a restart." : "Everything is saved."); break; }
     case mWeather: {
         strcpy_s(g_title2, "Time and weather"); const int mins = (int)(*kGameHour * 60 + 0.5f);
@@ -358,6 +358,7 @@ static uint16_t UseRow(const Row& r, int d) {
     case rMakeSet: if (!d) { edit(0x0200, 0x8000); AdjustDone(); g_flow.go(fBuild); } break;
     case rSave: case rSaveReload: if (!d) { if (g_saveState == 1) Toast(true, "Still saving the last time"); else { g_wantSave = r.id == rSave ? 1 : 2; g_flow.go(fBuild); Toast(false, r.id == rSave ? "Saving. You can go on building" : "Saving. The game restarts when it is done"); } } break;
     case rPlay: if (!d) { g_flow.go(fBuild); return 0x0020; } break;
+    case rHome: if (!d) { if (g_saveState == 1) { Toast(true, "Still saving. Go back when it is done"); break; } if (g_editGen != g_savedGen && !Sure(r.id)) break; g_flow.go(fBuild); g_wantAt = GetTickCount(); InterlockedExchange(&g_wantApp, 2); return 0x0010; } break;
     case rExit: if (!d) { g_flow.go(fBuild); return 0x0010; } break;
     case rPage: if (d >= 0) { g_page = r.n; MenuRows(); NextRow(g_rowAt[g_page] < (int)g_rows.size() ? g_rowAt[g_page] : 0, 1); } break;
     case rTime: { int best = -1; float bd = 1e9f; for (int k = 0, i; (i = KindAt("time", k)) >= 0; ++k) { const float h = g_ed.lib[kTabWeather][i].src[0]; if (h < 0) continue; float q = fmodf((h - *kGameHour) * s + 48, 24.0f); if (q < 0.02f || q > 23.98f) q = 24; if (q < bd) { bd = q; best = i; } } if (best >= 0) { g_fireTab = kTabWeather; g_fireItem = best; } break; }

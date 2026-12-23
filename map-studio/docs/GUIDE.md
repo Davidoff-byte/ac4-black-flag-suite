@@ -233,6 +233,7 @@ something now; no two buttons are pressed together.
 - A brush in hand (land, shaping, paint, plants): hold A, X and Y change the size. A road, a play area or a soldier's walk: A sets each point, B ends it.
 - D-pad left is undo, right is redo, at any time. B never undoes. Undo stops at the work of this session.
 - START opens the menu: save, save and restart, try it here, time and weather, map setup (name, arrival, play area), quest, older versions, leave.
+- "Go back to the Caribbean" in that menu (own map only), or "back to the caribbean" in the pause menu, takes Edward back to where he left the game's own map.
   BACK is a short way to "try it here".
 - A save takes about two minutes; you can go on building. People, animals, ships and quest items come to life after a save and a restart.
 - Ground shows as you shape it wherever the map has land or sea floor of its own near you. Elsewhere the line under the brush says "Shows after a save here".

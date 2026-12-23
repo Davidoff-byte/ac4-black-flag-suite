@@ -692,8 +692,8 @@ static bool LpApply(LpSquare& q, int sx, int sy, const LpDab& d) {
         float* w = &q.w[(y * 256 + x) * 4]; for (int k = 0; k < 4; ++k) w[k] *= 1.0f - by; w[layer] += 255.0f * by;
     }
     q.painted[layer] = true;
+    q.dirty = true;   // (stood after the return until 2026-12-23: paint only showed after an undo)
     return true;
-    q.dirty = true;
 }
 static void LpFrame() {   // on the presenting thread: the dabs since last frame
     if (!g_lpOn || !g_dev || !g_ctx) return;
