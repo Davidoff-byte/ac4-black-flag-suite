@@ -257,7 +257,7 @@ static void* FindHomeEntry() {
     if (!fopen_s(&in, f, "r") && in) { if (fscanf_s(in, "%llx %llx", &world, &ref) != 2) world = ref = 0; fclose(in); }
     void* e = world && ref ? FindEntry(world, ref) : nullptr;
     if (!e) e = FindEntry(0, 0xD01347272ull);
-    if (!e) e = FindEntry(0, 0xB1FC945E6ull);
+    if (!e) e = FindEntry(0, 0x99D8D83F6ull);   // MainFastTravel_Havana (entry 0xB1FC945E6)
     if (!e) e = FindEntry(kSeaWorld, 0);
     return e;
 }
