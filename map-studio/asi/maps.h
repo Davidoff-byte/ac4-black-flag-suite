@@ -127,14 +127,20 @@ public:
     // At the start of the game, before anything reads the Mods folder: the wanted map's files take the place of the loaded one's.
     // Returns the map that is loaded then. If anything goes wrong the one that was loaded stays.
     std::string start() {
-        const std::string mine = word(mod / "map.txt"), have = loaded(); std::string to = word(root / "maps" / "wanted.txt"); if (!exists(to)) to = have.empty() ? mine : have;
+        const std::string mine = word(mod / "map.txt"); std::string have = loaded(); std::string to = word(root / "maps" / "wanted.txt"); if (!exists(to)) to = have.empty() ? mine : have;
         // A save game on a map that never finishes loading would lock the player out of the whole game: the map's file goes back
-        // beside its map, and the game loads that save elsewhere (tried 2026-12-28).
+        // beside its map and another map takes its place. (Another one, not none: with no own map at all that save game does not
+        // load either, tried 2026-12-28.)
         if (!have.empty() && to == have && isStuck(have)) {
             if (!move(mod, dir(have) / "ready")) { log("maps: " + have + " did not open and could not be put away"); return have; }
-            std::error_code e; std::filesystem::remove(mod / "map.txt", e); aside = have; log("maps: " + have + " did not open last time, the game starts without it"); return "";
+            std::error_code e; std::filesystem::remove(mod / "map.txt", e); aside = have; log("maps: " + have + " did not open last time, it is left out"); have.clear();
         }
-        if (isStuck(to)) return have;
+        if (isStuck(to) && !have.empty()) return have;
+        if (isStuck(to)) {
+            to.clear(); for (auto& c : list()) if (to.empty() && c.built && !isStuck(c.id)) to = c.id;
+            for (auto& k : kMapKinds) if (to.empty() && is(root / "templates" / k.key / kForge)) to = create(k);   // no other map: a new one
+            if (!built(to)) { log("maps: no other map to put in its place"); return ""; }
+        }
         if (have.empty() && !built(to)) for (auto& c : list()) if (c.built && !isStuck(c.id)) { to = c.id; break; }   // a swap that was cut off: any map rather than none
         if (to == have || !exists(to)) return have;
         const path from = is(fresh(to) / kForge) ? fresh(to) : dir(to) / "ready"; if (!is(from / kForge)) { log("maps: " + to + " is not built, " + have + " stays"); return have; }

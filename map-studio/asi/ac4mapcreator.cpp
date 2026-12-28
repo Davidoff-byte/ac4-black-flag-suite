@@ -3482,7 +3482,7 @@ static void StuckTick(DWORD now) {
     if (there && (!g_onTheWay || OwnWorld(w))) {
         since = 0; if (!stood) { stood = now ? now : 1; return; } if (now - stood < 5000) return;
         stood = 0; in = true; g_onTheWay = false; if (OwnWorld(w) || g_maps.isStuck(g_loaded)) g_maps.arrived(g_loaded); Log("in: Edward stands in the world%s", OwnWorld(w) ? " (own map)" : "");
-        if (!g_maps.aside.empty()) { Notice("YOUR LAST MAP DID NOT OPEN, SO THE GAME STARTED WITHOUT IT. SEE MY MAPS"); }
+        if (!g_maps.aside.empty()) { Notice("YOUR LAST MAP DID NOT OPEN, SO ANOTHER ONE WAS LOADED. SEE MY MAPS"); }
         return;
     }
     stood = 0; if (!in && pl && !menuPl) menuPl = pl;
