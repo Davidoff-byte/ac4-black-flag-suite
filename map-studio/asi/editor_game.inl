@@ -107,28 +107,43 @@ static float AimAt(uint64_t shape, uint64_t id, const float p[3], const float ro
     if (known && r > 1.5f) {
         const std::vector<float>* sh = Silhouette(z->first);
         if (sh && !sh->empty()) {   // the view ray in the piece's own frame, against its triangles
-            float o[3], v[3]; for (int i = 0; i < 3; ++i) { const float* q = rows + i * 3; const float n = q[0] * q[0] + q[1] * q[1] + q[2] * q[2]; if (n < 1e-6f) return -1; o[i] = v[i] = 0; for (int k = 0; k < 3; ++k) { o[i] += q[k] * (g_cam.pos[k] - p[k]) / n; v[i] += q[k] * f[k] / n; } }
-            float best = -1;
-            for (size_t i = 0; i + 9 <= sh->size(); i += 9) {
-                const float* a = &(*sh)[i]; const float e1[3] = { a[3] - a[0], a[4] - a[1], a[5] - a[2] }, e2[3] = { a[6] - a[0], a[7] - a[1], a[8] - a[2] };
-                const float h[3] = { v[1] * e2[2] - v[2] * e2[1], v[2] * e2[0] - v[0] * e2[2], v[0] * e2[1] - v[1] * e2[0] }, det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2]; if (fabsf(det) < 1e-9f) continue;
-                const float s[3] = { o[0] - a[0], o[1] - a[1], o[2] - a[2] }, u = (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]) / det; if (u < 0 || u > 1) continue;
-                const float q[3] = { s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0] }, w = (v[0] * q[0] + v[1] * q[1] + v[2] * q[2]) / det; if (w < 0 || u + w > 1) continue;
-                const float k = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det; if (k > 0.1f && (best < 0 || k < best)) best = k;
-            }
-            return best > reach ? -1 : best;
+            float at, n[3]; return RayShape(g_cam.pos, f, rows, p, *sh, at, n) && at <= reach ? at : -1;
         }
         if (r > 8 || off2 > r * r * 0.25f) return -1;   // no shape to test: only its middle
     }
     return (std::max)(0.1f, t - r);
+}
+// The catalog shape of a piece: its own, or that of the map object it is a copy of. 0: not known.
+static uint64_t PieceShape(uint64_t id) { if (!id || Silhouette(id)) return id; auto nm = g_names.find(id); const uint64_t s = nm != g_names.end() ? ShapeOf(nm->second.name) : 0; return s && Silhouette(s) ? s : 0; }
+static void PieceRows(const PlacedRec& r, float rows[9]) {   // its axes: from the live copy if there is one
+    if (r.ent) { for (int a = 0; a < 3; ++a) for (int k = 0; k < 3; ++k) rows[a * 3 + k] = Rd<float>((uintptr_t)r.ent + 0x10 + 16 * a + 4 * k); return; }
+    if (r.tilted) { memcpy(rows, r.rot, 36); return; }
+    const float c = cosf(r.yaw), s = sinf(r.yaw), q[9] = { c, s, 0, -s, c, 0, 0, 0, 1 }; memcpy(rows, q, 36);
+}
+// Pieces put down since the last save are pictures to the game: its own ray goes through them. This one stops at their shapes,
+// so the next piece can stand on them or hang from them. Called by the camera with the game's hit in c; nearer pieces win.
+static bool CarryingPiece(int i);
+static void CastPieces(const float a[3], const float b[3], Cursor& c, bool& hit) {
+    c.piece = 0; if (!g_ed.libBuilt || (g_flow.mode != fBuild && g_flow.mode != fAdjust)) return;
+    const float d[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]); if (len < 0.01f) return;
+    const float u[3] = { d[0] / len, d[1] / len, d[2] / len }; float best = hit ? sqrtf((c.p[0] - a[0]) * (c.p[0] - a[0]) + (c.p[1] - a[1]) * (c.p[1] - a[1]) + (c.p[2] - a[2]) * (c.p[2] - a[2])) : g_wet ? c.dist : (std::min)(len, 250.0f);
+    for (int i = 0; i < g_ed.nPlaced; ++i) {
+        const PlacedRec& r = g_ed.placed[i]; if (r.baked || !r.id || CarryingPiece(i)) continue;
+        const float v[3] = { r.p[0] - a[0], r.p[1] - a[1], r.p[2] - a[2] }, dist = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); if (dist > best + 80) continue;
+        const uint64_t s = PieceShape(r.id); auto z = g_sizes.find(s); if (!s || z == g_sizes.end()) continue;
+        const float mid = (z->second.zmin + z->second.zmax) * 0.5f, t = v[0] * u[0] + v[1] * u[1] + (v[2] + mid) * u[2], off2 = v[0] * v[0] + v[1] * v[1] + (v[2] + mid) * (v[2] + mid) - t * t, R = z->second.r * 1.5f + 1;   // origins that are far off the middle: the ball is drawn generously
+        if (t < -R || t - R > best || off2 > R * R) continue;
+        float rows[9], at, n[3]; PieceRows(r, rows); if (!RayShape(a, u, rows, r.p, *Silhouette(s), at, n) || at >= best - 0.01f) continue;
+        best = at; hit = true; g_wet = false; c.dist = at; c.piece = i + 1; memcpy(c.n, n, 12); for (int k = 0; k < 3; ++k) c.p[k] = a[k] + u[k] * at;
+    }
 }
 static Sel Aim(void* w) {
     Sel out{}; float best = 1e9f; const float reach = g_cursor.ok ? (std::min)(90.0f, hypotf(hypotf(g_cursor.p[0] - g_cam.pos[0], g_cursor.p[1] - g_cam.pos[1]), g_cursor.p[2] - g_cam.pos[2]) + 0.75f) : 90.0f;
     const uint32_t arr = Rd<uint32_t>((uintptr_t)w + 0x80), cnt = Rd<uint32_t>((uintptr_t)w + 0x84);
     for (int i = 0; i < g_ed.nPlaced; ++i) {
         const PlacedRec& r = g_ed.placed[i]; if (fabsf(r.p[0] - g_cam.pos[0]) > 150 || fabsf(r.p[1] - g_cam.pos[1]) > 150) continue;
-        float rows[9]; if (r.tilted) memcpy(rows, r.rot, sizeof rows); else { const float c = cosf(r.yaw), s = sinf(r.yaw); const float q[9] = { c, s, 0, -s, c, 0, 0, 0, 1 }; memcpy(rows, q, sizeof q); }
-        const float t = AimAt(r.id, r.id, r.p, rows, reach); if (t >= 0 && t < best) { best = t; out = { r.ent, 0, i }; }
+        float rows[9]; PieceRows(r, rows); const uint64_t shape = PieceShape(r.id);
+        const float t = AimAt(shape ? shape : r.id, r.id, r.p, rows, reach); if (t >= 0 && t < best) { best = t; out = { r.ent, 0, i }; }
     }
     for (uint32_t i = 0; arr && i < cnt && i < 200000; ++i) {
         const uint32_t rec = Rd<uint32_t>(arr + 4 * i); if (!rec || Rd<int32_t>(rec + 8) >= 0) continue;
@@ -176,8 +191,71 @@ static void UndoMerge() {   // the run is one undo: its first record has the pie
 }
 
 // ---- carrying a piece: it follows the cursor, and its record changes only when it is put down (or turned on the way)
-struct Carry { bool on = false, moved = false; float off[2] = {}, lift = 0, at[3] = {}, m[16] = {}, p0[3] = {}; };
-static Carry g_carry;
+// ---- where a piece goes for the point the view is on (snap.h): on a wall, under a roof, on the ground, or joined to its neighbour
+enum { sFree, sWall, sRoof, sJoined };
+static int g_settled; static bool g_joinOn = true, g_slopeOn; static const int kTurns[] = { 15, 45, 90, 5 }; static int g_turnAt;   // settings, on Adjust
+struct HandYaw { float keep = 0; bool on = false; void set(float y) { keep = g_ed.yaw; on = true; g_ed.yaw = y; } ~HandYaw() { if (on) g_ed.yaw = keep; } };
+static const SnapBox* ShapeBox(uint64_t shape) {
+    static std::unordered_map<uint64_t, SnapBox> got; auto it = got.find(shape); if (it != got.end()) return &it->second;
+    const std::vector<float>* s = shape ? Silhouette(shape) : nullptr; SnapBox b; if (!s || !BoxOf(*s, b)) return nullptr; return &(got[shape] = b);
+}
+static bool Joins(const std::string& n) { const LibCat k = PieceKind(n); return k == cBuildings || k == cHarbour; }
+static const std::vector<SnapPiece>& Neighbours(void* w, const float at[3], int skip, void* skipEnt) {   // building parts round a point, looked up again four times a second
+    static std::vector<SnapPiece> v; static DWORD t; static int n, sk; static float was[3];
+    if (GetTickCount() - t < 250 && n == g_ed.nPlaced && sk == skip && hypotf(at[0] - was[0], at[1] - was[1]) < 3) return v;
+    t = GetTickCount(); n = g_ed.nPlaced; sk = skip; memcpy(was, at, 12); v.clear();
+    auto add = [&](uint64_t shape, const float p[3], const float rows[9]) {
+        if (fabsf(p[0] - at[0]) > 40 || fabsf(p[1] - at[1]) > 40 || fabsf(p[2] - at[2]) > 8 || v.size() >= 256) return;
+        if (fabsf(rows[2]) > 0.03f || fabsf(rows[5]) > 0.03f || rows[8] < 0.97f || rows[8] > 1.03f || rows[0] * rows[4] - rows[1] * rows[3] < 0) return;   // leaning, resized or mirrored: not to be joined
+        const SnapBox* b = ShapeBox(shape); if (b && SnapSized(*b)) v.push_back({ *b, { p[0], p[1], p[2] }, atan2f(rows[1], rows[0]) });
+    };
+    for (int i = 0; i < g_ed.nPlaced; ++i) { const PlacedRec& r = g_ed.placed[i]; if (i == skip || !r.id || !Joins(r.label)) continue; float rows[9]; PieceRows(r, rows); add(PieceShape(r.id), r.p, rows); }
+    const uint32_t arr = Rd<uint32_t>((uintptr_t)w + 0x80), cnt = Rd<uint32_t>((uintptr_t)w + 0x84);
+    for (uint32_t i = 0; arr && i < cnt && i < 200000; ++i) {
+        const uint32_t rec = Rd<uint32_t>(arr + 4 * i); if (!rec || Rd<int32_t>(rec + 8) >= 0) continue;
+        const uint32_t e = Rd<uint32_t>(rec); if (!e || (void*)(uintptr_t)e == g_ed.ghost || (void*)(uintptr_t)e == skipEnt) continue;
+        const float p[3] = { Rd<float>(e + 0x40), Rd<float>(e + 0x44), Rd<float>(e + 0x48) }; if (fabsf(p[0] - at[0]) > 40 || fabsf(p[1] - at[1]) > 40 || fabsf(p[2] - at[2]) > 8) continue;
+        auto nm = g_names.find(Rd<uint64_t>(rec + 0xC)); if (nm == g_names.end() || !Joins(nm->second.name)) continue;
+        float rows[9]; for (int a = 0; a < 3; ++a) for (int k = 0; k < 3; ++k) rows[a * 3 + k] = Rd<float>(e + 0x10 + 16 * a + 4 * k);
+        add(ShapeOf(nm->second.name), p, rows);
+    }
+    return v;
+}
+// at: in, the point it is held at (grid and lift in it); out, where its origin goes. yaw: its heading, in and out. turned: how far
+// the player has turned it since it met the wall. centre: its middle goes on the point (a carried piece keeps the way it is held).
+static int Settle(void* w, uint64_t shape, const std::string& name, float at[3], float& yaw, float lift, float turned, bool centre, int skip, void* skipEnt) {
+    const SnapBox* b = ShapeBox(shape); const float* n = g_cursor.n; int how = sFree; if (!b) return how;
+    const float level = hypotf(n[0], n[1]);
+    if (!g_wet && fabsf(n[2]) < 0.5f && level > 0.1f && HangsOnWall(name)) {
+        const float o[3] = { n[0] / level, n[1] / level, 0 }; const WallSide ws = WallSideOf(*b); yaw = atan2f(o[1], o[0]) - ws.yaw + turned; memcpy(at, g_cursor.p, 12); at[2] += lift;
+        if (!ws.origin) { const float r = Reach(*b, yaw, o); at[0] += o[0] * r; at[1] += o[1] * r; }
+        const float mx = (b->lo[0] + b->hi[0]) / 2, my = (b->lo[1] + b->hi[1]) / 2, c = cosf(yaw), s = sinf(yaw), along = -(mx * c - my * s) * o[1] + (mx * s + my * c) * o[0];   // its middle on the point, along the wall
+        at[0] += o[1] * along; at[1] -= o[0] * along; return sWall;
+    }
+    if (centre) { const auto md = Middle(shape); const float c = cosf(yaw), s = sinf(yaw); at[0] -= md.first * c - md.second * s; at[1] -= md.first * s + md.second * c; }
+    if (!g_wet && n[2] < -0.5f) { at[2] = g_cursor.p[2] - HangDrop(*b) + lift; return sRoof; }
+    if (centre && !g_wet && n[2] > 0.7f) at[2] += StandUp(shape);   // on ground or a floor; not on a wall or in the water
+    if (centre && !g_wet && level > 0.85f && PieceKind(name) == cProps && b->hi[0] - b->lo[0] < 4 && b->hi[1] - b->lo[1] < 4) {   // things stand against a wall, not halfway in it
+        const float o[3] = { n[0] / level, n[1] / level, 0 }, in = Reach(*b, yaw, o) - ((at[0] - g_cursor.p[0]) * o[0] + (at[1] - g_cursor.p[1]) * o[1]); if (in > 0) { at[0] += o[0] * in; at[1] += o[1] * in; }
+    }
+    if (g_joinOn && Joins(name) && SnapSized(*b)) { float q[3] = { at[0], at[1], at[2] - lift }; if (SnapTo(*b, Neighbours(w, at, skip, skipEnt), q, yaw)) { at[0] = q[0]; at[1] = q[1]; at[2] = q[2] + lift; how = sJoined; } }
+    return how;
+}
+static float g_wallFrom; static bool g_onWall;   // the turn in hand when the piece met the wall
+static float SettleHand(void* w, const LibItem& li, float at[3]) {   // returns the turn it gets for this frame
+    const bool prop = li.kind == "prop" || li.kind == "thing" || li.kind.empty(); const uint64_t shape = prop ? PieceShape(li.id) : 0; g_settled = sFree;
+    auto lean = [&](float y) { if (prop && g_slopeOn) { g_tiltP = g_tiltR = 0; if (g_cursor.ok && !g_wet && g_cursor.n[2] > 0.35f) SlopeLean(g_cursor.n, y, g_tiltP, g_tiltR); } };
+    if (!g_cursor.ok || !shape) {
+        const auto md = Middle(li.id); const float c = cosf(g_ed.yaw), s = sinf(g_ed.yaw); at[0] -= md.first * c - md.second * s; at[1] -= md.first * s + md.second * c;
+        if (!g_wet && g_cursor.n[2] > 0.7f) at[2] += StandUp(li.id); g_onWall = false; lean(g_ed.yaw); return g_ed.yaw;
+    }
+    const float base = li.templ ? atan2f(li.rows[1], li.rows[0]) : 0;   // a copy of an object near by starts with that one's heading
+    float yaw = g_ed.yaw + base; g_settled = Settle(w, shape, li.templ ? g_names[li.id].name : li.name, at, yaw, g_ed.lift, g_onWall ? g_ed.yaw - g_wallFrom : 0, true, -1, nullptr);
+    if (g_settled == sWall && !g_onWall) g_wallFrom = g_ed.yaw; g_onWall = g_settled == sWall; lean(yaw - base); return yaw - base;
+}
+
+struct Carry { bool on = false, moved = false; float off[2] = {}, lift = 0, at[3] = {}, m[16] = {}, p0[3] = {}, yaw = 0, wallFrom = 0; bool onWall = false; };   // yaw: the heading the player gave it
+static Carry g_carry; static bool CarryingPiece(int i) { return g_carry.on && i == g_sel.pi; }
 static void CarryKeep() { if (g_sel.ent) memcpy(g_carry.m, (void*)((uintptr_t)g_sel.ent + 0x10), 64); if (g_sel.pi >= 0) memcpy(g_carry.p0, g_ed.placed[g_sel.pi].p, 12); }
 static void CarryRest() {   // back where its record has it
     if (g_sel.ent) SetPos(g_sel.ent, &g_carry.m[12]);
@@ -186,6 +264,10 @@ static void CarryRest() {   // back where its record has it
 static void EditSel(uint16_t b, uint16_t down, const Pad* p = nullptr) { static const Pad none{}; if (g_sel.pi >= 0) EditPlaced(p ? p : &none, b, down); else if (g_sel.ent) EditSelected(p ? p : &none, b, down); }
 static void CarryEdit(uint16_t b, uint16_t down) { CarryRest(); EditSel(b, down); if (Selected()) CarryKeep(); else g_carry.on = false; }
 static std::string SelName() { return FriendlyName(g_sel.pi >= 0 && g_sel.pi < g_ed.nPlaced ? g_ed.placed[g_sel.pi].label : g_sel.ent ? Pretty(g_names[g_sel.id].name) : std::string()); }
+static float CarryHeading() { const float* m = g_sel.ent ? (const float*)((uintptr_t)g_sel.ent + 0x10) : nullptr; return m ? atan2f(m[1], m[0]) : g_sel.pi >= 0 ? g_ed.placed[g_sel.pi].yaw : 0; }
+static std::string CarryName() { return g_sel.pi >= 0 ? g_ed.placed[g_sel.pi].label : g_names[g_sel.id].name; }
+static uint64_t CarryShape() { return g_sel.pi >= 0 ? PieceShape(g_ed.placed[g_sel.pi].id) : PieceShape(g_sel.id); }
+static bool CarryUpright() { if (g_sel.pi >= 0) return !g_ed.placed[g_sel.pi].tilted && !Walker(g_ed.placed[g_sel.pi]); const float* m = (const float*)((uintptr_t)g_sel.ent + 0x10); return fabsf(m[2]) < 0.03f && fabsf(m[6]) < 0.03f; }
 static void PickUp() {
     g_sel = g_hover; g_hover = {}; g_carry = {}; g_carry.on = true; UndoMark(); CarryKeep();
     const float* o = g_sel.ent ? &g_carry.m[12] : g_carry.p0; memcpy(g_carry.at, o, 12);
@@ -195,13 +277,23 @@ static void PickUp() {
     // how high it stands over the ground under it
     if (g_sel.ent) SetPos(g_sel.ent, std::array<float, 3>{ o[0], o[1], o[2] - 500 }.data());
     Cursor c{}; const float a[3] = { o[0], o[1], o[2] + 1.0f }, b[3] = { o[0], o[1], o[2] - 6.0f }; if (CastRay(a, b, c)) g_carry.lift = o[2] - c.p[2];
+    g_carry.yaw = CarryHeading(); { const std::string nm = CarryName(); if (HangsOnWall(nm) && g_carry.lift > 0.3f) g_carry.lift = StandUp(CarryShape()); }   // off a wall: on the ground it stands
     CarryRest(); Log("carry: %s, %.2f m over the ground", SelName().c_str(), g_carry.lift);
 }
-static void CarryFrame() {
+static void CarryFrame(void* w) {
     if (!g_carry.on) return;
     if (g_cursor.ok) {
         float at[3] = { g_cursor.p[0] + g_carry.off[0], g_cursor.p[1] + g_carry.off[1], g_cursor.p[2] + g_carry.lift };
         if (const int g = kSnaps[g_snapAt]) for (int k = 0; k < 2; ++k) at[k] = floorf(at[k] / g + 0.5f) * g;
+        g_settled = sFree;
+        if (const uint64_t shape = CarryUpright() ? CarryShape() : 0) {
+            float yaw = g_carry.yaw; g_settled = Settle(w, shape, CarryName(), at, yaw, g_carry.lift, g_carry.onWall ? g_carry.yaw - g_carry.wallFrom : 0, false, g_sel.pi, g_sel.ent);
+            if (g_settled == sWall) { if (!g_carry.onWall) g_carry.wallFrom = g_carry.yaw; }
+            if (g_settled == sWall || g_settled == sRoof) at[2] -= StandUp(shape);   // the lift it has on the ground is no height on a wall
+            g_carry.onWall = g_settled == sWall;
+            float d = yaw - CarryHeading(); d -= floorf(d / 6.2831853f + 0.5f) * 6.2831853f;
+            if (fabsf(d) > 0.004f) { g_turnOnce = d; CarryEdit(0, 0x8000); g_turnOnce = 0; UndoMerge(); if (!g_carry.on) return; }
+        }
         memcpy(g_carry.at, at, 12); g_carry.moved = true;
     }
     if (g_sel.ent) SetPos(g_sel.ent, g_carry.at); if (g_sel.pi >= 0) memcpy(g_ed.placed[g_sel.pi].p, g_carry.at, 12);
@@ -236,7 +328,7 @@ static void OpenMaps(bool over);   // maps_game.inl
 static bool GroundHere();   // ground that is shown live lies under the cursor
 
 // ---- Adjust and Menu: lists of rows
-enum RowId { rNone, rTurn, rHeight, rLeanF, rLeanS, rGrid, rDetail, rStraight, rChain, rSize, rMaterial, rGroundDo, rThrowSet, rEdgeClear, rWalk, rOwnWalk, rGather, rMakeSet,
+enum RowId { rNone, rTurn, rTurnStep, rJoin, rSlope, rHeight, rLeanF, rLeanS, rGrid, rDetail, rStraight, rChain, rSize, rMaterial, rGroundDo, rThrowSet, rEdgeClear, rWalk, rOwnWalk, rGather, rMakeSet,
     rSave, rSaveReload, rPlay, rPage, rExit, rHome, rMaps, rTime, rClock, rWeather, rFog, rAir, rName, rStart, rEdge, rGoal, rReward, rQuestItem, rFire };
 struct Row { RowView v{}; int id = rNone, n = 0; };
 enum MenuPage { mRoot, mWeather, mSetup, mQuest, mVersions, mPages };
@@ -253,6 +345,7 @@ static int KindIs(const char* kind) {   // which of them is set now, -1: none
 }
 static std::string KindValue(const char* kind) { const int k = KindIs(kind); if (k < 0) return "The game's own"; const std::string& n = g_ed.lib[kTabWeather][KindAt(kind, k)].name; return Capital(n.substr(n.find(": ") + 2)); }
 
+static const std::string& li_name(const LibItem& l) { return l.templ ? g_names[l.id].name : l.name; }
 static void AdjustRows() {
     g_rows.clear(); strcpy_s(g_title2, "Adjust"); g_note[0] = 0; char t[48];
     if (Selected()) {
@@ -284,6 +377,9 @@ static void AdjustRows() {
     SetRow(rTurn, "Fine turn", "%.0f\xC2\xB0", Deg(g_ed.yaw)); if (l->kind == "start") return;
     SetRow(rHeight, "Height", "%.2f m", g_ed.lift);
     if (l->kind == "prop" || l->kind == "thing" || l->kind.empty()) { SetRow(rLeanF, "Lean forward", "%.0f\xC2\xB0", g_tiltP * 57.2958f); SetRow(rLeanS, "Lean sideways", "%.0f\xC2\xB0", g_tiltR * 57.2958f); }
+    SetRow(rTurnStep, "X and Y turn it by", "%d\xC2\xB0", kTurns[g_turnAt]);
+    if (Joins(li_name(*l))) SetRow(rJoin, "Join to its neighbour", "%s", g_joinOn ? "Yes" : "No");
+    if (l->kind == "prop" || l->kind == "thing" || l->kind.empty()) SetRow(rSlope, "Lean with the slope", "%s", g_slopeOn ? "Yes" : "No");
     if (kSnaps[g_snapAt]) SetRow(rGrid, "Grid", "%d m", kSnaps[g_snapAt]); else SetRow(rGrid, "Grid", "Off");
     if (!IsLife(*l) && l->kind != "set") SetRow(rDetail, "Seen from far", "%s", kDetailNames[g_ed.detail]);
     if (g_tab == kTabCaves) SetRow(rChain, "Cave pieces", g_chainOn ? "Join end to end" : "Go anywhere");
@@ -343,7 +439,10 @@ static uint16_t UseRow(const Row& r, int d) {
     const int s = d ? d : 1; const bool sel = Selected();
     auto edit = [&](uint16_t eb, uint16_t ed) { if (g_carry.on) CarryEdit(eb, ed); else EditSel(eb, ed); };
     switch (r.id) {
-    case rTurn: if (sel) edit(0x0100, s < 0 ? 0x4000 : 0x8000); else g_ed.yaw += s * 0.0174533f; break;
+    case rTurnStep: g_turnAt = (g_turnAt + s + 4) % 4; g_turnStep = kTurns[g_turnAt] * 0.0174533f; break;
+    case rJoin: g_joinOn = !g_joinOn; break;
+    case rSlope: g_slopeOn = !g_slopeOn; if (!g_slopeOn) g_tiltP = g_tiltR = 0; break;
+    case rTurn: if (g_carry.on) g_carry.yaw += s * 0.0174533f; if (sel) edit(0x0100, s < 0 ? 0x4000 : 0x8000); else g_ed.yaw += s * 0.0174533f; break;
     case rHeight:
         if (g_carry.on) g_carry.lift += s * 0.05f; else if (!sel) g_ed.lift += s * 0.05f;
         else { Pad q{}; (s > 0 ? q.rt : q.lt) = 255; const float keep = g_dt; g_dt = 0.05f / 3; EditSel(0x0200, 0, &q); EditSel(0, 0); g_dt = keep; } break;   // RB + trigger for 5 cm, then let go
@@ -415,7 +514,7 @@ static uint16_t PadFrame(void* w, const Pad* p, uint16_t held, uint16_t& b) {
     case aCopy: if (g_hover.pi >= 0) { const PlacedRec& r = g_ed.placed[g_hover.pi]; CopyToHand(r.label, r.id, r.yaw); } else { const float* m = (const float*)((uintptr_t)g_hover.ent + 0x10); std::string lb; const std::string& raw = g_names[g_hover.id].name; const uint64_t id = CatalogIdFor(raw, lb); CopyToHand(id ? lb : Pretty(raw), id ? id : g_hover.id, atan2f(m[1], m[0])); } break;
     case aUse: if (g_carry.on) CarryDrop(); else if (g_walk) EditSel(0x0200, 0x4000); else { down |= 0x1000; g_groundAlt = o.n; if (li) Used(*li); } break;
     case aPutAway: if (g_carry.on) CarryBack(w); else if (g_walk) { g_walk = false; g_sel = {}; Toast(false, "The walk is set"); } else if (g_roadOk) { g_roadOk = false; Toast(false, "Road ended"); } else g_hand = false; break;
-    case aTurnLeft: case aTurnRight: { const bool l = o.act == aTurnLeft; if (g_carry.on) CarryEdit(0, l ? 0x4000 : 0x8000); else g_ed.yaw += l ? -0.2618f : 0.2618f; break; }
+    case aTurnLeft: case aTurnRight: { const bool l = o.act == aTurnLeft; if (g_carry.on) { g_carry.yaw += l ? -g_turnStep : g_turnStep; if (!CarryUpright() || !CarryShape()) CarryEdit(0, l ? 0x4000 : 0x8000); } else g_ed.yaw += l ? -g_turnStep : g_turnStep; break; }
     case aUndo: if (g_carry.on) CarryBack(w); else down |= 0x2000; break;
     case aRedo: if (!g_carry.on) { down |= 0x2000; b |= 0x0200; } break;
     case aPlay: LetGo(w); down |= 0x0020; break;
@@ -443,6 +542,7 @@ static uint16_t PadFrame(void* w, const Pad* p, uint16_t held, uint16_t& b) {
     return down;
 }
 
+static const char* const kSettled[] = { "", "On the wall, facing out", "Hanging under it", "Joined to the piece beside it" };
 // What the panel shows. Called with g_viewCs held.
 static void FillPanel(const LibItem* li, bool shown) {
     EditorView& v = g_view; v.open = true; v.app = g_app == 1; v.mode = g_flow.mode; v.hand = HandNow();
@@ -469,7 +569,7 @@ static void FillPanel(const LibItem* li, bool shown) {
     const LibItem* l = InHand();
     if (g_carry.on || g_walk) {
         strncpy_s(v.handName, SelName().c_str(), _TRUNCATE); if (g_sel.pi >= 0) { v.handId = g_ed.placed[g_sel.pi].id; if (!g_ed.placed[g_sel.pi].id) v.handId = 0; } else { std::string lb; v.handId = CatalogIdFor(g_names[g_sel.id].name, lb); }
-        strcpy_s(t, g_walk ? "Aim where he walks next" : g_carry.lift > 0.05f || g_carry.lift < -0.05f ? "" : "On the ground"); if (!t[0]) sprintf_s(t, "%.1f m %s the ground", fabsf(g_carry.lift), g_carry.lift > 0 ? "over" : "under");
+        strcpy_s(t, g_walk ? "Aim where he walks next" : g_settled ? kSettled[g_settled] : g_carry.lift > 0.05f || g_carry.lift < -0.05f ? "" : "On the ground"); if (!t[0]) sprintf_s(t, "%.1f m %s the ground", fabsf(g_carry.lift), g_carry.lift > 0 ? "over" : "under");
     } else if (l) {
         std::string n; if (ShelfOf(*l, g_tab, n) < 0) n = l->kind == "edge" ? "Play area" : l->kind == "start" ? "Edward's arrival" : l->kind == "goal" ? "Quest place" : FriendlyName(l->name);
         strncpy_s(v.handName, n.c_str(), _TRUNCATE); v.handKey = PicKey(*l); v.handId = id(*l); v.handTab = iconTab(*l, g_tab); v.handCol = colour(*l); v.handMat = mat(*l);
@@ -482,6 +582,7 @@ static void FillPanel(const LibItem* li, bool shown) {
         else if (l->kind == "goal") strcpy_s(t, "Aim where Edward has to go");
         else if (IsLife(*l)) strcpy_s(t, "Comes to life after a save and restart");
         else if (l->kind != "set" && l->kind != "start" && g_cursor.ok && !shown) strcpy_s(t, g_lookFailed == l->id ? "Shown as a grey shape until you save and restart" : "Loading its real look");
+        else if (g_settled && l->kind != "set" && l->kind != "start") strcpy_s(t, kSettled[g_settled]);
         else if (fabsf(g_ed.lift) > 0.05f) sprintf_s(t, "Turned %.0f\xC2\xB0, %.1f m %s", Deg(g_ed.yaw), fabsf(g_ed.lift), g_ed.lift > 0 ? "up" : "down"); else sprintf_s(t, "Turned %.0f\xC2\xB0", Deg(g_ed.yaw));
     }
     strncpy_s(v.handSub, t, _TRUNCATE);

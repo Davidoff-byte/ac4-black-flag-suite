@@ -25,6 +25,7 @@
 #include "editor_flow.h"
 #include "editor_names.h"
 #include "maps.h"
+#include "snap.h"
 EditorView g_view{};
 void OverlayStart();
 void OverlayLookNames(const char* const* names, int n);   // the materials, by our words for them (overlay.cpp Look)
@@ -408,7 +409,7 @@ static float Axis(int16_t v) { const float f = v / 32767.0f; return fabsf(f) < 0
 // sub_4C6380, filter sub_620E40(ray, layer, 0), cast sub_630600(ray, World*, from, to, 0, 0), hit array ray+8, count
 // ray+0xE, hit +0 position, +0x10 normal, +0x20 distance; dtor sub_4212A0.
 struct alignas(16) V4 { float x, y, z, w; };
-struct Cursor { volatile LONG ok; float p[3], n[3], dist; DWORD tid; };
+struct Cursor { volatile LONG ok; float p[3], n[3], dist; DWORD tid; int piece; };   // piece: 1 + the placed piece it is on that the game has no solid shape for yet, 0: none
 static Cursor g_cursor{};
 static float g_camFwd[3]; static bool g_wet;   // g_wet: the cursor is on the sea's surface, not on anything solid
 static bool GroundHit() { return g_cursor.ok && !g_wet; }
@@ -2259,6 +2260,7 @@ static bool CopyToHand(const std::string& label, uint64_t id, float yaw) {
     Toast(true, "%s can't be copied yet (it is not in the library)", label.c_str());
     return false;
 }
+static float g_turnStep = 0.2618f, g_turnOnce;   // one press of X / Y, in radians; g_turnOnce: this once by exactly so much (a piece that lines up with a wall)
 static void EditPlaced(const Pad* p, uint16_t b, uint16_t down) {
     if (g_sel.pi >= 0 && (down & 0x0080) && !(b & 0x0200)) {   // RS: its detail, if it has one (else nothing changes and there is nothing to undo)
         auto& v = PlacedLines(); const int li = PipeLine(v, g_sel.pi);
@@ -2310,7 +2312,7 @@ static void EditPlaced(const Pad* p, uint16_t b, uint16_t down) {
     bool changed = false; float dyaw = 0; int detail = -1;
     if (tax >= 0) { const float c = cosf(r.yaw), s = sinf(r.yaw); const float ax[3] = { tax == 0 ? c : -s, tax == 0 ? s : c, 0 }; RotAbout(R, ax, ta); tilted = changed = true; }
     if (down & 0x1000) { if (g_cursor.ok) { memcpy(r.p, g_cursor.p, 12); changed = true; Log("select: placed piece %d moved to %.2f %.2f %.2f", pi, r.p[0], r.p[1], r.p[2]); } else Toast(true, "Aim at the ground to move it there"); }
-    if (down & 0xC000) { const float st = (b & 0x0100) ? 0.01745f : 0.2618f; dyaw = (down & 0x4000) ? -st : st; r.yaw += dyaw; changed = true; }
+    if (down & 0xC000) { const float st = g_turnOnce != 0 ? g_turnOnce : (b & 0x0100) ? 0.01745f : g_turnStep; dyaw = (down & 0x4000) ? -st : st; r.yaw += dyaw; changed = true; }
     if (rz) { r.p[2] += ((p->rt - p->lt) / 255.0f) * 3.0f * g_dt; changed = true; }
     if (down & 0x0080) {   // RS: its detail
         auto& v = PlacedLines(); const int li = PipeLine(v, pi); int d = 0; size_t q = li >= 0 ? v[li].find("|l:") : std::string::npos;
@@ -2403,7 +2405,7 @@ static void EditSelected(const Pad* p, uint16_t b, uint16_t down) {
         float R[9]; RotAbout(R, ax, ta); RotRows(m, R); const float at[3] = { m[12], m[13], m[14] }; SetPos(e, at); changed = true;
     }
     if (down & 0xC000) {                                                                        // X / Y: turn 15 degrees (LB: 1)
-        const float st = (b & 0x0100) ? 0.01745f : 0.2618f, a = (down & 0x4000) ? -st : st, cs = cosf(a), sn = sinf(a);
+        const float st = g_turnOnce != 0 ? g_turnOnce : (b & 0x0100) ? 0.01745f : g_turnStep, a = (down & 0x4000) ? -st : st, cs = cosf(a), sn = sinf(a);
         for (int r = 0; r < 3; ++r) { float* row = m + 4 * r; const float x = row[0], y = row[1]; row[0] = cs * x - sn * y; row[1] = sn * x + cs * y; }
         const float at[3] = { m[12], m[13], m[14] }; SetPos(e, at); changed = true;
     }
@@ -2489,7 +2491,7 @@ static void EditorFrame(const Pad* p) {
     uint16_t held = p ? p->buttons : 0;
     if (const uint16_t f = (uint16_t)InterlockedExchange(&g_fakeDown, 0)) { held |= f; Log("pad: test press %04X", f); }   // "press HEX" in watch.txt
     uint16_t b = 0, down = g_imported ? 0 : PadFrame(w, p, held, b);   // a map is being opened: nothing else until it is in
-    CarryFrame();
+    CarryFrame(w);
     if (g_find[0]) {
         bool got = false;
         for (int T = 0; T < kTabs && !got; ++T) for (int i = 0; i < (int)g_ed.lib[T].size(); ++i) if (g_ed.lib[T][i].name.find(g_find) != std::string::npos) { TakeInHand(T, i); got = true; Log("find: %s -> tab %d item %d %s", g_find, T, i, g_ed.lib[T][i].name.c_str()); break; }
@@ -2511,13 +2513,12 @@ static void EditorFrame(const Pad* p) {
             if (SafePoseAdd(w, e, gl, g_ed.yaw, g_cursor.p)) { KeepAlive(e); g_ed.ghost = e; g_ed.ghostItem = want; g_ed.ghostLive = true; Log("preview: %s live from its island -> %08X", li->name.c_str(), (unsigned)(uintptr_t)e); } } else g_lookFailed = li->id; }
     }
     if (!g_ed.ghost && li && li->templ) { g_ed.ghost = Instantiate(li->templ); if (g_ed.ghost) { AddTo(w, g_ed.ghost); g_ed.ghostItem = want; } Log("preview: %s -> %08X", li->name.c_str(), (unsigned)(uintptr_t)g_ed.ghost); }
+    HandYaw handYaw;   // the piece may line up with what it is put on: only for this frame, the turn in hand stays the player's
     float at[3] = { g_cursor.p[0], g_cursor.p[1], g_cursor.p[2] + g_ed.lift };
     if (kSnaps[g_snapAt]) { const float gs = (float)kSnaps[g_snapAt]; at[0] = floorf(at[0] / gs + 0.5f) * gs; at[1] = floorf(at[1] / gs + 0.5f) * gs; }
     const int sock = li && tab == kTabCaves ? (int)li->src[1] : 0;
     if (li && !sock && li->id && li->kind != "brush" && li->kind != "ground" && li->kind != "surface") {   // its middle on the cursor
-        const auto md = Middle(li->id); const float c = cosf(g_ed.yaw), sn = sinf(g_ed.yaw);
-        at[0] -= md.first * c - md.second * sn; at[1] -= md.first * sn + md.second * c;
-        if (!g_wet && g_cursor.n[2] > 0.7f) at[2] += StandUp(li->id);   // on ground or a floor; not on a wall, under a roof or in the water
+        const float y = SettleHand(w, *li, at); if (y != g_ed.yaw) handYaw.set(y);
     }
     if (sock && g_chainOn && g_chain.ok) { float o[3], y; Chain nx; SocketPose(kSockets[sock - 1], g_chain, o, y, nx); memcpy(at, o, 12); g_ed.yaw = y; }
     if (g_ed.ghost && li && g_cursor.ok) {
@@ -3147,7 +3148,7 @@ static void CamUpdate(float* pos, float* quat) {
     CarryAside(false);
     // nothing there: the sea's surface, so ships and buoys can be put on the water
     g_wet = false; if (!hit && pos[2] > 0 && f[2] < -0.02f && -pos[2] / f[2] <= 400) { const float t = -pos[2] / f[2]; c.p[0] = pos[0] + f[0] * t; c.p[1] = pos[1] + f[1] * t; c.p[2] = 0; c.n[0] = c.n[1] = 0; c.n[2] = 1; c.dist = t; g_wet = true; }
-    c.ok = hit || g_wet; g_cursor = c;
+    CastPieces(pos, b, c, hit); c.ok = hit || g_wet; g_cursor = c;
     __try { EditorFrame(havePad ? &p : nullptr); } __except (1) { if (g_viewHeld) { g_viewHeld = false; LeaveCriticalSection(&g_viewCs); } static int once; if (!once++) Log("preview: fault"); }
     static DWORD lastLog; static float lastC[3]; if (GetTickCount() - lastLog > 2000 && fabsf(lastC[0] - pos[0]) + fabsf(lastC[1] - pos[1]) + fabsf(lastC[2] - pos[2]) > 0.5f) { lastLog = GetTickCount(); memcpy(lastC, pos, 12);
         Log("cursor: %s (%.2f %.2f %.2f) n(%.2f %.2f %.2f) %.1f m, thread %u | cam (%.3f %.3f %.3f) fwd (%.3f %.3f %.3f) q (%.4f %.4f %.4f %.4f)", hit ? "hit" : "none", c.p[0], c.p[1], c.p[2], c.n[0], c.n[1], c.n[2], c.dist, c.tid,

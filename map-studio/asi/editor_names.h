@@ -44,6 +44,14 @@ inline bool HiddenPiece(const std::string& n) {
     for (const char* k : { "Blocker", "blocker", "BLOCKER", "Placeholder", "PlaceHolder", "PLACEHOLDER", "Collectible", "COLLECTIBLE" }) if (strstr(n.c_str(), k)) return true;
     return false;
 }
+// What belongs on a wall: put against one it turns to face away from it.
+inline bool HangsOnWall(const std::string& n) {
+    bool yes = false;
+    for (auto& raw : NameWords(n)) { const std::string w = LowerWord(raw);
+        for (auto q : { "ceiling", "pole", "beam", "torchere", "corner", "stage", "roof", "stand", "post", "house", "mansion", "wall0" }) if (w.compare(0, strlen(q), q) == 0) return false;
+        for (auto q : { "lantern", "lamp", "torch", "tiki", "sign", "awning", "shutter", "window", "balcony", "candle", "chandelier", "banner", "hanging", "cloth", "carpet", "painting" }) if (w.compare(0, strlen(q), q) == 0) yes = true; }
+    return yes;
+}
 inline LibCat PieceKind(const std::string& n) {   // for the Objects tab, which held all of these in one list
     auto any = [&](std::initializer_list<const char*> k) { for (auto& raw : NameWords(n)) { const std::string w = LowerWord(raw); for (auto q : k) if (w.compare(0, strlen(q), q) == 0) return true; } return false; };
     if (n.compare(0, 8, "Sound - ") == 0) return cProps;
