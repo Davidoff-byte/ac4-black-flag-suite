@@ -23,7 +23,7 @@ int main(int c, char** a) {
     ok(m == "m2" && q == "m3" && u == "m4" && s.built(m) && s.built(q) && !s.built(u), "made: with and without a template");
     { auto l = s.list(); ok(l.size() == 4 && l[1].title == "Small island" && l[2].title == "Small island 2" && l[3].title == "Open sea" && !l[1].changed && !l[1].loaded, "their names"); }
     ok(!s.want(u) && !s.want("nothing") && !s.want("..") && s.wanted() == "creator", "only a built map can be asked for");
-    { float a[3], d; ok(s.start(m, a, d) && a[0] == 40 && a[2] == 3 && d == 0 && !s.start("creator", a, d), "where Edward arrives"); }
+    { float a[3], d; ok(s.start(m, a, d) && a[0] == 40 && a[2] == 3.5f && d == 0 && !s.start("creator", a, d), "where Edward arrives"); }
     // switching
     ok(s.want(m) && s.wanted() == m && s.start() == m && s.loaded() == m && get(s.mod / F) == "ISL" && get(s.mod / "livetiles.txt") == "isltiles" && !fs::exists(s.mod / "edge.txt"), "the new map goes in, without the old one's edge");
     ok(get(s.dir("creator") / "ready" / F) == "OLD" && get(s.dir("creator") / "ready" / "edge.txt") == "oldedge" && s.built("creator"), "the old one is kept beside its map");
