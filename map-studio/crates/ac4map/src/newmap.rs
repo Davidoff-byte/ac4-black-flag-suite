@@ -21,6 +21,8 @@ pub const WORLD: u32 = 0xFBB6_3E47;
 const NAV_MESH: u32 = 0x0B4C_E0E0;
 /// Mesh, its list of detail levels, and its collision.
 const MESHES: [u32; 3] = [0x415D_9568, 0x51DC_6B80, 0xB22B_3E61];
+/// `COZ_spawn`, in Cozumel's world file.
+const COZ_SPAWN: u64 = 0x6_B393_15CE;
 /// Material, its texture set, texture, material template.
 const LOOKS: [u32; 4] = [0x85C8_17C3, 0xD70E_6670, TEXTURE_MAP, 0xBCFB_3C7A];
 const FAST_TRAVEL_ADDON: u64 = 0xB_8853_8C65;
@@ -357,6 +359,23 @@ fn blank_sea(r: &mut crate::datafile::Record) -> Result<bool, String> {
     Ok(changed)
 }
 
+/// A look (material, set, picture, template) that is a file of its own must not also sit inside the place that is always
+/// loaded: on the wide city the palms and trees whose template was both were plain grey, while looks that are only a file,
+/// listed by that place, were right. Takes such records out of it and lists the file instead. Returns how many.
+pub(crate) fn looks_once(out: &mut [crate::forgeout::OutEntry]) -> Result<usize, String> {
+    let files: HashSet<u64> = out.iter().filter(|e| LOOKS.contains(&e.type_hash)).map(|e| e.file_id).collect();
+    let top = out.iter_mut().filter(|e| e.type_hash == crate::modmap::GRID_CELL_DATA_BLOCK && e.name.starts_with("Cell")).max_by(|a, b| a.name.cmp(&b.name)).ok_or("this map has no places")?;
+    let mut d = Datafile::parse(&top.stored)?;
+    let (gone, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut d.records).into_iter().partition(|r| LOOKS.contains(&r.class) && files.contains(&r.id));
+    d.records = stay;
+    let listed: HashSet<u64> = companion_flags(&d.prefetch)?.into_iter().map(|c| c.0).collect();
+    for r in gone.iter().filter(|r| !listed.contains(&r.id)) {
+        add_companion(&mut d.prefetch, r.id, if r.class == TEXTURE_MAP { 2 } else { 1 })?;
+    }
+    top.stored = d.serialize();
+    Ok(gone.len())
+}
+
 #[cfg(test)]
 mod sea_tests {
     use super::*;
@@ -433,6 +452,14 @@ pub(crate) fn finish(forge: &Path, entries: &[Entry], lent: &crate::modmap::Lent
         return Err("the start point is not what I know".into());
     }
     let at = glam::Mat4::from_translation(map.start.into()) * glam::Mat4::from_rotation_z(map.turn.to_radians());
+    for (i, v) in at.to_cols_array().iter().enumerate() {
+        r.body[14 + 4 * i..18 + 4 * i].copy_from_slice(&v.to_le_bytes());
+    }
+    // Where Edward comes back after a death: left as it was, that was a point in the sea at (179, 60) (in game 2026-12-29).
+    let r = w.find_mut(COZ_SPAWN).ok_or("no place to come back to")?;
+    if r.class != ENTITY_CLASS || r.body.len() != 248 {
+        return Err("the place to come back to is not what I know".into());
+    }
     for (i, v) in at.to_cols_array().iter().enumerate() {
         r.body[14 + 4 * i..18 + 4 * i].copy_from_slice(&v.to_le_bytes());
     }

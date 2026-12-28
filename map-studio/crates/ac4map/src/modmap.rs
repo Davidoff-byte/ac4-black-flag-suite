@@ -1719,6 +1719,9 @@ pub fn build(forge: &Path, edits: &MapEdits, name: &str, out_root: &Path, dict: 
         out.push(pack);
         meta = Some(m);
     }
+    if edits.own.is_some() {
+        log.push(format!("{} looks that are files of their own left the place that is always loaded, which lists them now", newmap::looks_once(&mut out)?));
+    }
     let n = crate::forgeout::write_forge_meta(&path, &crate::paths::game_dir(), &out, meta.as_deref())?;
     log.push(format!("{}: {n} bytes", path.display()));
     lap!("written");
