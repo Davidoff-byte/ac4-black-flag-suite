@@ -176,8 +176,10 @@ fn no_fakes(mut f: Datafile) -> Result<Datafile, String> {
 
 /// Give every place the materials its models name and only the biggest place holds. In game (2026-12-16) a palm whose
 /// bark only the biggest place held stayed grey, and the near ground did not replace the blurry far one.
-/// `big`: the biggest place, of this map or of another one that things were taken from.
-fn own_looks(forge: &Path, entries: &[Entry], big: &Datafile, places: &mut [(&Entry, Datafile)]) -> Result<(), String> {
+/// `big`: the biggest place, of this map or (`lent`) of another one that things were taken from. This map's biggest place
+/// holds its own looks already, but not another map's: things land in it too, and their walls and roofs stayed plain grey
+/// (in game 2026-12-29, Havana and Kingston houses).
+fn own_looks(forge: &Path, entries: &[Entry], big: &Datafile, places: &mut [(&Entry, Datafile)], lent: bool) -> Result<(), String> {
     let by_id: BTreeMap<u64, &Entry> = entries.iter().map(|e| (e.file_id, e)).collect();
     let top = (0..places.len()).max_by_key(|&i| places[i].0.info.name.clone()).ok_or("this map has no places")?;
     let shared: BTreeMap<u64, crate::datafile::Record> = big.records.iter().filter(|r| LOOKS.contains(&r.class)).map(|r| (r.id, r.clone())).collect();
@@ -186,7 +188,7 @@ fn own_looks(forge: &Path, entries: &[Entry], big: &Datafile, places: &mut [(&En
     let kf = crate::modmap::Low16::of(shared.keys().chain(files.keys()));
     let ids = |b: &[u8]| (0..b.len().saturating_sub(7)).filter(|&o| kf.may(b, o)).map(|o| u64::from_le_bytes(b[o..o + 8].try_into().unwrap())).filter(|v| *v > u32::MAX as u64 && (shared.contains_key(v) || files.contains_key(v))).collect::<Vec<_>>();
     for (i, (e, d)) in places.iter_mut().enumerate() {
-        if i == top {
+        if i == top && !lent {
             continue;
         }
         let mut listed: BTreeSet<u64> = companion_flags(&d.prefetch)?.into_iter().map(|c| c.0).collect();
@@ -461,7 +463,7 @@ pub(crate) fn finish(forge: &Path, entries: &[Entry], lent: &crate::modmap::Lent
     let biggest = |v: &mut dyn Iterator<Item = &Entry>| v.filter(|e| is_place(e)).max_by(|a, b| a.info.name.cmp(&b.info.name)).map(|e| e.file_id).ok_or("this map has no places");
     let top = biggest(&mut entries.iter())?;
     let big = places.iter().find(|p| p.0.file_id == top).ok_or("this map has no places")?.1.clone();
-    own_looks(forge, entries, &big, &mut places)?;
+    own_looks(forge, entries, &big, &mut places, false)?;
     for (f, es) in lent.values() {
         let top = biggest(&mut es.iter())?;
         let mut big = open(f, es.iter().find(|e| e.file_id == top).unwrap())?;
@@ -474,7 +476,7 @@ pub(crate) fn finish(forge: &Path, entries: &[Entry], lent: &crate::modmap::Lent
             }
             big.records.extend(d.records);
         }
-        own_looks(f, es, &big, &mut places)?;
+        own_looks(f, es, &big, &mut places, true)?;
     }
     let mut files = vec![(entry(b.world)?, w), (entry(b.fakes)?, fakes)];
     files.extend(places);

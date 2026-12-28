@@ -10,7 +10,10 @@ src, root = sys.argv[1], sys.argv[2]
 MAPS = ['Havana', 'Kingston', 'Nassau', 'Principe', 'Hideout', 'CaribbeanSea']
 NOSHAPE = {'C6C712226', '97540D43C', '98D786C28', 'C7A8B7A86'}
 HOUSE = ('House', 'HAV_PH', 'Shack', 'Hut_', '_Hut', 'Shed', 'Cabin', 'Church', 'Bungalow', 'Warehouse', 'WareHouse', 'Barrack', 'Tavern_0', 'Windmill', 'LightHouse', 'Building', 'building', 'KIN_Mansion', 'HAV_Tavern')
+OPEN = ('HouseCourt', 'HouseExtension')   # stairwells and lean-tos: open by design, not houses
 LOOSE = ('CHR_', 'Treasure', 'Collectable', 'StreetDirt', 'BirdShit', 'Backyard', 'WallBrick', 'Fence', 'Docks', 'DockPole', 'Slope', 'Net', 'Rope', 'ClothesLine', 'StreetPole', 'Sign_Street', 'Rowboat', 'Tent', 'Ground', 'Cemetary', 'FishStand', 'Market', 'Cart', 'Wheelbarrow', 'Mission', '_MIS_', 'Banner', 'StreetLamp', 'Garden', 'Sugarcane', 'Hay', 'HideSpot', 'Well')
+# things that stand on something: without it (a neighbour's awning, a stack that is not there) they would hang in the air
+STANDS = ('Barrel', 'Crate', 'Sack', 'Stack', 'Cargo', 'Cage', 'Carriage', 'Cannon', 'Gun', 'Bottle', 'Items', 'Tools', 'Bench', 'Chair', 'Table', 'Bed', 'Pump', 'Orange_Plants', 'Vase', 'Pot', 'PortProps', 'Braise', 'SugarCane', 'Mannequin', 'ScareCrow', 'FishTrap', 'Cart', 'Carpet', 'Debris', 'Starter', 'Hanging', 'Elevator', 'Lift_', 'Pile')
 fam = lambda n: re.sub(r'_*\d*$', '', n)
 ids, byname = {}, collections.defaultdict(list)
 for l in open(os.path.join(root, 'catalog.txt'), encoding='utf-8'):
@@ -18,14 +21,14 @@ for l in open(os.path.join(root, 'catalog.txt'), encoding='utf-8'):
     if f[0] == 'prop' and f[3] not in NOSHAPE:
         ids[f[3]] = f
         for n in {f[4], fam(f[4])}: byname[n].append(f)
-PLACE = {'Havana': 'Havana', 'Kingston': 'Kingston', 'Nassau': 'Nassau', 'Principe': 'Port-au-Prince', 'Hideout': 'Great Inagua', 'CaribbeanSea': 'Island'}
+PLACE = {'Havana': 'Havana', 'Kingston': 'Kingston', 'Nassau': 'Nassau', 'Principe': 'Haiti', 'Hideout': 'Inagua', 'CaribbeanSea': 'Island'}
 def shelf(m, name, w, d, h):
     for k, v in (('Barrack', 'barracks'), ('Shack', 'shack'), ('Shed', 'shed'), ('Church', 'church')):
         if k in name: return f'{PLACE[m]} {v}'
-    return f'{PLACE[m]} house, ' + ('tall' if h >= 11.5 else 'small' if w * d < 35 else 'medium' if w * d < 70 else 'large')
+    return f'{PLACE[m]} ' + ('tall' if h >= 11.5 else 'small' if w * d < 35 else 'medium' if w * d < 70 else 'large') + ' house'   # short: a tile shows some 22 letters
 # Buildings that stamps.rs finds and that were looked at from both sides (2026-12-29); its other churches, taverns and forts are shells.
+# The cathedral is not in it: its two tower bodies are not among the parts of the cell, so its front stays open.
 SPECIAL = [('Havana basilica', 'Havana', 'HAV_BAS_whole_1'),
-    ('Havana cathedral', 'Havana', 'HAV_CAT_whole_1'),
     ('Havana bastion', 'Havana', 'HAV_RAM_whole_2'),
     ('Havana bastion', 'Havana', 'HAV_RAM_whole_3'),
     ('Havana mansion', 'Havana', 'HAV_Mansion_whole_1'),
@@ -45,8 +48,8 @@ SPECIAL = [('Havana basilica', 'Havana', 'HAV_BAS_whole_1'),
     ('Kingston shed', 'Kingston', 'KIN_WareHouseExt_634_01A_3'),
     ('Kingston shed', 'Kingston', 'KIN_WareHouseExt_634_01A_1'),
     ('Kingston shed', 'Kingston', 'KIN_WareHouseExt_634_01A_2'),
-    ('Port-au-Prince barracks', 'Principe', 'PRI_Barracks_994_01A_2'),
-    ('Port-au-Prince barracks', 'Principe', 'PRI_Barracks_994_01A_3')]
+    ('Haiti barracks', 'Principe', 'PRI_Barracks_994_01A_2'),
+    ('Haiti barracks', 'Principe', 'PRI_Barracks_994_01A_3')]
 def sil(i, cache={}):
     if i not in cache:
         p = os.path.join(root, 'sil', i + '.bin'); v = []
@@ -88,7 +91,7 @@ for m in MAPS:
         t = tri(c[3])
         if not len(t): continue
         v = t.reshape(-1, 3); a, b = v.min(0), v.max(0); R = np.array(M, float).reshape(4, 4)
-        Q.append((name, c, R, np.array([[x, y, z, 1] for x in (a[0], b[0]) for y in (a[1], b[1]) for z in (a[2], b[2])]), any(h in name for h in HOUSE) and 'Roof' not in name and 'Door' not in name and b[2] - a[2] > 2.2 and min(b[0] - a[0], b[1] - a[1]) > 3))
+        Q.append((name, c, R, np.array([[x, y, z, 1] for x in (a[0], b[0]) for y in (a[1], b[1]) for z in (a[2], b[2])]), any(h in name for h in HOUSE) and 'Roof' not in name and 'Door' not in name and not any(h in name for h in OPEN) and b[2] - a[2] > 2.2 and min(b[0] - a[0], b[1] - a[1]) > 3))
     at = np.array([q[2][3, :3] for q in Q]); seen = {}
     for n, q in enumerate(Q):
         if not q[4]: continue
@@ -111,7 +114,7 @@ for m in MAPS:
             nm = Q[k][0]
             if k in core or Q[k][4] or any(x in nm for x in LOOSE): continue
             b, (l, h) = flat(box[k]), box[k]; roof = 'Roof' in nm or 'Terrace' in nm or 'Thatch' in nm
-            if l[2] < base - 1.5 or l[2] > top + 1.6: continue
+            if l[2] < base - 1.5 or l[2] > top + 1.6 or (h[2] > top + 3.5 and 'Chimney' not in nm and not roof): continue   # and no ladder that leads to a neighbour's higher roof
             inside = both(b, F, 1.0) / max(area(b), .01)
             out_ = max(F[0] - l[0], h[0] - F[1], F[2] - l[1], h[1] - F[3]); touch = l[0] < F[1] + .3 and h[0] > F[0] - .3 and l[1] < F[3] + .3 and h[1] > F[2] - .3
             if roof and 'Awning' not in nm:
@@ -123,6 +126,13 @@ for m in MAPS:
             go = False
             for k in list(left):
                 if any((box[k][0] < box[j][1] + .35).all() and (box[k][1] > box[j][0] - .35).all() for j in held): held.append(k); left.remove(k); go = True
+        def rests(k):
+            l, h = box[k]; c = (l + h) / 2
+            return l[2] < base + 1.2 or any(j != k and box[j][1][2] > l[2] - .35 and box[j][0][2] < l[2] + .05 and (box[j][0][:2] < c[:2]).all() and (box[j][1][:2] > c[:2]).all() for j in held)
+        while True:
+            air = [k for k in held if k != n and k not in core and any(x in Q[k][0] for x in STANDS) and 'Awning' not in Q[k][0] and 'Balcony' not in Q[k][0] and 'Flower' not in Q[k][0] and not rests(k)]
+            if not air: break
+            held = [k for k in held if k not in air]; why['props in the air'] += len(air)
         parts = held; T = np.concatenate([(np.c_[tri(Q[k][1][3]).reshape(-1, 3), np.ones(len(tri(Q[k][1][3])) * 3)] @ X[k])[:, :3].reshape(-1, 3, 3) for k in parts]); r = whole(T, F, max(base, 0), top)
         if r[0] < .9: why['open on top'] += 1; continue
         if min(r[1:]) < .8: why['open at a side'] += 1; continue
@@ -130,7 +140,7 @@ for m in MAPS:
         key = (fam(q[0]), tuple(sorted(fam(Q[k][0]) for k in parts)))
         if key in seen: why['same again'] += 1; continue
         seen[key] = 1; lo = np.min([box[k][0] for k in parts], 0); hi = np.max([box[k][1] for k in parts], 0); mv = np.eye(4); mv[3, :2] = [-(F[0] + F[1]) / 2, -(F[2] + F[3]) / 2]
-        size = [F[1] - F[0], F[3] - F[2], hi[2]]; todo.append((shelf(m, q[0], size[0], size[1], size[2]), len(core), -len(parts), m, q[0], size, [(Q[k][1], (X[k] @ mv).ravel().tolist()) for k in parts], [round(x, 2) for x in r]))
+        size = [F[1] - F[0], F[3] - F[2], max(box[k][1][2] for k in parts if k in core or 'Roof' in Q[k][0])]; todo.append((shelf(m, q[0], size[0], size[1], size[2]), len(core), -len(parts), m, q[0], size, [(Q[k][1], (X[k] @ mv).ravel().tolist()) for k in parts], [round(x, 2) for x in r]))
     print(m, 'kept so far', len(todo), dict(why), flush=True)
 # no more than five of one design: the richest of each height first
 by = collections.defaultdict(list); [by[t[3], fam(t[4])].append(t) for t in todo]; todo = []
@@ -150,7 +160,7 @@ for name, m, stamp in SPECIAL:   # <dir>/<Map>.json comes from stamps.rs
         go = False
         for k in list(left):
             if any((bx[k][0] < bx[j][1] + .35).all() and (bx[k][1] > bx[j][0] - .35).all() for j in held): held.append(k); left.remove(k); go = True
-    todo.append((name, 1, -len(held), m, s['name'], s['size'], [(P[k][0], P[k][1].ravel().tolist()) for k in held], []))
+    print(name, len(s['pieces']), 'pieces in the stamp,', len(held), 'kept'); todo.append((name, 1, -len(held), m, s['name'], s['size'], [(P[k][0], P[k][1].ravel().tolist()) for k in held], []))
 out, pics, rad, count = [], [], [], collections.Counter(); todo.sort(key=lambda t: (t[0], -t[5][2], t[2], t[4]))
 have = [l for l in open(os.path.join(root, 'radii.txt')).read().splitlines() if not l.startswith('B1D0')]
 for f in os.listdir(os.path.join(root, 'sil')):

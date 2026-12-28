@@ -2134,13 +2134,13 @@ bool OverlayBufferInfo(void* p, unsigned* bytes, unsigned* usage, unsigned* cpu,
 // An own map's object: only while he is there, and never held. The world holds them; what this plug-in still held when it was torn
 // down stayed behind (45 ground textures, in game 2026-12-28) and the next own map, with the same ids, got them. So the count goes
 // back to what it was: an object nobody counts (0) stays as it is, a cell made only by this question is given back.
-static void* OwnObj(uint64_t id) {
-    void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!w || !OwnWorld(w)) return nullptr;
+static void* PeekObj(uint64_t id) {
     int* hc = ((int*(__thiscall*)(void*, uint32_t, uint32_t, uint32_t))0x00A0BE50)((void*)0x04DD5FA0, (uint32_t)id, (uint32_t)(id >> 32), 0); if (!hc) return nullptr;
     void* o = (void*)(uintptr_t)(hc[0] & (hc[2] >> 31));
     if ((InterlockedDecrement((volatile LONG*)&hc[2]) & 0xFFFFFF) == 0 && !hc[0]) ((void(__thiscall*)(void*, void*))0x00A0C160)((void*)0x04DD5FA0, hc);
     return o;
 }
+static void* OwnObj(uint64_t id) { void* w = ((void*(__cdecl*)())0x54D4D0)(); return w && OwnWorld(w) ? PeekObj(id) : nullptr; }
 static void* ObjById(uint64_t id) {
     int* hc = nullptr; auto it = g_refs.find(id);
     if ((uint32_t)(id >> 32) >= 0x2A && (uint32_t)(id >> 32) <= 0x2F) return OwnObj(id);
@@ -2203,21 +2203,48 @@ static void LoadCellIds() {
 }
 static std::vector<DirectLoad*> g_dloads; static std::vector<std::string> g_forgeOpen;
 static void __cdecl DirectLoadCb(int status, int, int, int, int ctx) { DirectLoad* d = (DirectLoad*)(uintptr_t)ctx; InterlockedExchange(&d->status, status); InterlockedExchange(&d->done, 1); }
+// Start loading a block of an island's file (or note that it is there): its state, 1 asked, 2 ready, 3 failed.
+static int AskCell(const std::string& forge, uint64_t cell) {
+    int& st = g_cellState[cell]; if (st) return st;
+    if (ObjById(cell)) return st = 2;
+    const std::string fn = "PC_" + forge; auto gi = g_groups.find(fn); int g;
+    if (gi != g_groups.end()) g = gi->second; else { g = SafeOpenForge(fn.c_str()); g_groups[fn] = g; Log("live: opened %s, group %d", fn.c_str(), g); }
+    if (g < 0) return st = 3;
+    DirectLoad* d = new DirectLoad{}; d->id = cell; d->group = g; g_dloads.push_back(d); return st = 1;
+}
+// An island keeps the walls, roofs and trims that many houses share out of their blocks: in the block of its far-away stand-ins
+// (<Map>_Fakes) and in its biggest place, both always loaded there. Without them a house shown before a save has dark and
+// plain grey parts (in game 2026-12-29; examples/livelooks.rs: 11,237 names in the stand-ins, 2,141 in the biggest places, over
+// the blocks of the catalog). 2: there, or there is nothing to wait for; 1: on the way; 5: not asked yet.
+static int LiveBase(const std::string& forge, bool ask) {
+    static std::unordered_map<std::string, std::vector<uint64_t>> known;
+    auto it = known.find(forge);
+    if (it == known.end()) {
+        std::vector<uint64_t> v; auto f = g_cellIds.find(forge + "|" + forge + "_Fakes");
+        if (f != g_cellIds.end()) {
+            v.push_back(f->second); const std::string pre = forge + "|Cell"; std::string top;
+            for (auto& c : g_cellIds) if (!c.first.compare(0, pre.size(), pre) && c.first > top) top = c.first;
+            if (!top.empty()) v.push_back(g_cellIds[top]);
+        }
+        it = known.emplace(forge, v).first;
+    }
+    int all = 2;
+    for (uint64_t id : it->second) {
+        auto s = g_cellState.find(id); int st = s == g_cellState.end() ? 0 : s->second;
+        if (!st) { if (!ask) return 5; st = AskCell(forge, id); }
+        if (st == 1) all = 1;
+    }
+    return all;
+}
 // A catalog piece from any island: 0 not one (no cell known), 1 its block is loading, 2 ready, 3 it did not load, 5 not asked.
 // ask: start loading its block now. Call with g_loadL held (the watch thread queues loads too).
 static int LiveCell(uint64_t id, bool ask, bool life = false) {
     auto ct = g_catById.find(id); if (ct == g_catById.end() || !(life ? ct->second.life : ct->second.prop)) return 0;
     const std::string forge = ct->second.from.empty() ? "CaribbeanSea" : ct->second.from;
     auto ci = g_cellIds.find(forge + "|" + ct->second.cell); if (ci == g_cellIds.end()) return 0;
-    const uint64_t cell = ci->second; if (NoShapeCell(cell) && !ObjById(cell)) return 3; int& st = g_cellState[cell];
-    if (st == 0 && ask) {
-        if (ObjById(cell)) st = 2;
-        else {
-            const std::string fn = "PC_" + forge; auto gi = g_groups.find(fn); int g;
-            if (gi != g_groups.end()) g = gi->second; else { g = SafeOpenForge(fn.c_str()); g_groups[fn] = g; Log("live: opened %s, group %d", fn.c_str(), g); }
-            if (g < 0) st = 3; else { DirectLoad* d = new DirectLoad{}; d->id = cell; d->group = g; g_dloads.push_back(d); st = 1; }
-        }
-    }
+    const uint64_t cell = ci->second; if (NoShapeCell(cell) && !ObjById(cell)) return 3; const int st = g_cellState[cell];
+    if (!life) { const int b = LiveBase(forge, ask); if (b != 2) return b; }
+    if (st == 0 && ask) return AskCell(forge, cell);
     return st == 0 ? 5 : st;   // 5: known, not asked yet
 }
 static bool AskLoad(DirectLoad* d) { __try { ((int(__cdecl*)(int, int, int, uint32_t, uint32_t, void*, void*, void*, int, int, int))0x00A2A6C0)(0, d->group, -1, (uint32_t)d->id, (uint32_t)(d->id >> 32), &d->holder, (void*)&DirectLoadCb, d, 0, 0, 0); return true; } __except (ExAt(GetExceptionInformation())) { return false; } }
@@ -3265,22 +3292,25 @@ static void ProbeTick() {
 static void EntInfo(int i, const char* label, void* e) { __try { const float* m = (const float*)((uintptr_t)e + 0x10); Log("ent %d %s %p world %08X at %.2f %.2f %.2f row0 %.2f %.2f %.2f +8 %08X", i, label, e, *(uint32_t*)((uintptr_t)e + 0x5C), m[12], m[13], m[14], m[0], m[1], m[2], *(uint32_t*)((uintptr_t)e + 0x8)); } __except (1) { Log("ent %d unreadable", i); } }
 static void LoadCellIds(); static void LoadPlaced();
 // Play in a world the Map Editor changed: its live-only pieces (from other islands) come in without opening the editor.
+// On an own map: the pieces that are not saved yet, once the editor was open there. The world loads again when Edward dies, and
+// they were gone until the editor was opened (in game 2026-12-29).
+static bool OwnUnsaved() { return g_runPl[1] >= 0 || (g_app == 1 && g_ed.libBuilt); }
 static void BootLive(void* w) {
-    g_booted = true; g_sessW = w; g_sessId = WorldId(w); UseApp(0);
+    g_booted = true; g_sessW = w; g_sessId = WorldId(w); const bool own = OwnWorld(w); UseApp(own ? 1 : 0);
     char f[MAX_PATH]; sprintf_s(f, "%splaced.txt", g_proj); if (GetFileAttributesA(f) == INVALID_FILE_ATTRIBUTES) { Log("boot: no Map Editor pieces"); return; }
-    if (!SeaWorld(w)) { Log("boot: world %llX is not the sea map - its pieces stay out", (unsigned long long)g_sessId); return; }
+    if (!own && !SeaWorld(w)) { Log("boot: world %llX is not the sea map - its pieces stay out", (unsigned long long)g_sessId); return; }
     std::unordered_set<uint64_t> bad; char bf[MAX_PATH]; sprintf_s(bf, "%sseabad.txt", g_work); FILE* b = nullptr;
     if (!fopen_s(&b, bf, "r") && b) { char h[32]; while (fscanf_s(b, "%31s", h, (unsigned)sizeof h) == 1) bad.insert(_strtoui64(h, nullptr, 16)); fclose(b); }
     sprintf_s(bf, "%scatalog.txt", g_work); FILE* in = nullptr;
     if (!fopen_s(&in, bf, "r") && in) { char line[512];
         while (fgets(line, sizeof line, in)) { char* c[5] = {}; int k = 0; c[k++] = line; for (char* q = line; *q && k < 5; ++q) if (*q == '\t') { *q = 0; c[k++] = q + 1; }
             if (k < 5) continue; char* nl = strpbrk(c[4], "\r\n"); if (nl) *nl = 0; const uint64_t id = _strtoui64(c[3], nullptr, 16);
-            g_catById.emplace(id, CatRow{ c[4], c[2], c[1], !strcmp(c[0], "prop"), LifeKind(c[0]) }); if (!strcmp(c[0], "prop") && bad.count(id)) g_liveOnly.insert(id); }
+            g_catById.emplace(id, CatRow{ c[4], c[2], c[1], !strcmp(c[0], "prop"), LifeKind(c[0]) }); if (!own && !strcmp(c[0], "prop") && bad.count(id)) g_liveOnly.insert(id); }
         fclose(in); }
     if (g_cellIds.empty()) LoadCellIds(); LoadPlaced();
     int n = 0; for (int i = 0; i < g_ed.nPlaced; ++i) if (g_liveOnly.count(g_ed.placed[i].id)) ++n;
     Log("boot: world %p id %llX", w, WorldId(w));
-    Log("boot: Map Editor world, %d placed, %d of them come live from their islands", g_ed.nPlaced, n);
+    Log("boot: %s, %d placed, %d of them come live from their islands", own ? "own map" : "Map Editor world", g_ed.nPlaced, n);
     (void)w;
 }
 // ---- Live ground (krys 2026-12-18: "the moment i use the tool, it should generate and appear") ----
@@ -3556,9 +3586,9 @@ static void AppTick() {
     {   static DWORD since;
         void* w = !g_cam.on ? ((void*(__cdecl*)())0x54D4D0)() : nullptr;
         static void* sinceW;   // the loading world (id 0) is thrown away ~23 s after play starts: wait for a real one, unchanged
-        if (!w || WorldId(w) == 0 || OwnWorld(w) || SameSession(w) || w != sinceW || !((void*(__thiscall*)(void*))0x70E810)(w)) { since = 0; sinceW = w; }
+        if (!w || WorldId(w) == 0 || (OwnWorld(w) && !OwnUnsaved()) || SameSession(w) || w != sinceW || !((void*(__thiscall*)(void*))0x70E810)(w)) { since = 0; sinceW = w; }
         else if (!since) since = now ? now : 1;
-        else if (now - since > 12000 && ((!g_booted && !g_ed.libBuilt) || ResetSession())) BootLive(w); }
+        else if (now - since > (OwnWorld(w) ? 3000u : 12000u) && ((!g_booted && !g_ed.libBuilt) || ResetSession())) BootLive(w); }
     if (g_wantApp >= 0 && now - g_wantAt > 1500) {   // after the pause menu has closed
         const int app = InterlockedExchange(&g_wantApp, -1);
         void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!w) return;
@@ -3648,7 +3678,9 @@ static void ArmAll(uintptr_t addr) {
     CloseHandle(s);
     Log("watch: %s %08X on %d threads", addr ? "armed" : "off", (unsigned)addr, n);
 }
-static uint8_t* TerrObj(uint64_t id) { AcquireSRWLockExclusive(&g_loadL); uint8_t* o = (uint8_t*)ObjById(id); ReleaseSRWLockExclusive(&g_loadL); return o; }
+// The ground's solid and some of its tiles keep the ids of the island every own map is built on (solid 74B8EBBF8), so ObjById held
+// them for the session: the next own map got the last one's solid under its own drawn ground (in game 2026-12-29, Edward waist-deep).
+static uint8_t* TerrObj(uint64_t id) { AcquireSRWLockExclusive(&g_loadL); uint8_t* o = (uint8_t*)OwnObj(id); ReleaseSRWLockExclusive(&g_loadL); return o; }
 int OverlayTexInfo(void* p, unsigned* w, unsigned* h, unsigned* mips, unsigned* fmt, unsigned* usage);
 static void ProbeLog(const char* at, void* p) {   // a pointer that is a D3D11 buffer or texture: what it is
     unsigned by, us, cpu, bind, w, h, mp, f;

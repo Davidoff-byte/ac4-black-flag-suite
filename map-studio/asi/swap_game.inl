@@ -79,6 +79,7 @@ static bool SwapFiles() {   // game thread, Edward elsewhere, nothing loading
     Log("swap: %s -> %s, %s, %.0f ms", was.c_str(), g_loaded.c_str(), open ? "open" : "NOT open", (q1.QuadPart - q0.QuadPart) * 1000.0 / f.QuadPart);
     if (!open) { SwapFail("the new map could not be opened"); return false; }
     // everything read from the map's own files at the start
+    if (g_liveSolid && PeekObj(g_liveSolid)) Log("swap: the old map's solid ground %llX is STILL in memory", g_liveSolid);
     g_liveRead = false; g_liveSolid = 0; g_liveTall = false; g_liveTiles.clear(); g_lpSx.clear(); g_lpSy.clear(); g_lpKinds.clear(); LiveForget(); g_liveFailed.clear();
     for (auto& i : g_inst) { i.set = MapSettings{}; i.edge.clear(); } { const MapSettings keep = g_set; LoadMapSettings(); g_set = keep; }
     if (g_runPl[1] >= 0) { g_runPl[1] = -1; g_runGr[1] = -1; }   // what the running game's copy of the map holds: known again from its files
