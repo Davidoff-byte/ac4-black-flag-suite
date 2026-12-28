@@ -48,8 +48,8 @@ inline bool HiddenPiece(const std::string& n) {
 inline bool HangsOnWall(const std::string& n) {
     bool yes = false;
     for (auto& raw : NameWords(n)) { const std::string w = LowerWord(raw);
-        for (auto q : { "ceiling", "pole", "beam", "torchere", "corner", "stage", "roof", "stand", "post", "house", "mansion", "wall0" }) if (w.compare(0, strlen(q), q) == 0) return false;
-        for (auto q : { "lantern", "lamp", "torch", "tiki", "sign", "awning", "shutter", "window", "balcony", "candle", "chandelier", "banner", "hanging", "cloth", "carpet", "painting" }) if (w.compare(0, strlen(q), q) == 0) yes = true; }
+        for (auto q : { "ceiling", "floor", "ground", "climb", "pole", "beam", "torchere", "corner", "stage", "roof", "stand", "post", "house", "mansion", "wall0" }) if (w.compare(0, strlen(q), q) == 0) return false;
+        for (auto q : { "lantern", "lamp", "torch", "tiki", "sign", "awning", "shutter", "window", "balcony", "candle", "chandelier", "banner", "hanging", "carpet", "painting" }) if (w.compare(0, strlen(q), q) == 0) yes = true; }
     return yes;
 }
 inline LibCat PieceKind(const std::string& n) {   // for the Objects tab, which held all of these in one list

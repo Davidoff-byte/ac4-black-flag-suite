@@ -992,7 +992,8 @@ static std::pair<float, float> Middle(uint64_t id) {
 }
 // Every catalog row by id (brush pieces are placed from it whatever the library shows), and each object's colour
 // (MapCreator\colors.txt, the mean of its picture: tints its silhouette once placed).
-struct CatRow { std::string name, cell, from; bool prop = false; };
+struct CatRow { std::string name, cell, from; bool prop = false, life = false; };
+static bool LifeKind(const char* k) { return !strcmp(k, "guard") || !strcmp(k, "people") || !strcmp(k, "animal"); }
 static std::unordered_map<uint64_t, CatRow> g_catById;
 static std::unordered_map<uint64_t, unsigned> g_colors;
 // Ground brushes (tools/mkbrushes.py -> MapCreator\brushes.txt "Name|scatter or tile|spacing|hexid,..."): on the Paint
@@ -1027,7 +1028,7 @@ static void LoadBrushes() {
             char* c[5] = {}; int k = 0; c[k++] = line;
             for (char* q = line; *q && k < 5; ++q) if (*q == '\t') { *q = 0; c[k++] = q + 1; }
             if (k < 5) continue; char* nl = strpbrk(c[4], "\r\n"); if (nl) *nl = 0;
-            g_catById.emplace(_strtoui64(c[3], nullptr, 16), CatRow{ c[4], c[2], c[1], !strcmp(c[0], "prop") });
+            g_catById.emplace(_strtoui64(c[3], nullptr, 16), CatRow{ c[4], c[2], c[1], !strcmp(c[0], "prop"), LifeKind(c[0]) });
         }
         fclose(in);
     }
@@ -2146,17 +2147,19 @@ static void WatchVtable(void* e) {
     *(void***)e = copy;
 }
 static void VtReport() { for (int i = 0; i < 4; ++i) if (InterlockedExchange(&g_vtHit[i], 0)) Log("watch: slot %d called from %08X | %08X %08X %08X %08X %08X %08X %08X %08X %08X", i, g_vtRet[i][0], g_vtRet[i][1], g_vtRet[i][2], g_vtRet[i][3], g_vtRet[i][4], g_vtRet[i][5], g_vtRet[i][6], g_vtRet[i][7], g_vtRet[i][8], g_vtRet[i][9]); }
+static volatile LONG g_lifeOn;   // life_game.inl
 static void LoadCellIds() {
     char f[MAX_PATH]; sprintf_s(f, "%scellids.txt", g_work); FILE* in = nullptr; if (fopen_s(&in, f, "r") || !in) { Log("live: cellids.txt missing - no live pieces"); return; }
     char a[64], b[96], h[24]; while (fscanf_s(in, "%63s %95s %23s", a, (unsigned)sizeof a, b, (unsigned)sizeof b, h, (unsigned)sizeof h) == 3) g_cellIds[std::string(a) + "|" + b] = _strtoui64(h, nullptr, 16);
     fclose(in); Log("live: %u cells known", (unsigned)g_cellIds.size());
+    sprintf_s(f, "%slivelife.txt", g_work); if (GetFileAttributesA(f) != INVALID_FILE_ATTRIBUTES) InterlockedExchange(&g_lifeOn, 1);
 }
 static std::vector<DirectLoad*> g_dloads; static std::vector<std::string> g_forgeOpen;
 static void __cdecl DirectLoadCb(int status, int, int, int, int ctx) { DirectLoad* d = (DirectLoad*)(uintptr_t)ctx; InterlockedExchange(&d->status, status); InterlockedExchange(&d->done, 1); }
 // A catalog piece from any island: 0 not one (no cell known), 1 its block is loading, 2 ready, 3 it did not load, 5 not asked.
 // ask: start loading its block now. Call with g_loadL held (the watch thread queues loads too).
-static int LiveCell(uint64_t id, bool ask) {
-    auto ct = g_catById.find(id); if (ct == g_catById.end() || !ct->second.prop) return 0;
+static int LiveCell(uint64_t id, bool ask, bool life = false) {
+    auto ct = g_catById.find(id); if (ct == g_catById.end() || !(life ? ct->second.life : ct->second.prop)) return 0;
     const std::string forge = ct->second.from.empty() ? "CaribbeanSea" : ct->second.from;
     auto ci = g_cellIds.find(forge + "|" + ct->second.cell); if (ci == g_cellIds.end()) return 0;
     const uint64_t cell = ci->second; if (NoShapeCell(cell) && !ObjById(cell)) return 3; int& st = g_cellState[cell];
@@ -2174,6 +2177,7 @@ static bool AskLoad(DirectLoad* d) { __try { ((int(__cdecl*)(int, int, int, uint
 static bool SafePoseAdd(void* w, void* e, const LibItem& li, float yaw, const float p[3]) { __try { Pose(e, li, yaw, p, false); AddTo(w, e); return true; } __except (ExAt(GetExceptionInformation())) { return false; } }
 static bool AskEngineLoad(LoadJob* j) { __try { ((void(__thiscall*)(void*, void*, void*))0x0074EEE0)(j->rec, j->arr, (void*)0x027F3F90); return true; } __except (ExAt(GetExceptionInformation())) { return false; } }
 static bool SafeSetAdd(void* w, void* e, const float* p) { __try { SetPos(e, p); AddTo(w, e); return true; } __except (ExAt(GetExceptionInformation())) { return false; } }
+#include "life_game.inl"
 static void LoadTick() {
     if (!TryAcquireSRWLockExclusive(&g_loadL)) return;
     for (auto& nm : g_forgeOpen) {
@@ -2219,6 +2223,7 @@ static void LoadTick() {
             if (SafePoseAdd(w, e, li, yaw, r.p)) { KeepAlive(e); r.ent = e; ++g_liveMade; Log("live: %s in from its island (%d so far)", r.label.c_str(), g_liveMade); } else { Log("live: %s - add failed %08X at %08X", r.label.c_str(), g_exCode, g_exAt); g_liveFailed.insert(r.id); }
         }
     }
+    if (g_ed.libBuilt || g_booted) { void* w = ((void*(__cdecl*)())0x54D4D0)(); if (w && w == g_sessW && WorldId(w) == g_sessId) LifeTick(w); }
     for (uint64_t id : g_spawnIds) {
         void* o = ObjById(id);
         Log("spawnid %llX: object %p", id, o);
@@ -2434,7 +2439,7 @@ static bool ResetSession() {
     AcquireSRWLockExclusive(&g_roadLock); g_roadQ.clear(); ReleaseSRWLockExclusive(&g_roadLock); g_roadOk = false; g_chain = {};
     g_qsteps.clear(); g_qReward = 500; g_qUid = -1; g_title.clear(); g_naming = false; g_startOk = false; g_startYaw = 0; g_edge.clear(); g_edgeClosed = false; g_set = MapSettings{};
     g_searching = false; g_query.clear(); g_jumpTab = -1; EditorReset();
-    g_liveOnly.clear(); g_liveFailed.clear(); g_peopleIds.clear(); g_maxQuid = 0; LiveForget();
+    g_liveOnly.clear(); g_liveFailed.clear(); g_peopleIds.clear(); g_maxQuid = 0; LiveForget(); LifeForget();
     g_plOf[0] = 0; g_pl.clear(); g_plDirty = g_grDirty = g_chDirty = false; g_plSaved = g_grSaved = 0; g_saveState = 0; g_saveWhy[0] = 0; InterlockedExchange(&g_savedGen, g_editGen);
     g_sessW = nullptr; g_sessId = 0; g_app = -1; return true;
 }
@@ -2459,6 +2464,7 @@ static bool g_viewHeld;   // EditorFrame holds g_viewCs: a fault in between must
 static int PicKey(const LibItem& l) { uint64_t h = 1469598103934665603ull ^ l.id; for (char c : l.name) h = (h ^ (uint8_t)c) * 1099511628211ull; return (int)((h ^ h >> 32) & 0x7FFFFFFF); }
 static bool GroundShows(); static uint8_t* TerrObj(uint64_t id);
 #include "editor_game.inl"
+#include "check_game.inl"
 static void EditorFrame(const Pad* p) {
     void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!w) return;
     const uint64_t wid = WorldId(w); if (!wid) return;   // a loading world
@@ -3221,7 +3227,7 @@ static void BootLive(void* w) {
     if (!fopen_s(&in, bf, "r") && in) { char line[512];
         while (fgets(line, sizeof line, in)) { char* c[5] = {}; int k = 0; c[k++] = line; for (char* q = line; *q && k < 5; ++q) if (*q == '\t') { *q = 0; c[k++] = q + 1; }
             if (k < 5) continue; char* nl = strpbrk(c[4], "\r\n"); if (nl) *nl = 0; const uint64_t id = _strtoui64(c[3], nullptr, 16);
-            g_catById.emplace(id, CatRow{ c[4], c[2], c[1], !strcmp(c[0], "prop") }); if (!strcmp(c[0], "prop") && bad.count(id)) g_liveOnly.insert(id); }
+            g_catById.emplace(id, CatRow{ c[4], c[2], c[1], !strcmp(c[0], "prop"), LifeKind(c[0]) }); if (!strcmp(c[0], "prop") && bad.count(id)) g_liveOnly.insert(id); }
         fclose(in); }
     if (g_cellIds.empty()) LoadCellIds(); LoadPlaced();
     int n = 0; for (int i = 0; i < g_ed.nPlaced; ++i) if (g_liveOnly.count(g_ed.placed[i].id)) ++n;
@@ -3450,9 +3456,10 @@ static void LoadResume() {
     fclose(in); DeleteFileA(f); Log("reload: resume %d at %.1f %.1f %.1f", g_resumeApp, g_resumeCam[0], g_resumeCam[1], g_resumeCam[2]);
 }
 static bool g_onTheWay;   // Edward was sent to the own map and has not stood there yet
+#include "swap_game.inl"
 #include "maps_game.inl"
 static void ResumeTick(DWORD now) {
-    if (g_reloadAfter && g_saveState == 2 && g_plSaving < 0) { g_reloadAfter = false; ReloadNow(); return; }
+    if (g_reloadAfter && g_saveState == 2 && g_plSaving < 0) { g_reloadAfter = false; void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!(g_app == 1 && w && OwnWorld(w) && SwapCan() && SwapStart(g_loaded, true, true))) ReloadNow(); return; }
     if (g_reloadAfter && g_saveState == 3) { g_reloadAfter = false; Toast(true, "The save failed, so no reload"); }
     if (g_resumeCamOn && g_cam.on && g_cam.init) { g_resumeCamOn = false; memcpy(g_cam.pos, g_resumeCam, 12); g_cam.yaw = g_resumeCam[3]; g_cam.pitch = g_resumeCam[4]; Log("reload: camera back"); }
     if (g_resumeApp < 0) return;
@@ -3493,7 +3500,7 @@ static void StuckTick(DWORD now) {
 }
 static void AppTick() {
     const DWORD now = GetTickCount();
-    VtReport(); ResumeTick(now); StuckTick(now);
+    VtReport(); ResumeTick(now); StuckTick(now); SwapTick(now);
     if (g_makeState >= 2 && !g_mapsOn && !g_cam.on) { static LONG said; static std::string of; if (said != g_makeState || of != g_makeId) { said = g_makeState; of = g_makeId; Notice(said == 2 ? "YOUR MAP IS READY: OPEN MY MAPS IN THE PAUSE MENU" : "THE MAP COULD NOT BE BUILT: OPEN MY MAPS TO TRY AGAIN"); } }
     if (g_cam.on && !g_mapsOn && !g_openOnArrive) LiveTick();   // only with the editor open in a standing world. (The 0xA064A4 travel crash of 2026-12-18 was blamed on this first; it came from the test copy's co-op Mode=host instead - see docs/HANDOFF notes.)
     if (g_watchEnt) { static DWORD last; const DWORD age = now - g_watchAt; if (age < 60000 && now - last >= 500) { last = now; char t[32]; sprintf_s(t, "+%u ms", age); EntInfo(-1, t, g_watchEnt); for (auto& kv : g_refs) { int* hc = kv.second; __try { Log("   ref %llX hc %p [%08X %08X %08X]", kv.first, hc, hc[0], hc[1], hc[2]); } __except (1) {} } } else if (age >= 60000) g_watchEnt = nullptr; }
@@ -3557,7 +3564,7 @@ static int __stdcall CamShakeHook(float* pos, float* quat, float* fov) {
     FogPokes(); if (g_air >= 0 || g_airWas >= 0) { AirApply(); g_airWas = g_air; }
     if (g_fogMul > 0) FogApply();   // the map's fog, every frame (the game sets the multiplier back otherwise: UNVERIFIED, kept anyway)
     if (fov) { static float last; if (*fov != last) { last = *fov; Log("render camera fov %.4f", *fov); } g_camFov = *fov; }
-    if (g_cam.on) { __try { CamUpdate(pos, quat); } __except (1) {} __try { GroundTick(); } __except (1) { static int once; if (!once++) Log("ground: fault"); } }
+    if (g_cam.on) { __try { CamUpdate(pos, quat); } __except (1) {} __try { GroundTick(); } __except (1) { static int once; if (!once++) Log("ground: fault"); } __try { CheckTick(); } __except (1) { static int once; if (!once++) Log("check: fault"); } }
     else if (g_ed.ghost || g_ed.hudHidden || g_view.open) EditorClose();
     FlushFiles(false);
     return r;
@@ -3640,6 +3647,7 @@ static DWORD WINAPI WatchThread(LPVOID) {
         if (!strcmp(word, "loadid")) { char h[32]; while (fscanf_s(w, "%31s", h, (unsigned)sizeof h) == 1) { LoadJob* j = new LoadJob{}; j->id = _strtoui64(h, nullptr, 16); AcquireSRWLockExclusive(&g_loadL); g_loads.push_back(j); ReleaseSRWLockExclusive(&g_loadL); } fclose(w); DeleteFileA(f); continue; }
         if (!strcmp(word, "press")) { char h[16] = {}; if (fscanf_s(w, "%15s", h, (unsigned)sizeof h) == 1) InterlockedExchange(&g_fakeDown, (LONG)strtoul(h, nullptr, 16)); fclose(w); DeleteFileA(f); continue; }
         if (!strcmp(word, "spawnid")) { char h[32]; AcquireSRWLockExclusive(&g_loadL); while (fscanf_s(w, "%31s", h, (unsigned)sizeof h) == 1) g_spawnIds.push_back(_strtoui64(h, nullptr, 16)); ReleaseSRWLockExclusive(&g_loadL); fclose(w); DeleteFileA(f); continue; }
+        if (!strcmp(word, "livelife")) { int on = 1; fscanf_s(w, "%d", &on); InterlockedExchange(&g_lifeOn, on); Log("life: %s", on ? "on" : "off"); }
         if (!strcmp(word, "openforge")) { char h[64]; AcquireSRWLockExclusive(&g_loadL); while (fscanf_s(w, "%63s", h, (unsigned)sizeof h) == 1) g_forgeOpen.push_back(h); ReleaseSRWLockExclusive(&g_loadL); fclose(w); DeleteFileA(f); continue; }
         if (!strcmp(word, "loadin")) { int g = 0; char h[32]; if (fscanf_s(w, "%d", &g) == 1) { AcquireSRWLockExclusive(&g_loadL); while (fscanf_s(w, "%31s", h, (unsigned)sizeof h) == 1) { DirectLoad* d = new DirectLoad{}; d->id = _strtoui64(h, nullptr, 16); d->group = g; g_dloads.push_back(d); } ReleaseSRWLockExclusive(&g_loadL); } fclose(w); DeleteFileA(f); continue; }
         if (!strcmp(word, "ents")) { for (int i = 0; i < g_ed.nPlaced; ++i) { const PlacedRec& r = g_ed.placed[i]; if (!r.ent) continue; EntInfo(i, r.label.c_str(), r.ent); } fclose(w); DeleteFileA(f); continue; }
@@ -3705,6 +3713,7 @@ BOOL APIENTRY DllMain(HMODULE h, DWORD r, LPVOID) {
     } catch (...) { Log("maps: the folder could not be read"); }
     { char c[MAX_PATH], e[MAX_PATH]; sprintf_s(c, "%smaps\\%s\\", g_work, g_loaded.c_str()); sprintf_s(e, "%smaps\\editor\\CaribbeanSea\\", g_work); InstallSavedMap(c, "MapCreatorMap"); InstallSavedMap(e, "MapEditorWorld"); }
     UseApp(1); LoadMapSettings(); LoadResume();
+    { char f[MAX_PATH]; sprintf_s(f, "%snoswap.txt", g_work); g_swapOff = GetFileAttributesA(f) != INVALID_FILE_ATTRIBUTES; }
     { char pd[MAX_PATH]; sprintf_s(pd, "%spics\\", g_work); OverlayPicDir(pd); }
     { static const char* n[sizeof kSurfaces / sizeof *kSurfaces]; int k = 0; for (auto& sf : kSurfaces) n[k++] = sf.kind; OverlayLookNames(n, k); }
     OverlayStart();

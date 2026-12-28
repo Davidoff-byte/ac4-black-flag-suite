@@ -47,7 +47,7 @@ inline WallSide WallSideOf(const SnapBox& b) {
     static const float half = 1.5707963f; const float far_[4] = { b.hi[0], b.hi[1], -b.lo[0], -b.lo[1] }, back[4] = { -b.lo[0], -b.lo[1], b.hi[0], b.hi[1] };   // +x, +y, -x, -y
     int at = -1; float best = 0;
     for (int k = 0; k < 4; ++k) {
-        if (far_[k] < 0.2f || back[k] > 0.35f || back[k] > far_[k] * 0.45f || back[k] < -0.1f) continue;
+        if (far_[k] < 0.2f || back[k] > 0.8f || back[k] > (far_[k] > 3 ? 0.25f : 0.45f) * far_[k] || back[k] < -0.1f) continue;
         const float s = 1 - (back[k] > 0 ? back[k] : 0) / far_[k] + (k == 0 ? 0.35f : 0);   // +x is the game's habit
         if (s > best) { best = s; at = k; }
     }

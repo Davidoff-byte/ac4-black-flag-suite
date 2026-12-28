@@ -329,13 +329,14 @@ static bool GroundHere();   // ground that is shown live lies under the cursor
 
 // ---- Adjust and Menu: lists of rows
 enum RowId { rNone, rTurn, rTurnStep, rJoin, rSlope, rHeight, rLeanF, rLeanS, rGrid, rDetail, rStraight, rChain, rSize, rMaterial, rGroundDo, rThrowSet, rEdgeClear, rWalk, rOwnWalk, rGather, rMakeSet,
-    rSave, rSaveReload, rPlay, rPage, rExit, rHome, rMaps, rTime, rClock, rWeather, rFog, rAir, rName, rStart, rEdge, rGoal, rReward, rQuestItem, rFire };
+    rSave, rSaveReload, rPlay, rPage, rExit, rHome, rMaps, rTime, rClock, rWeather, rFog, rAir, rName, rStart, rEdge, rGoal, rReward, rQuestItem, rFire, rCheckAt };
 struct Row { RowView v{}; int id = rNone, n = 0; };
-enum MenuPage { mRoot, mWeather, mSetup, mQuest, mVersions, mPages };
+enum MenuPage { mRoot, mWeather, mSetup, mQuest, mVersions, mCheck, mPages };
 static std::vector<Row> g_rows; static int g_page, g_rowAt[mPages], g_adjAt; static bool g_adjSel;   // g_adjSel: Adjust is on a piece under the cursor, not in hand
 static char g_title2[48], g_note[200];
 static Row& AddRow(int id, const char* label, const char* value = "", int n = 0) { Row r; r.id = id; r.n = n; strncpy_s(r.v.label, label, _TRUNCATE); strncpy_s(r.v.value, value, _TRUNCATE); g_rows.push_back(r); return g_rows.back(); }
 static void SetRow(int id, const char* label, const char* fmt, ...) { char t[48]; va_list a; va_start(a, fmt); _vsnprintf_s(t, _TRUNCATE, fmt, a); va_end(a); AddRow(id, label, t).v.set = true; }
+static bool SwapCan();   // swap_game.inl
 static float Deg(float r) { float d = fmodf(r * 57.2958f, 360.0f); if (d < -0.5f) d += 360; return d; }
 static int KindAt(const char* kind, int k) { for (int i = 0; i < (int)g_ed.lib[kTabWeather].size(); ++i) if (g_ed.lib[kTabWeather][i].kind == kind && k-- == 0) return i; return -1; }   // the k-th item of a kind
 static int KindIs(const char* kind) {   // which of them is set now, -1: none
@@ -385,17 +386,19 @@ static void AdjustRows() {
     if (g_tab == kTabCaves) SetRow(rChain, "Cave pieces", g_chainOn ? "Join end to end" : "Go anywhere");
     if (l->kind == "set") AddRow(rThrowSet, "Throw this set away"); else AddRow(rStraight, "Stand straight again");
 }
+static void CheckRows(); static void CheckGo(int n); static void CheckStart(bool tell);   // check_game.inl
 static void MenuRows() {
     g_rows.clear(); g_note[0] = 0; char t[64];
     auto page = [&](const char* label, int p, const char* value = "") { AddRow(rPage, label, value, p).v.more = true; };
     switch (g_page) {
     case mRoot: {
         strncpy_s(g_title2, g_title.empty() ? (g_app == 1 ? "Your map" : "Caribbean Sea") : g_title.c_str(), _TRUNCATE);
-        AddRow(rPlay, "Try it here"); AddRow(rSaveReload, "Save and restart the game").v.off = g_saveState == 1; AddRow(rSave, "Save and go on building").v.off = g_saveState == 1;
+        AddRow(rPlay, "Try it here"); AddRow(rSaveReload, g_app == 1 && SwapCan() ? "Save and see it" : "Save and restart the game").v.off = g_saveState == 1; AddRow(rSave, "Save and go on building").v.off = g_saveState == 1;
         page("Time and weather", mWeather); page("Map setup", mSetup);
         if (g_qsteps.empty()) t[0] = 0; else sprintf_s(t, "%u step%s", (unsigned)g_qsteps.size(), g_qsteps.size() == 1 ? "" : "s"); page("Quest", mQuest, t);
+        if (g_ed.nPlaced) page("Check the map", mCheck);
         AddRow(rMaps, "My maps").v.more = true; if (OwnMap()) AddRow(rHome, "Go back to the Caribbean"); AddRow(rExit, "Leave the editor");
-        strcpy_s(g_note, g_saveState == 1 ? "Saving now. You can close this and go on building." : g_editGen != g_savedGen ? "Everything you do is kept by itself. A save builds it into the game (two to three minutes, and you can go on): people, animals and ships come to life after the restart." : "Everything is saved."); break; }
+        strcpy_s(g_note, g_saveState == 1 ? "Saving now. You can close this and go on building." : g_editGen != g_savedGen ? "Everything you do is kept by itself. A save builds it into the game (two to three minutes, and you can go on): people, animals and ships come to life after it." : "Everything is saved."); break; }
     case mWeather: {
         strcpy_s(g_title2, "Time and weather"); const int mins = (int)(*kGameHour * 60 + 0.5f);
         SetRow(rTime, "Time", "%02d:%02d", mins / 60 % 24, mins % 60); SetRow(rClock, "Clock", g_holdHour >= 0 ? "Stands still" : "Runs");
@@ -414,6 +417,7 @@ static void MenuRows() {
             if (k == 6) { if (!g_qsteps.empty()) AddRow(rGoal, "Clear the quest", "", i); continue; }
             static const char* const nm[] = { "", "Add: go to a place", "Add: find the quest items", "Add: defeat the soldiers", "Add: wait 30 seconds" }; AddRow(rGoal, nm[k], "", i); }
         if (!g_shelf[cQuest].empty()) AddRow(rQuestItem, "Put down a quest item"); strcpy_s(g_note, "The steps are done in order, after a save and a restart."); break; }
+    case mCheck: CheckRows(); break;
     case mVersions:
         strcpy_s(g_title2, "Older versions");
         for (int i = 0; i < (int)g_ed.lib[kTabWeather].size(); ++i) if (g_ed.lib[kTabWeather][i].kind == "share") AddRow(rFire, "Make a copy to send to a friend", "", i);
@@ -461,7 +465,8 @@ static uint16_t UseRow(const Row& r, int d) {
     case rOwnWalk: if (!d) edit(0x0200, 0x0080); break;
     case rGather: if (!d) { edit(0x0200, 0x4000); AdjustDone(); g_flow.go(fBuild); } break;
     case rMakeSet: if (!d) { edit(0x0200, 0x8000); AdjustDone(); g_flow.go(fBuild); } break;
-    case rSave: case rSaveReload: if (!d) { if (g_saveState == 1) Toast(true, "Still saving the last time"); else { g_wantSave = r.id == rSave ? 1 : 2; g_flow.go(fBuild); Toast(false, r.id == rSave ? "Saving. You can go on building" : "Saving. The game restarts when it is done"); } } break;
+    case rCheckAt: if (!d) CheckGo(r.n); break;
+    case rSave: case rSaveReload: if (!d) { if (g_saveState == 1) Toast(true, "Still saving the last time"); else { CheckStart(true); g_wantSave = r.id == rSave ? 1 : 2; g_flow.go(fBuild); Toast(false, r.id == rSave ? "Saving. You can go on building" : g_app == 1 && SwapCan() ? "Saving. You go to the new version when it is done" : "Saving. The game restarts when it is done"); } } break;
     case rPlay: if (!d) { g_flow.go(fBuild); return 0x0020; } break;
     case rMaps: if (!d) OpenMaps(true); break;
     case rGroundDo: g_groundDo = (g_groundDo + s + kGroundDoN) % kGroundDoN; break;
@@ -580,7 +585,7 @@ static void FillPanel(const LibItem* li, bool shown) {
         else if (l->kind == "edge") sprintf_s(t, g_edgeClosed ? "Closed, %u corners" : "%u corners so far", (unsigned)g_edge.size());
         else if (l->kind == "road") strcpy_s(t, g_roadOk ? "Aim where it goes next" : "Aim where it starts");
         else if (l->kind == "goal") strcpy_s(t, "Aim where Edward has to go");
-        else if (IsLife(*l)) strcpy_s(t, "Comes to life after a save and restart");
+        else if (IsLife(*l)) strcpy_s(t, g_lifeOn && LivingKind(l->id) ? "Comes to life once you leave him be" : "Comes to life after a save");
         else if (l->kind != "set" && l->kind != "start" && g_cursor.ok && !shown) strcpy_s(t, g_lookFailed == l->id ? "Shown as a grey shape until you save and restart" : "Loading its real look");
         else if (g_settled && l->kind != "set" && l->kind != "start") strcpy_s(t, kSettled[g_settled]);
         else if (fabsf(g_ed.lift) > 0.05f) sprintf_s(t, "Turned %.0f\xC2\xB0, %.1f m %s", Deg(g_ed.yaw), fabsf(g_ed.lift), g_ed.lift > 0 ? "up" : "down"); else sprintf_s(t, "Turned %.0f\xC2\xB0", Deg(g_ed.yaw));
