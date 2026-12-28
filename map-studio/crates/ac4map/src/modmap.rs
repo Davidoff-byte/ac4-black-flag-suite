@@ -1530,6 +1530,10 @@ pub fn build(forge: &Path, edits: &MapEdits, name: &str, out_root: &Path, dict: 
         lap!("own: finish");
         out.extend(files);
         parts.push(part);
+        // Without the old island its shallow water has no place in the sea either.
+        if (edits.ground.flood.is_some() || o.land == newmap::Land::Sea) && newmap::clear_sea(&mut out)? {
+            log.push("the old island's shallow water and foam are out of the sea".into());
+        }
         // The rocks are gone, so even on unchanged ground the grass that stood on them has to come down.
         if o.land != newmap::Land::Island && !edits.ground.is_empty() {
             log.push("ground brushes left out: a sea map has no ground of its own to shape (use an island map)".into());

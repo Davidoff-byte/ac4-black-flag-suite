@@ -325,6 +325,82 @@ pub(crate) fn sail(files: &mut [OutEntry], height: &dyn Fn(f32, f32) -> Option<f
     f.stored = w.serialize();
     Ok(())
 }
+/// `FoamShallowTopologyTexture_Cozumel_Map`, a record beside the world: how the sea looks around the old island, 32 x 32
+/// points (BC1, no smaller sizes) over x and y -256..256, first row at the lowest y. Blue: turquoise shallow water; green:
+/// foam. On a flooded map the old island's turquoise band (x 78..217, y -198..132) and square fields of foam stayed in the
+/// open sea (in game 2026-12-28; the older top view `evidence/top_h.png` has the same outline). Beyond its box the game
+/// shows the border's value, which is 0: with 0 everywhere the sea is the same inside and out.
+const SEA_LOOK: u64 = 0x8_9C55_8C07;
+const SEA_LOOK_AT: usize = 158;
+const SEA_LOOK_LEN: usize = 32 / 4 * (32 / 4) * 8;
+
+/// Take the old island's shallows and foam out of the sea. Says whether anything changed.
+pub(crate) fn clear_sea(files: &mut [OutEntry]) -> Result<bool, String> {
+    let f = files.iter_mut().find(|f| f.file_id == FREE_WORLDS[0].1).ok_or("no world file")?;
+    let mut w = Datafile::parse(&f.stored)?;
+    let r = w.find_mut(SEA_LOOK).ok_or("no picture of the sea's shallows")?;
+    let changed = blank_sea(r)?;
+    f.stored = w.serialize();
+    Ok(changed)
+}
+
+fn blank_sea(r: &mut crate::datafile::Record) -> Result<bool, String> {
+    let u = |o: usize| r.body.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
+    if r.class != TEXTURE_MAP || r.body.len() != SEA_LOOK_AT + SEA_LOOK_LEN || [u(13), u(17), u(SEA_LOOK_AT - 4)] != [Some(32), Some(32), Some(SEA_LOOK_LEN)] {
+        return Err("the picture of the sea's shallows is not what I know".into());
+    }
+    let p = &mut r.body[SEA_LOOK_AT..];
+    let changed = p.iter().any(|b| *b != 0);
+    p.fill(0);
+    Ok(changed)
+}
+
+#[cfg(test)]
+mod sea_tests {
+    use super::*;
+
+    /// The colour of one point of a BC1 picture 32 wide: (green, blue), 0..63 and 0..31.
+    fn point(p: &[u8], x: usize, y: usize) -> (u16, u16) {
+        let b = &p[(y / 4 * 8 + x / 4) * 8..][..8];
+        let c = [u16::from_le_bytes([b[0], b[1]]), u16::from_le_bytes([b[2], b[3]])];
+        let k = u32::from_le_bytes(b[4..].try_into().unwrap()) >> (2 * (y % 4 * 4 + x % 4)) & 3;
+        let mix = |s: u32, m: u16| {
+            let [a, b] = c.map(|c| c >> s & m);
+            match (k, c[0] > c[1]) {
+                (0, _) => a,
+                (1, _) => b,
+                (2, true) => (2 * a + b) / 3,
+                (3, true) => (a + 2 * b) / 3,
+                (2, false) => (a + b) / 2,
+                _ => 0,
+            }
+        };
+        (mix(5, 63), mix(0, 31))
+    }
+
+    #[test]
+    fn the_old_islands_shallows_go() {
+        let f = crate::paths::game_dir().join(COZUMEL.forge);
+        let Ok(l) = query::load_entries(&f) else { return };
+        let mut w = open(&f, l.entries.iter().find(|e| e.file_id == COZUMEL.world).unwrap()).unwrap();
+        let r = w.find_mut(SEA_LOOK).unwrap();
+        let at = |r: &crate::datafile::Record, x: f32, y: f32| point(&r.body[SEA_LOOK_AT..], ((x + 256.0) / 512.0 * 31.0).round() as usize, ((y + 256.0) / 512.0 * 31.0).round() as usize);
+        // Seen in game: turquoise at the first two, foam and no turquoise at the third, neither at the picture's border.
+        assert!(at(r, 180.0, 60.0).1 == 31 && at(r, 200.0, -30.0).1 == 31);
+        assert_eq!((at(r, -150.0, -160.0), at(r, 256.0, 256.0)), ((63, 0), (0, 0)));
+        let old = r.clone();
+        assert_eq!(blank_sea(r), Ok(true));
+        assert_eq!((r.body.len(), &r.body[..SEA_LOOK_AT]), (old.body.len(), &old.body[..SEA_LOOK_AT]));
+        for y in 0..32 {
+            for x in 0..32 {
+                assert_eq!(point(&r.body[SEA_LOOK_AT..], x, y), (0, 0));
+            }
+        }
+        assert_eq!(blank_sea(r), Ok(false));
+        r.body.pop();
+        assert!(blank_sea(r).is_err());
+    }
+}
 const WEATHER_LAYER: u64 = 0xC_F8FD_5240;
 const CROWD_LAYER: u64 = 0x7_44B6_8AAB;
 const CROWD_SETTINGS: u32 = 0x3CAE_DBA5;
