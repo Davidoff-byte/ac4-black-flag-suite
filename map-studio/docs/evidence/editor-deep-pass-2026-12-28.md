@@ -67,7 +67,7 @@ within 5 steps of it. METHOD pointer walk, 0x700 bytes each; the walk stops at 6
 - First list (350 buildings, grouped as stamps.rs does) was wrong for many: neighbours' roofs taken in, upper floors missing, hollow churches. Seen on pictures.
 - Library now: `examples/parts.rs` + `tools/mkbuildings.py`: a base block, the floors on it, the roofs over it, and what touches it. 762 of the game's
   houses pass `whole()` (rays from above meet 90 %, from each side 80 %); at most five of one design are kept. 23 larger ones were picked by eye.
-  304 buildings, 2,226 parts, all catalog pieces. The rays do not prove a wall can be climbed.
+  292 buildings, 1,947 parts, all catalog pieces. The rays do not prove a wall can be climbed.
 - Build check (`examples/solidcheck.rs`): a town of 73 of them on an own map: 649 bodies, 0 still merged, 649 with a shape, 575 with holds;
   built in 66 s, 1.2 GB forge. Not loaded in the game.
 
@@ -78,12 +78,16 @@ within 5 steps of it. METHOD pointer walk, 0x700 bytes each; the walk stops at 6
 - Plain grey and dark walls, roofs and trims, also after a save and a fresh start. Cause in the files: a city keeps the materials many houses share
   in <Map>_Fakes (always loaded there) and its biggest place. `own_looks` brought them to every place of the own map but its biggest one, and a large
   piece lands there. After the fix a build of the same map names no Havana or Kingston material it does not hold (22 before); a town of 73
-  buildings from six islands neither. [V files] Not seen in the game yet.
+  buildings from six islands neither. [V files] In the game after a save and a fresh start: Havana and Kingston houses with their walls, columns,
+  bricks and roofs. [V live]
 - The same for pieces that are not saved: `examples/livelooks.rs` counts 11,237 names of looks in the catalog's blocks that only the _Fakes file
   holds, 2,141 in the biggest place. The plug-in now loads those two of an island before its first block (`LiveBase`, cellids.txt has the _Fakes rows).
-  Not seen in the game yet.
+  A Nassau house just put down has its real looks. A Havana one (tall house 1) still had dark columns and roof and
+  plain window panels until it was saved, although both files had loaded. [V live, FAIL]
+- Edward climbed a Nassau house just put down (z 2.8 to 13.4) and a saved Kingston house (1.8 to 10.8), each over the roof and down the other side. [V live]
 - After Caribbean, Big island, home, Pirate Cove, Big island, home, Big island the solid ground was flat at z 2.00 under drawn ground at 2.47; right
   after a fresh start. The solid has the base island's own id on every own map (74B8EBBF8), and `TerrObj` took a reference on it for the whole
   session. Now it only looks (`PeekObj`). Whether that is the whole cause: to be repeated in the game.
 - Unsaved pieces were gone after Edward died until the editor was opened. `BootLive` now also runs on an own map that was edited in this session.
-  Not seen in the game yet.
+  In the game that came too early: the copies went in 3 s after the world named its new arrival point, Edward was back on his feet 6 to 13 s later and
+  the copies were not there. `LiveLost` now looks for them among the world's objects and makes missing ones again. Not seen in the game yet.

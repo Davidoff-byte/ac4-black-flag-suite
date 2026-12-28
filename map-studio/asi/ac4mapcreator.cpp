@@ -2252,6 +2252,25 @@ static bool SafePoseAdd(void* w, void* e, const LibItem& li, float yaw, const fl
 static bool AskEngineLoad(LoadJob* j) { __try { ((void(__thiscall*)(void*, void*, void*))0x0074EEE0)(j->rec, j->arr, (void*)0x027F3F90); return true; } __except (ExAt(GetExceptionInformation())) { return false; } }
 static bool SafeSetAdd(void* w, void* e, const float* p) { __try { SetPos(e, p); AddTo(w, e); return true; } __except (ExAt(GetExceptionInformation())) { return false; } }
 #include "life_game.inl"
+// Live copies the world no longer holds. When Edward dies the game builds the world again a few seconds after it already
+// names the new arrival point (in game 2026-12-29: boot at 58:48, Edward back on his feet between 58:54 and 59:01, the copies
+// of 58:48 gone), so copies put in before that are lost. Three looks in a row, a second apart and with Edward there, that do
+// not find a copy among the world's objects: it is made again, at most three times.
+static void* PlayerOf(void* w);
+static std::unordered_map<unsigned, int> g_liveTries;   // by serial
+static void LiveLost(void* w) {
+    static DWORD last; static int gone; static void* of; static void* seenPl; const DWORD now = GetTickCount(); if (now - last < 1000) return; last = now;
+    void* pl = PlayerOf(w); if (pl != seenPl) { Log("live: Edward is %p in world %p (was %p)", pl, w, seenPl); seenPl = pl; gone = 0; }
+    if (!pl || w != of) { of = w; gone = 0; return; }
+    bool any = false; for (int k = 0; k < g_ed.nPlaced && !any; ++k) any = g_ed.placed[k].ent != nullptr; if (!any) { gone = 0; return; }
+    std::unordered_set<uint32_t> in; const uint32_t arr = Rd<uint32_t>((uintptr_t)w + 0x80), cnt = Rd<uint32_t>((uintptr_t)w + 0x84);
+    for (uint32_t i = 0; arr && i < cnt && i < 200000; ++i) { const uint32_t rec = Rd<uint32_t>(arr + 4 * i); if (rec && Rd<int32_t>(rec + 8) < 0) in.insert(Rd<uint32_t>(rec)); }
+    std::vector<int> lost; for (int k = 0; k < g_ed.nPlaced; ++k) { const PlacedRec& r = g_ed.placed[k]; if (r.ent && !in.count((uint32_t)(uintptr_t)r.ent) && g_liveTries[r.serial] < 3) lost.push_back(k); }
+    if (lost.empty()) { gone = 0; return; }
+    if (++gone < 3) return; gone = 0;
+    for (int k : lost) { PlacedRec& r = g_ed.placed[k]; ++g_liveTries[r.serial]; r.ent = nullptr; }
+    Log("live: %u pieces were gone from the world, they come in again", (unsigned)lost.size());
+}
 static void LoadTick() {
     if (!TryAcquireSRWLockExclusive(&g_loadL)) return;
     for (auto& nm : g_forgeOpen) {
@@ -2283,6 +2302,7 @@ static void LoadTick() {
     }
     if ((g_ed.libBuilt || g_booted) && !g_cellIds.empty() && GetTickCount() - g_liveLast > 250) { g_liveLast = GetTickCount();
         void* w = ((void*(__cdecl*)())0x54D4D0)(); int asked = 0; if (w != g_sessW || !w || WorldId(w) != g_sessId) w = nullptr;   // only in the world they belong to
+        if (w) LiveLost(w);
         for (int k = 0; k < g_ed.nPlaced && w; ++k) {
             PlacedRec& r = g_ed.placed[k]; if (r.ent || (r.baked && !g_liveOnly.count(r.id)) || !r.id || g_liveFailed.count(r.id)) continue;
             int st = LiveCell(r.id, false); if (st == 0) continue;
