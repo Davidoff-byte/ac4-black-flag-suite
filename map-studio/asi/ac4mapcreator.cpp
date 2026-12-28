@@ -863,7 +863,7 @@ static void KeepBackup() {
     if (!old.empty()) { sprintf_s(f, "%s\\%s", d, old[0].c_str()); if (ReadAll(f) == pack) return; }   // nothing new since the last one
     SYSTEMTIME t; GetLocalTime(&t); sprintf_s(f, "%s\\%04d-%02d-%02d %02d.%02d.%02d.ac4map", d, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
     if (!WriteAll(f, pack)) return; Log("backup: %s", f);
-    for (size_t i = kBackups - 1; i < old.size(); ++i) { sprintf_s(f, "%s\\%s", d, old[i].c_str()); DeleteFileA(f); }
+    for (size_t i = kBackups - 1; i < old.size(); ++i) { sprintf_s(f, "%s\\%s", d, old[i].c_str()); DeleteFileA(f); strcpy_s(f + strlen(f) - 7, 8, ".json"); DeleteFileA(f); }
 }
 // The forge and cell names in own.txt go into a command line and a file path, and a map file can come from anyone.
 static bool PlainName(const std::string& n, const char* also) { return !n.empty() && n.size() < 100 && std::all_of(n.begin(), n.end(), [&](char c) { return isalnum((unsigned char)c) || strchr(also, c); }) && n.find("..") == std::string::npos; }
@@ -1668,6 +1668,7 @@ static DWORD WINAPI SaveThread(LPVOID) {
     fprintf(out, nq ? ",\"goals\":[{\"id\":1,\"reward\":%d}]}\n" : "}\n", collects ? 0 : 500);
     { const bool bad = ferror(out) != 0; if (fclose(out) || bad) { Log("save: edits.json was not written whole"); strcpy_s(g_saveWhy, "could not write MapCreator\\edits.json - is the disk full?"); g_saveState = 3; return 0; } }
     Log("save: %d moves, %d hidden", nm, nh);
+    if (ownj[0]) { const auto b = Backups(); if (!b.empty()) { char f[MAX_PATH]; sprintf_s(f, "%s%s\\%s", g_work, BackupDir(), b[0].c_str()); strcpy_s(f + strlen(f) - 7, 8, ".json"); CopyFileA(js, f, FALSE); } }   // so My maps can build that version again (maps.h openVersion)
     char game[MAX_PATH]; strcpy_s(game, g_work); game[strlen(game) - strlen("MapCreator\\")] = 0;
     char cmd[2048]; sprintf_s(cmd, "\"%sac4map.exe\" build-mod \"%s%s\" \"%s\" %s \"%sbuild\\new\"", g_work, game, forge, js, g_mod, g_proj);
     char logf[MAX_PATH]; sprintf_s(logf, "%sbuild.log", g_proj);
@@ -3431,6 +3432,7 @@ static void LoadResume() {
     int app = -1; float c[5]; if (fscanf_s(in, "%d %f %f %f %f %f", &app, &c[0], &c[1], &c[2], &c[3], &c[4]) == 6 && (app == 0 || app == 1 || app == 3 || app == 4)) { g_resumeApp = app; memcpy(g_resumeCam, c, sizeof c); }
     fclose(in); DeleteFileA(f); Log("reload: resume %d at %.1f %.1f %.1f", g_resumeApp, g_resumeCam[0], g_resumeCam[1], g_resumeCam[2]);
 }
+static bool g_onTheWay;   // Edward was sent to the own map and has not stood there yet
 #include "maps_game.inl"
 static void ResumeTick(DWORD now) {
     if (g_reloadAfter && g_saveState == 2 && g_plSaving < 0) { g_reloadAfter = false; ReloadNow(); return; }
@@ -3482,10 +3484,12 @@ static void AppTick() {
         void* e = FindOwnMapEntry();
         if (!e) { Notice("The game has no way to your map: is it installed?"); Log("menu: no fast-travel point to the own map (is MapCreatorMap installed?)"); return; }
         if (g_cam.on) InterlockedExchange(&g_cam.on, 0);
-        KeepHome(w);
+        KeepHome(w); g_maps.leaving(g_loaded); g_onTheWay = true;
         if (SafeTravel(e, w)) { g_openOnArrive = app == 1; g_arriveOwn = true; g_arriveSince = 0; g_arriveFrom = w; Log("menu: Edward travels to %s", g_loaded.c_str()); }
-        else { Notice("The way to your map did not work"); Log("menu: travel exception %08X at %08X", g_exCode, g_exAt); }
+        else { g_maps.arrived(g_loaded); g_onTheWay = false; Notice("The way to your map did not work"); Log("menu: travel exception %08X at %08X", g_exCode, g_exAt); }
     }
+    {   static DWORD at, stood; if (g_onTheWay && now - at > 1000) { at = now; void* w = ((void*(__cdecl*)())0x54D4D0)();   // Edward has stood on the own map for 5 s: it opens
+        if (!w || !WorldId(w) || !OwnWorld(w) || !((void*(__thiscall*)(void*))0x70E810)(w)) stood = 0; else if (!stood) stood = now ? now : 1; else if (now - stood > 5000) { stood = 0; g_onTheWay = false; g_maps.arrived(g_loaded); Log("maps: arrived on %s", g_loaded.c_str()); } } }
     if (g_openOnArrive && now - g_wantAt > 5000) {
         void* w = ((void*(__cdecl*)())0x54D4D0)();
         const bool there = w && WorldId(w) && OwnWorld(w) == g_arriveOwn && (g_arriveOwn || w != g_arriveFrom) && ((void*(__thiscall*)(void*))0x70E810)(w);

@@ -2,8 +2,8 @@
 // pause menu in any world, or from the editor's menu. Included after ReloadNow, before AppTick; runs instead of the editor's frame.
 //   A on a map: Edward goes there to play. X: the same, with the editor open. Y: rename, copy, share, delete.
 // The Caribbean and the loaded own map are a fast travel apart. Another own map needs the game to start again (maps.h).
-enum MapsPage { mpList, mpNew, mpMore, mpBin, mpPages };
-enum MapsRow { mrMain, mrMap, mrNew, mrBin, mrKind, mrPlay, mrEdit, mrRename, mrCopy, mrSend, mrDelete, mrBack };
+enum MapsPage { mpList, mpNew, mpMore, mpBin, mpOld, mpPages };
+enum MapsRow { mrMain, mrMap, mrNew, mrBin, mrKind, mrPlay, mrEdit, mrRename, mrCopy, mrSend, mrDelete, mrBack, mrOlder, mrVersion };
 struct MapsRowRec { int what; std::string id; int n; RowView v; };
 static Flow g_mapsFlow; static int g_mpPage, g_mpAt[mpPages]; static std::string g_mpId, g_mpText; static bool g_mpTyping;
 static std::vector<MapCard> g_mpCards, g_mpGone; static std::vector<MapsRowRec> g_mpRows; static std::vector<MapDot> g_mpDots; static std::string g_mpDotsOf;
@@ -39,13 +39,14 @@ static const MapCard* CardOf(const std::string& id) { for (auto& c : g_mpCards) 
 static std::string MapState(const MapCard& c) {
     if (g_makeState == 1 && g_makeId == c.id) return "Being built, about a minute. You can play on";
     if (!c.built) return g_makeState == 3 && g_makeId == c.id ? "Could not be built. Press A to try again" : "Not built yet. Press A to build it";
+    if (c.stuck && !g_onTheWay && !(c.loaded && HereOwn())) return "Did not open last time. Y: older versions";
     const std::string s = !c.loaded ? "Ready. The game restarts to open it" : HereOwn() ? "You are here" : "Ready. You go straight there";
     return c.pending ? s + ". Your last save comes in with a restart" : s;
 }
 static MapsRowRec& MapsAdd(int what, const std::string& id, const std::string& label, const std::string& sub = "", int n = 0) {
     MapsRowRec r{ what, id, n, {} }; strncpy_s(r.v.label, label.c_str(), _TRUNCATE); strncpy_s(r.v.value, sub.c_str(), _TRUNCATE); g_mpRows.push_back(r); return g_mpRows.back();
 }
-static void MapsRead() { FlushFiles(true); g_mpCards = g_maps.list(); g_mpGone = g_maps.deleted(); g_mpDotsOf = "?"; }
+static void MapsRead() { FlushFiles(true); if (HereOwn()) g_maps.arrived(g_loaded); g_mpCards = g_maps.list(); g_mpGone = g_maps.deleted(); g_mpDotsOf = "?"; }
 static void MapsRows() {
     g_mpRows.clear(); const bool own = HereOwn();
     switch (g_mpPage) {
@@ -57,7 +58,9 @@ static void MapsRows() {
     case mpNew: { int n = 0; for (auto& k : kMapKinds) MapsAdd(mrKind, "", k.name, "", n++); break; }
     case mpMore: { const MapCard* c = CardOf(g_mpId); if (!c) break;
         MapsAdd(mrPlay, c->id, "Play it"); MapsAdd(mrEdit, c->id, "Open it in the editor"); MapsAdd(mrRename, c->id, "Rename", g_mpTyping ? g_mpText + "_" : c->title);
-        MapsAdd(mrCopy, c->id, "Make a copy"); MapsAdd(mrSend, c->id, "Make a file to send to a friend"); MapsAdd(mrDelete, c->id, "Delete"); break; }
+        MapsAdd(mrCopy, c->id, "Make a copy"); MapsAdd(mrSend, c->id, "Make a file to send to a friend"); if (const size_t n = g_maps.versions(c->id).size()) { char t[48]; sprintf_s(t, "%u kept", (unsigned)n); MapsAdd(mrOlder, c->id, "Older versions", t).v.more = true; }
+        MapsAdd(mrDelete, c->id, "Delete"); break; }
+    case mpOld: for (auto& w : g_maps.versions(g_mpId)) MapsAdd(mrVersion, w, w, "Press A to open it as a map of its own"); break;
     case mpBin: for (auto& c : g_mpGone) MapsAdd(mrBack, c.id, c.title, "Press A to bring it back"); break;
     }
     int& at = g_mpAt[g_mpPage]; if (at >= (int)g_mpRows.size()) at = g_mpRows.empty() ? 0 : (int)g_mpRows.size() - 1;
@@ -113,6 +116,8 @@ static void MapsUse(const MapsRowRec& r) {
     case mrRename: { const MapCard* c = CardOf(r.id); g_mpTyping = true; g_mpId = r.id; g_mpText = c ? c->title : ""; if (g_typeCsOk) { EnterCriticalSection(&g_typeCs); g_typed[0] = 0; LeaveCriticalSection(&g_typeCs); } break; }
     case mrCopy: { FlushFiles(true); const std::string id = g_maps.copy(r.id); if (id.empty()) { Toast(true, "It could not be copied (is the disk full?)"); break; } MapsRead(); MapsSelect(id); Toast(false, "Copied"); break; }
     case mrSend: { const MapCard* c = CardOf(r.id); char d[MAX_PATH]; sprintf_s(d, "%smaps\\%s\\", g_work, r.id.c_str()); std::string out; if (c && ShareExport(out, d, c->title)) Toast(false, "Saved in the game's folder: MapCreator\\%s", out.c_str()); else Toast(true, "The file could not be written"); break; }
+    case mrOlder: MapsPage_(mpOld); break;
+    case mrVersion: { const std::string id = g_maps.openVersion(g_mpId, r.id); if (id.empty()) { Toast(true, "That version could not be opened"); break; } MapsRead(); MapsSelect(id); GoToMap(id, true); break; }
     case mrDelete: DeleteMap(r.id); break;
     case mrBack: if (g_maps.restore(r.id)) { if (r.id == g_loaded) g_projGone = false; MapsRead(); MapsSelect(r.id); Toast(false, "It is back"); } else Toast(true, "It could not be brought back"); break;
     }
@@ -129,7 +134,7 @@ static void MapsPanel() {
     const int at = g_mpRows.empty() ? 0 : (std::min)(g_mpAt[g_mpPage], (int)g_mpRows.size() - 1), first = (std::max)(0, at - kRows + 1);   // a long list moves along with the marked row
     v.nRows = 0; for (size_t i = first; i < g_mpRows.size() && v.nRows < kRows; i++) v.rows[v.nRows++] = g_mpRows[i].v; v.rowAt = at - first;
     const MapsRowRec* r = v.nRows ? &g_mpRows[at] : nullptr; const MapCard* c = g_mpPage == mpMore ? CardOf(g_mpId) : r && r->what == mrMap ? CardOf(r->id) : nullptr;
-    strncpy_s(v.title, g_mpPage == mpNew ? "New map" : g_mpPage == mpBin ? "Deleted maps" : g_mpPage == mpMore && c ? c->title.c_str() : "My maps", _TRUNCATE);
+    strncpy_s(v.title, g_mpPage == mpNew ? "New map" : g_mpPage == mpBin ? "Deleted maps" : g_mpPage == mpOld ? "Older versions" : g_mpPage == mpMore && c ? c->title.c_str() : "My maps", _TRUNCATE);
     // the picture: a map from above, or what a new one looks like
     const std::string want = c ? c->id : r && r->what == mrKind ? std::string("kind ") + kMapKinds[r->n].key : r && r->what == mrMain ? "main" : "";
     if (want != g_mpDotsOf) { g_mpDotsOf = want; g_mpDots = c ? g_maps.dots(c->id, 1000) : r && r->what == mrKind ? MapStore::dotsOf(kMapKinds[r->n].ground) : std::vector<MapDot>(); }
@@ -139,7 +144,7 @@ static void MapsPanel() {
     if (r && r->what == mrKind) strcpy_s(v.note, kMapKinds[r->n].about); else if (want == "main") strcpy_s(v.note, "The whole game as you know it. Your story, your ship and everything you own stay the same."); else if (c) sprintf_s(v.note, "%d pieces, %d touches of ground%s", c->pieces, c->touches, c->changed ? ". It has changes that are not saved into the map yet: open it in the editor, then Menu, Save" : ""); else if (g_mpPage == mpBin && !v.nRows) strcpy_s(v.note, "Nothing here");
     auto H = [&](const char* g, const char* what) { if (v.nHints < kHints) { strcpy_s(v.hints[v.nHints].g, g); strcpy_s(v.hints[v.nHints].t, what); ++v.nHints; } };
     if (g_mpTyping) { H("A", "Done"); strcpy_s(v.note, "Type the name on the keyboard"); }
-    else { const bool m = r && r->what == mrMap, main = r && r->what == mrMain; if (r) H("A", main || (m && c && c->built) ? "Go there" : m ? "Build it" : g_mpPage == mpNew ? "Make it" : g_mpPage == mpBin ? "Bring it back" : "Choose"); if (m || main) H("X", "Go there and edit"); if (m) H("Y", "Rename, copy, delete"); H("B", g_mpPage == mpList ? "Close" : "Back"); }
+    else { const bool m = r && r->what == mrMap, main = r && r->what == mrMain; if (r) H("A", main || (m && c && c->built) ? "Go there" : m ? "Build it" : g_mpPage == mpNew ? "Make it" : g_mpPage == mpBin ? "Bring it back" : g_mpPage == mpOld ? "Open it" : "Choose"); if (m || main) H("X", "Go there and edit"); if (m) H("Y", "Rename, copy, delete"); H("B", g_mpPage == mpList ? "Close" : "Back"); }
     LeaveCriticalSection(&g_viewCs);
 }
 static void MapsFrame(const Pad* p, float dt) {

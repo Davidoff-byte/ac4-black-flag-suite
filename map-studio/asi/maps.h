@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -27,7 +28,7 @@ struct MapKind { const char* key; const char* name; const char* about; const cha
 // own: own.txt (forge, top cell, "own" object, more of "ground"); ground: ground.txt, one touch a line (SaveGround)
 #include "map_kinds.h"
 
-struct MapCard { std::string id, title; int pieces = 0, touches = 0; bool loaded = false, built = false, changed = false, pending = false; };   // changed: edits the built files lack; pending: a save the next start puts in
+struct MapCard { std::string id, title; int pieces = 0, touches = 0; bool loaded = false, built = false, changed = false, pending = false, stuck = false; };   // changed: edits the built files lack; pending: a save the next start puts in; stuck: Edward was sent there and never arrived
 struct MapDot { float x, y, r; bool land; std::string op; };   // r > 0: a touch of the ground, else a piece
 
 class MapStore {
@@ -50,7 +51,7 @@ public:
             const std::string id = it->path().filename().string(); if (!exists(id)) continue;
             MapCard c; c.id = id; c.title = line(dir(id) / "title.txt"); if (c.title.empty()) c.title = "Map without a name";
             c.pieces = lines(dir(id) / "placed.txt"); c.touches = lines(dir(id) / "ground.txt"); c.loaded = id == in; c.built = built(id);
-            c.pending = c.loaded && is(fresh(id) / kForge); c.changed = is(dir(id) / "changed") || is(dir(id) / "removed.txt") || c.pieces != number(dir(id) / "placed_saved.txt", 0) || c.touches != number(dir(id) / "ground_saved.txt", 0);
+            c.stuck = is(dir(id) / "arriving"); c.pending = c.loaded && is(fresh(id) / kForge); c.changed = is(dir(id) / "changed") || is(dir(id) / "removed.txt") || c.pieces != number(dir(id) / "placed_saved.txt", 0) || c.touches != number(dir(id) / "ground_saved.txt", 0);
             v.push_back(c);
         }
         std::sort(v.begin(), v.end(), [](const MapCard& a, const MapCard& b) { return a.loaded != b.loaded ? a.loaded : order(a.id) < order(b.id); });
@@ -68,11 +69,39 @@ public:
     std::string copy(const std::string& from) {
         if (!exists(from)) return ""; const std::string id = freeId(); std::error_code e; std::filesystem::create_directories(dir(id), e); if (e) return "";
         for (std::filesystem::directory_iterator it(dir(from), e), end; !e && it != end; it.increment(e)) {
-            const std::string f = it->path().filename().string(); if (!it->is_regular_file() || f == "own.txt" || f == "title.txt" || f == "build.log" || f.find(".new") != std::string::npos) continue;
+            const std::string f = it->path().filename().string(); if (!it->is_regular_file() || f == "own.txt" || f == "title.txt" || f == "arriving" || f == "build.log" || f.find(".new") != std::string::npos) continue;
             std::error_code c; std::filesystem::copy_file(it->path(), dir(id) / f, c); if (c) { std::filesystem::remove_all(dir(id), c); return ""; }
         }
         if (e || !put(dir(id) / "title.txt", freeTitle(line(dir(from) / "title.txt"))) || !put(dir(id) / "own.txt", all(dir(from) / "own.txt"))) { std::filesystem::remove_all(dir(id), e); return ""; }
         link(loaded() == from ? mod : is(fresh(from) / kForge) ? fresh(from) : dir(from) / "ready", dir(id) / "ready"); log("maps: " + id + " is a copy of " + from); return id;
+    }
+    // Sent to a map (a mark in its folder) and arrived (the mark goes). Still there at the next start: the map did not open.
+    void leaving(const std::string& id) const { if (exists(id)) put(dir(id) / "arriving", "1\n"); }
+    void arrived(const std::string& id) const { std::error_code e; if (good(id)) std::filesystem::remove(dir(id) / "arriving", e); }
+    // Older versions: every save keeps backup\<id>\<date time>.ac4map (the map's own files in one) and the .json it was built from.
+    std::vector<std::string> versions(const std::string& id) const {   // newest first
+        std::vector<std::string> v; std::error_code e; if (!good(id)) return v;
+        for (std::filesystem::directory_iterator it(root / "backup" / id, e), end; !e && it != end; it.increment(e)) if (it->path().extension() == ".ac4map" && is(std::filesystem::path(it->path()).replace_extension(".json"))) v.push_back(it->path().stem().string());
+        std::sort(v.rbegin(), v.rend()); return v;
+    }
+    // One of them as a map of its own, to be built: the map it came from is left as it is.
+    std::string openVersion(const std::string& from, const std::string& when) {
+        const auto v = versions(from); if (std::find(v.begin(), v.end(), when) == v.end()) return "";
+        const std::string p = all(root / "backup" / from / (when + ".ac4map")), js = all(root / "backup" / from / (when + ".json")); if (p.compare(0, 9, "AC4MAP 1\n") || js.size() < 2) return "";
+        static const char* const known[] = { "own.txt", "placed.txt", "ground.txt", "settings.txt", "title.txt", "quest.txt", "start.txt", "edge.txt", "changes.txt" };
+        std::vector<std::pair<std::string, std::string>> parts; std::string own, title;
+        for (size_t at = 9; at < p.size();) {
+            const size_t nl = p.find('\n', at); char fn[64] = {}; unsigned len = 0;
+            if (nl == std::string::npos || sscanf(p.substr(at, nl - at).c_str(), "@@ %63s %u", fn, &len) != 2 || len > p.size() - nl - 1 || std::none_of(std::begin(known), std::end(known), [&](const char* k) { return !strcmp(k, fn); })) return "";
+            const std::string b = p.substr(nl + 1, len); at = nl + 1 + len + 1; if (!strcmp(fn, "own.txt")) own = b; else if (!strcmp(fn, "title.txt")) title = b.substr(0, b.find_first_of("\r\n")); else parts.push_back({ fn, b });
+        }
+        if (own.empty()) return "";
+        const std::string id = freeId(); std::error_code e; std::filesystem::create_directories(dir(id), e); bool good_ = !e;
+        for (auto& q : parts) good_ = good_ && put(dir(id) / q.first, q.second);
+        good_ = good_ && put(dir(id) / "edits.json", js) && put(dir(id) / "placed_saved.txt", std::to_string(lines(dir(id) / "placed.txt")) + "\n") && put(dir(id) / "ground_saved.txt", std::to_string(lines(dir(id) / "ground.txt")) + "\n") &&
+            put(dir(id) / "title.txt", freeTitle(title)) && put(dir(id) / "own.txt", own);
+        if (!good_) { std::filesystem::remove_all(dir(id), e); return ""; }
+        log("maps: " + id + " is " + from + " as it was " + when); return id;
     }
     bool rename(const std::string& id, const std::string& title) { return exists(id) && !title.empty() && put(dir(id) / "title.txt", title); }
     bool remove(const std::string& id) {
