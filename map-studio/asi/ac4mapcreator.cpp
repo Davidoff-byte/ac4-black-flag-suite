@@ -2216,6 +2216,21 @@ static int AskCell(const std::string& forge, uint64_t cell) {
 // (<Map>_Fakes) and in its biggest place, both always loaded there. Without them a house shown before a save has dark and
 // plain grey parts (in game 2026-12-29; examples/livelooks.rs: 11,237 names in the stand-ins, 2,141 in the biggest places, over
 // the blocks of the catalog). 2: there, or there is nothing to wait for; 1: on the way; 5: not asked yet.
+// Loading a block keeps only what something refers to, and what a later block needs of these two files nobody refers to yet:
+// a Havana house still had dark trims (in game 2026-12-29). So each look the catalog's blocks name there gets a reference first
+// (looks.txt "<map>\t<id>", examples/looks.rs; 224 to 305 per city, 60 to 73 MB with their pictures).
+static std::unordered_map<std::string, std::vector<uint64_t>> g_looksOf;
+static void HoldLooks(const std::string& forge) {
+    static bool read; if (!read) { read = true; char f[MAX_PATH]; sprintf_s(f, "%slooks.txt", g_work); FILE* in = nullptr;
+        if (!fopen_s(&in, f, "r") && in) { char a[64], h[24]; while (fscanf_s(in, "%63s %23s", a, (unsigned)sizeof a, h, (unsigned)sizeof h) == 2) g_looksOf[a].push_back(_strtoui64(h, nullptr, 16)); fclose(in); }
+        else Log("live: looks.txt missing - just placed houses can have plain parts"); }
+    for (uint64_t id : g_looksOf[forge]) ObjById(id);
+}
+static void SayLooks(const std::string& forge) {
+    static std::unordered_set<std::string> said; if (!said.insert(forge).second) return;
+    int n = 0; uint64_t miss = 0; for (uint64_t id : g_looksOf[forge]) if (ObjById(id)) ++n; else miss = id;
+    Log("live: %d of the %u looks %s's houses share are here (one that is not: %llX)", n, (unsigned)g_looksOf[forge].size(), forge.c_str(), (unsigned long long)miss);
+}
 static int LiveBase(const std::string& forge, bool ask) {
     static std::unordered_map<std::string, std::vector<uint64_t>> known;
     auto it = known.find(forge);
@@ -2231,9 +2246,10 @@ static int LiveBase(const std::string& forge, bool ask) {
     int all = 2;
     for (uint64_t id : it->second) {
         auto s = g_cellState.find(id); int st = s == g_cellState.end() ? 0 : s->second;
-        if (!st) { if (!ask) return 5; st = AskCell(forge, id); }
+        if (!st) { if (!ask) return 5; if (id == it->second[0]) HoldLooks(forge); st = AskCell(forge, id); }
         if (st == 1) all = 1;
     }
+    if (all == 2 && !it->second.empty()) SayLooks(forge);
     return all;
 }
 // A catalog piece from any island: 0 not one (no cell known), 1 its block is loading, 2 ready, 3 it did not load, 5 not asked.
