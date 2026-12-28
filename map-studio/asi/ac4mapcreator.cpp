@@ -1227,7 +1227,11 @@ static void GroundTick() {
     bool still = fixed && g_gHeld; for (int k = 0; k < 6 && still; ++k) still = fabsf(now[k] - eye[k]) < (k < 3 ? 0.03f : 0.0005f);
     if (still) { gp[0] = spot[0]; gp[1] = spot[1]; gp[2] = SmoothZ(gp[0], gp[1]); if (isnan(gp[2]) || gp[2] < 0) gp[2] = 0; g_ringOk = true; }
     else { g_ringOk = GroundPoint(gp); memcpy(eye, now, sizeof eye); spot[0] = gp[0]; spot[1] = gp[1]; fixed = g_ringOk; }
-    if (g_ringOk) memcpy(g_ringC, gp, 12);
+    if (g_ringOk) {   // the ring is drawn from heights found here (rays are cast on this thread only), a few new ones a frame
+        memcpy(g_ringC, gp, 12); int left = 48;
+        for (int k = 0; k < kRing && left > 0; ++k) { const float a = 6.2832f * k / (kRing - 1); const int x = (int)floorf((gp[0] + g_brushR * cosf(a)) / 2), y = (int)floorf((gp[1] + g_brushR * sinf(a)) / 2);
+            for (int c = 0; c < 4 && left > 0; ++c) { const std::pair<int, int> at{ x + (c & 1), y + (c >> 1) }; if (!g_gz.count(at) && !g_gbase.count(at)) { BaseZ(at.first, at.second); --left; } } }
+    }
     static float last[2]; static int frames;
     const bool pressed = InterlockedExchange(&g_gPressed, 0) != 0;
     if (!g_ringOk || !(g_gHeld || pressed)) return;
@@ -2921,10 +2925,12 @@ static void EditorFrame(const Pad* p) {
         const bool gb = li && (li->kind == "ground" || li->kind == "surface");
         if (li && ((li->kind == "brush" && g_cursor.ok) || (gb && g_ringOk))) {
             const float* rc = gb ? g_ringC : g_cursor.p;
+            float hz[kRing]; for (int k = 0; k < kRing; ++k) { const float a = 6.2832f * k / (kRing - 1), h = gb ? SmoothZ(rc[0] + g_brushR * cosf(a), rc[1] + g_brushR * sinf(a)) : rc[2]; hz[k] = isnan(h) ? (k ? hz[k - 1] : rc[2]) : !gb ? h : (std::max)(h, 0.0f); }   // over the sea it lies on the water
+            for (int pass = 0; pass < 3 && gb; ++pass) { float o[kRing]; memcpy(o, hz, sizeof o); for (int k = 0; k < kRing - 1; ++k) hz[k] = (o[(k + kRing - 2) % (kRing - 1)] + 2 * o[k] + o[(k + 1) % (kRing - 1)]) / 4; hz[kRing - 1] = hz[0]; }   // no spikes on a steep side
             for (int k = 0; k < kRing; ++k) {
                 const float a = 6.2832f * k / (kRing - 1);
-                const float wx = rc[0] + g_brushR * cosf(a), wy = rc[1] + g_brushR * sinf(a), wz0 = gb ? SmoothZ(wx, wy) : NAN;
-                const float wp[3] = { wx, wy, (isnan(wz0) ? rc[2] : wz0) + 0.2f };
+                const float wx = rc[0] + g_brushR * cosf(a), wy = rc[1] + g_brushR * sinf(a);
+                const float wp[3] = { wx, wy, hz[k] + 0.2f };
                 const float d[3] = { wp[0] - g_cam.pos[0], wp[1] - g_cam.pos[1], wp[2] - g_cam.pos[2] };
                 const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2]; if (z < 0.5f) { g_view.nRing = 0; break; }
                 g_view.ring[g_view.nRing][0] = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t_); g_view.ring[g_view.nRing][1] = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t_); ++g_view.nRing;

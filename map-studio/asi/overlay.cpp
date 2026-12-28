@@ -734,7 +734,8 @@ static bool LpLoadKind(int kind) {
     ReleaseSRWLockExclusive(&g_lpKL); OverlayLog("live paint: %s from our own copies", g_lookNames[kind].c_str()); return true;
 }
 // A square shows four materials. The first four painted on it keep their place and a fifth is turned down (it used to turn
-// the least used one into itself, seen 2026-12-28: half a cliff became sand); one painted over almost wholly makes room.
+// the least used one into itself, seen 2026-12-28: half a cliff became sand); one painted over all but wholly (under
+// 64 pixels = 4 m2 left; a fresh 8 m hill is some 650) makes room.
 // paint.rs builds the map by the same rule, so what is seen here is what a save gives.
 static bool LpApply(LpSquare& q, int sx, int sy, const LpDab& d) {
     int layer = -1;
@@ -748,7 +749,7 @@ static bool LpApply(LpSquare& q, int sx, int sy, const LpDab& d) {
         double tot[4] = {}; for (size_t i = 0; i < q.w.size(); i += 4) for (int k = 0; k < 4; ++k) tot[k] += q.w[i + k];
         double all = 0; for (double t : tot) all += t;
         for (int k = 0; k < 4; ++k) if (!q.painted[k] && (layer < 0 || tot[k] < tot[layer])) layer = k;   // the least used one nobody painted
-        if (layer < 0) { layer = 0; for (int k = 1; k < 4; ++k) if (tot[k] < tot[layer]) layer = k; if (tot[layer] >= all * 0.01) { if (g_lpCountGave) ++g_lpGaveWay; return false; } }
+        if (layer < 0) { layer = 0; for (int k = 1; k < 4; ++k) if (tot[k] < tot[layer]) layer = k; if (tot[layer] >= 64 * 255.0) { if (g_lpCountGave) ++g_lpGaveWay; return false; } }
         int keep = layer == 0 ? 1 : 0; for (int k = 0; k < 4; ++k) if (k != layer && tot[k] > tot[keep]) keep = k;
         for (size_t i = 0; i < q.w.size(); i += 4) { q.w[i + layer] = 0;   // where only the old material was, the square's main one (not the new one)
             if (q.w[i] + q.w[i + 1] + q.w[i + 2] + q.w[i + 3] < 1) q.w[i + keep] = 255; }

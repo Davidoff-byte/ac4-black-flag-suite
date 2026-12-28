@@ -433,7 +433,7 @@ pub fn paint(files: &mut [Datafile], dabs: &[Dab]) -> Result<usize, String> {
             }
         }
         // A square shows four kinds. The first four painted on it stay and a fifth is left out, as the in-game editor shows it
-        // (overlay.cpp LpApply); a kind painted over almost wholly (under 1%) makes room.
+        // (overlay.cpp LpApply); a kind painted over all but wholly (under 64 pixels, 4 m2) makes room.
         let mut painted: Vec<usize> = Vec::new();
         for (d, kind) in near {
             let off = |c: f32, low: f32| c.clamp(low, low + SQUARE) - c;
@@ -444,7 +444,7 @@ pub fn paint(files: &mut [Datafile], dabs: &[Dab]) -> Result<usize, String> {
                 if painted.len() == 4 {
                     let much = |k: usize| all.iter().map(|w| w[k] as f64).sum::<f64>();
                     let (i, least) = painted.iter().map(|&k| much(k)).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
-                    if least >= 0.01 * 255.0 * (WIDE * WIDE) as f64 {
+                    if least >= 64.0 * 255.0 {
                         continue;
                     }
                     painted.remove(i);
