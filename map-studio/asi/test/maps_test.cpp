@@ -50,6 +50,22 @@ int main(int c, char** a) {
         ok(!o.empty() && !s.built(o) && get(s.dir(o) / "own.txt") == own && get(s.dir(o) / "ground.txt") == gr && get(s.dir(o) / "edits.json") == "{\"adds\":[]}", "an older version opened"); for (auto& x : s.list()) if (x.id == o) ok(x.title == "Cove" && !x.changed && x.touches == 1, "with nothing unsaved");
         ok(s.openVersion(q, "bad").empty() && s.openVersion(q, "2026-12-28 11.00.00").empty(), "a damaged one, or one without its build file, is not");
         auto stuck = [&](const std::string& i) { for (auto& x : s.list()) if (x.id == i) return x.stuck; return false; }; s.leaving(o); const bool a1 = stuck(o); const std::string cp = s.copy(o); const bool a2 = stuck(cp); s.arrived(o); ok(a1 && !a2 && !stuck(o), "sent there, and arrived"); }
+    {   // a friend's file as a map of its own
+        auto part = [](const std::string& f, const std::string& b) { return "@@ " + f + " " + std::to_string(b.size()) + "\n" + b + "\n"; };
+        const std::string own = "DataPC_Cozumel.forge\nCell1\n{\"like\":\"Cozumel\"}\n\n", pl = "a|1\nb|2\nc|3\n", js = "{\"adds\":[{\"into\":\"Cell1\",\"name\":\"My \\\"best\\\" C:/x\"}]}";
+        auto file = [&](const std::string& o, const std::string& j) { return "AC4MAP 1\n" + part("own.txt", o) + part("placed.txt", pl) + part("title.txt", "Cove") + (j.empty() ? "" : part("edits.json", j)) + part("placed_saved.txt", "2\n") + part("removed.txt", "1\n"); };
+        const fs::path d = s.root / "shared"; const char* why = ""; ok(s.shared().empty() && s.openShared("x", why).empty(), "no files yet");
+        put(d / "good.ac4map", file(own, js)); put(d / "old.ac4map", file(own, "")); put(d / "sea.ac4map", "AC4MAP 1\n" + part("placed.txt", pl)); put(d / "note.txt", "x");
+        ok(s.shared().size() == 3 && s.shared()[0] == "good", "only map files are offered");
+        const std::string g = s.openShared("good", why); ok(!g.empty() && get(s.dir(g) / "edits.json") == js && get(s.dir(g) / "own.txt") == own && get(s.dir(g) / "placed.txt") == pl && get(s.dir(g) / "placed_saved.txt") == "2\n" && !s.built(g), "opened, to be built");
+        for (auto& x : s.list()) if (x.id == g) ok(x.changed && x.title.compare(0, 4, "Cove") == 0, "the piece after its last save is told apart");
+        ok(s.openShared("old", why).empty() && strstr(why, "older"), "from an older editor: said"); ok(s.openShared("sea", why).empty() && strstr(why, "Caribbean"), "a Caribbean one: said"); ok(s.openShared("../shared/good", why).empty(), "no paths");
+        const size_t before = s.list().size(); int k = 0;
+        for (const std::string& bad_ : { file("..\\x.forge\nCell1\n{}\n", js), file("C:x.forge\nCell1\n{}\n", js), file(own, "{\"adds\":[{\"from\":\"..\\\\x\"}]}"), file(own, "{\"adds\":[{\"from\":\"a/b\"}]}"), file(own, "{\"adds\":[{\"datafile\":\"C:x\"}]}"), file(own, "{\"adds\":["), file(own, "[]"), file(own, js) + part("own.txt", own), file(own, js) + part("maps.txt", "x"), file(own, js) + "@@ start.txt 999\n", file("DataPC_A.forge\nCell1\n{\"like\":\"../a\"}\n", js) }) {
+            put(d / "bad.ac4map", bad_); ok(s.openShared("bad", why).empty(), ("turned away " + std::to_string(k++)).c_str()); }
+        ok(s.list().size() == before, "and nothing is left behind"); for (auto& kd : kMapKinds) ok(MapStore::plainEdits(MapStore::edits(kd)), "the kinds' own lists are plain");
+        for (int i = 2; i < c; ++i) ok(MapStore::plainEdits(get(a[i])), a[i]);
+    }
     {   // the loaded map never finished loading: the next start leaves it out, and it can be asked for again
         const std::string in = s.loaded(); s.want(in); s.leaving(in); ok(s.start() == in, "killed on the way: it stays"); s.stuck(in); const std::string st = s.start();
         ok(s.isStuck(in) && !st.empty() && st != in && s.loaded() == st && fs::exists(s.mod / F) && s.aside == in && fs::exists(s.dir(in) / "ready" / F), "stuck: another map takes its place"); ok(s.start() == st && s.built(in), "and stays at the start after that");

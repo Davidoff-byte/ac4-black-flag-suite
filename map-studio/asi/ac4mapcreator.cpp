@@ -835,9 +835,12 @@ static void KeepQuest() {
 // A twice replaces this map with it (the old files go to MapCreator\backup\<time>\ first) and asks for a restart.
 static const char* const kShareFiles[] = { "own.txt", "placed.txt", "ground.txt", "settings.txt", "title.txt", "quest.txt", "start.txt", "edge.txt", "changes.txt" };
 static std::string ReadAll(const char* f) { std::string r; FILE* in = nullptr; if (fopen_s(&in, f, "rb") || !in) return r; char b[65536]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) r.append(b, n); fclose(in); return r; }
-static std::string PackMap(int& n, const char* proj = g_proj) {
+static const char* const kShareMore[] = { "edits.json", "placed_saved.txt", "ground_saved.txt", "removed.txt" };   // with these an own map can be built without the editor (maps.h openShared)
+static std::string PackMap(int& n, const char* proj = g_proj, bool whole = false) {
     std::string pack = "AC4MAP 1\n"; n = 0;
     for (auto fn : kShareFiles) { char src[MAX_PATH]; sprintf_s(src, "%s%s", proj, fn); if (GetFileAttributesA(src) == INVALID_FILE_ATTRIBUTES) continue; std::string b = ReadAll(src); char h[96]; sprintf_s(h, "@@ %s %u\n", fn, (unsigned)b.size()); pack += h; pack += b; pack += "\n"; ++n; }
+    if (whole) { char own[MAX_PATH]; sprintf_s(own, "%sown.txt", proj); if (GetFileAttributesA(own) != INVALID_FILE_ATTRIBUTES)
+        for (auto fn : kShareMore) { char src[MAX_PATH]; sprintf_s(src, "%s%s", proj, fn); if (GetFileAttributesA(src) == INVALID_FILE_ATTRIBUTES) continue; const std::string b = ReadAll(src); char h[96]; sprintf_s(h, "@@ %s %u\n", fn, (unsigned)b.size()); pack += h; pack += b; pack += "\n"; } }
     return pack;
 }
 static bool WriteAll(const char* f, const std::string& b) { FILE* o = OpenNew(f, "wb"); if (!o) return false; fwrite(b.data(), 1, b.size(), o); return CloseNew(o, f); }
@@ -845,7 +848,7 @@ static bool ShareExport(std::string& out, const char* proj = g_proj, const std::
     FlushFiles(true); char d[MAX_PATH]; sprintf_s(d, "%sshared", g_work); CreateDirectoryA(d, nullptr);
     std::string nm = title.empty() ? std::string("My map") : title; for (auto& c : nm) if (strchr("\\/:*?\"<>|", c)) c = '_';
     SYSTEMTIME t; GetLocalTime(&t); char f[MAX_PATH]; sprintf_s(f, "%s\\%s %04d-%02d-%02d %02d%02d.ac4map", d, nm.c_str(), t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute);
-    int n; const std::string pack = PackMap(n, proj); if (!WriteAll(f, pack)) return false;
+    int n; const std::string pack = PackMap(n, proj, true); if (!WriteAll(f, pack)) return false;
     out = f + strlen(g_work); Log("share: wrote %s, %d files, %u bytes", f, n, (unsigned)pack.size()); return true;
 }
 // Every save keeps a copy of the map as it was then: MapCreator\backup\<the map, or editor>\<date time>.ac4map, the newest 12.
@@ -882,9 +885,10 @@ static bool ShareImport(const std::string& file, const char*& why) {
         if (p.compare(at, 3, "@@ ") != 0) return false;
         const size_t e = p.find('\n', at); if (e == std::string::npos) return false;
         char fn[64] = {}; unsigned len = 0; if (sscanf_s(p.substr(at, e - at).c_str(), "@@ %63s %u", fn, (unsigned)sizeof fn, &len) != 2 || len > p.size() - e - 1) return false;
-        bool ok = false; for (auto k : kShareFiles) if (!strcmp(k, fn)) ok = true; if (!ok) return false;   // only the map's own files, never a path
+        bool ok = false; for (auto k : kShareFiles) if (!strcmp(k, fn)) ok = true; bool more = false; for (auto k : kShareMore) if (!strcmp(k, fn)) more = true; if (!ok && !more) return false;   // only the map's own files, never a path
         for (auto& q : parts) if (q.n == fn) return false;
-        parts.push_back({ fn, p.substr(e + 1, len) }); at = e + 1 + len + 1;
+        at = e + 1 + len + 1; if (more) continue;   // for a map of its own; here the editor writes them itself
+        parts.push_back({ fn, p.substr(e + 1, len) });
         if (!strcmp(fn, "own.txt")) { own = true; if (!OwnFileOk(parts.back().b)) { Log("share: %s has a strange own.txt", f); return false; } }
     }
     if (parts.empty()) return false;
@@ -1210,7 +1214,7 @@ static bool GroundPoint(float p[3]);
 // Roads (Far Cry's road tool): A at each point; from the last point to this one the ground is levelled from one point's
 // height to the other's and painted, as ground touches every metre (the same "flatten" and paint lines a brush makes,
 // so undo, save and the built map take them as they are). Made on the pad thread, applied here on the render thread.
-struct RoadLeg { float a[3], b[3]; int surface, stroke; };
+struct RoadLeg { float a[3], b[3]; int surface, stroke; bool level; }; static bool g_roadLevel;
 static SRWLOCK g_roadLock = SRWLOCK_INIT; static std::vector<RoadLeg> g_roadQ;
 // A leg of road follows the ground: its height every metre is the ground's own (as the brushes have left it), evened
 // over 9 m along the road so bumps and dips are smoothed away but hills are kept; then flattened to that and painted.
@@ -1224,8 +1228,10 @@ static void LayRoad(const RoadLeg& g) {
     for (int i = 0; i <= n; ++i) {
         float sum = 0; int c = 0; for (int j = (std::max)(0, i - 4); j <= (std::min)(n, i + 4); ++j) { sum += zs[j]; ++c; }
         const float lv = sum / c;
-        (void)lv;   // levelling as well (a "flatten" touch to lv, 3.5 m) draws as a ditch in the built map although the ground
-                    // underfoot is flat (probe and Edward walking, 2026-12-18): roads paint only until that is understood
+        // Levelling (Adjust, off at first): soft touches, 8 m and a third of the way each, so the road comes out flat (4 cm left at its
+        // rim on a slope of one in five) and the banks beside it stay walkable. Hard ones of 3.5 m drew as a ditch in the built map
+        // though the ground underfoot was flat (2026-12-18, never explained; these have not been seen in the game yet).
+        if (g.level) { GLine f{ "flatten", xs[i], ys[i], 8.0f, 0.35f, lv, g.stroke, false }; g_ground.push_back(f); ApplyGround(f); }
         GLine q{ kSurfaces[g.surface].kind, xs[i], ys[i], 2.6f, 1.0f, 0.0f, g.stroke, true }; g_ground.push_back(q); ApplyGround(q);
     }
     Log("road: laid %d m, height %.1f to %.1f", n, zs.front(), zs.back());
@@ -2575,7 +2581,7 @@ static void EditorFrame(const Pad* p) {
         else if (hypotf(at[0] - g_roadP[0], at[1] - g_roadP[1]) < 2.0f) { g_roadOk = false; Toast(false, "Road ended"); }
         else {
             const float len = hypotf(at[0] - g_roadP[0], at[1] - g_roadP[1]); const int st = ++g_stroke; const int sf = (int)li->src[0];
-            RoadLeg g{ { g_roadP[0], g_roadP[1], g_roadP[2] }, { at[0], at[1], at[2] }, sf, st };
+            RoadLeg g{ { g_roadP[0], g_roadP[1], g_roadP[2] }, { at[0], at[1], at[2] }, sf, st, g_roadLevel };
             AcquireSRWLockExclusive(&g_roadLock); g_roadQ.push_back(g); ReleaseSRWLockExclusive(&g_roadLock);
             Log("road: %s %.1f m from %.1f %.1f %.1f to %.1f %.1f %.1f, stroke %d", li->name.c_str(), len, g_roadP[0], g_roadP[1], g_roadP[2], at[0], at[1], at[2], st);
             memcpy(g_roadP, at, 12); Edited(); Toast(false, "Road laid, %.0f m", len);

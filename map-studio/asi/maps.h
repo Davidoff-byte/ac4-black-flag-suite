@@ -90,22 +90,61 @@ public:
     // One of them as a map of its own, to be built: the map it came from is left as it is.
     std::string openVersion(const std::string& from, const std::string& when) {
         const auto v = versions(from); if (std::find(v.begin(), v.end(), when) == v.end()) return "";
-        const std::string p = all(root / "backup" / from / (when + ".ac4map")), js = all(root / "backup" / from / (when + ".json")); if (p.compare(0, 9, "AC4MAP 1\n") || js.size() < 2) return "";
-        static const char* const known[] = { "own.txt", "placed.txt", "ground.txt", "settings.txt", "title.txt", "quest.txt", "start.txt", "edge.txt", "changes.txt" };
+        const std::string id = unpack(all(root / "backup" / from / (when + ".ac4map")), all(root / "backup" / from / (when + ".json"))); if (!id.empty()) log("maps: " + id + " is " + from + " as it was " + when); return id;
+    }
+    // Map files in MapCreator\shared: what "Make a file to send to a friend" writes, and where a friend's file goes.
+    std::vector<std::string> shared() const {
+        std::vector<std::string> v; std::error_code e; for (std::filesystem::directory_iterator it(root / "shared", e), end; !e && it != end; it.increment(e)) if (it->path().extension() == ".ac4map" && v.size() < 200) try { v.push_back(it->path().stem().string()); } catch (...) {}   // (a name this PC's letters can't spell is passed over)
+        std::sort(v.begin(), v.end()); return v;
+    }
+    // One of them as a map of its own, to be built. The file can come from anyone: only known parts, and a build list that is plain (plainEdits).
+    std::string openShared(const std::string& name, const char*& why) {
+        why = "That file could not be read"; const auto v = shared(); if (std::find(v.begin(), v.end(), name) == v.end()) return "";
+        std::error_code e; const path f = root / "shared" / (name + ".ac4map"); if (std::filesystem::file_size(f, e) > (64u << 20) || e) return "";
+        const std::string p = all(f); if (p.find("\n@@ own.txt ") == std::string::npos) { why = "That one was made on the Caribbean: open it in the Map Editor there"; return ""; }
+        if (p.find("\n@@ edits.json ") == std::string::npos) { why = "Made with an older editor. Ask your friend to update and send it again"; return ""; }
+        const std::string id = unpack(p, ""); if (!id.empty()) log("maps: " + id + " is " + name); return id;
+    }
+    // The build list of a stranger's map: texts may say anything, every other word is a name of the game's (they end up in file names).
+    static bool plainEdits(const std::string& j) {
+        std::string key; bool after = false; int depth = 0; if (j.empty() || j[0] != '{') return false;
+        for (size_t i = 0; i < j.size(); ++i) {
+            const char c = j[i]; if (c == '{' || c == '[') { if (++depth > 32) return false; } else if (c == '}' || c == ']') { if (--depth < 0) return false; }
+            if (c == ',' || c == '{') after = false; else if (c == ':') after = true; if (c != '"') continue;
+            std::string s; bool esc = false; for (++i; i < j.size() && j[i] != '"'; ++i) { if (j[i] == '\\') { esc = true; ++i; } if (i < j.size()) s += j[i]; } if (i >= j.size()) return false;
+            if (!after) { if (esc) return false; key = s; continue; }
+            if (key == "name" || key == "text" || key == "word" || key == "about" || key == "title" || key == "who") continue;
+            if (esc || s.size() > 120 || s.find("..") != std::string::npos || std::any_of(s.begin(), s.end(), [](unsigned char q) { return q < 32 || strchr("/\\:*?\"<>|", q); })) return false;
+        }
+        return depth == 0;
+    }
+private:
+    std::string unpack(const std::string& p, std::string js) {
+        if (p.compare(0, 9, "AC4MAP 1\n")) return "";
+        static const char* const known[] = { "own.txt", "placed.txt", "ground.txt", "settings.txt", "title.txt", "quest.txt", "start.txt", "edge.txt", "changes.txt", "edits.json", "placed_saved.txt", "ground_saved.txt", "removed.txt" };
+        const bool friends = js.empty(); int savedP = -1, savedG = -1; std::vector<std::string> seen;
         std::vector<std::pair<std::string, std::string>> parts; std::string own, title;
         for (size_t at = 9; at < p.size();) {
             const size_t nl = p.find('\n', at); char fn[64] = {}; unsigned len = 0;
             if (nl == std::string::npos || sscanf(p.substr(at, nl - at).c_str(), "@@ %63s %u", fn, &len) != 2 || len > p.size() - nl - 1 || std::none_of(std::begin(known), std::end(known), [&](const char* k) { return !strcmp(k, fn); })) return "";
-            const std::string b = p.substr(nl + 1, len); at = nl + 1 + len + 1; if (!strcmp(fn, "own.txt")) own = b; else if (!strcmp(fn, "title.txt")) title = b.substr(0, b.find_first_of("\r\n")); else parts.push_back({ fn, b });
+            const std::string b = p.substr(nl + 1, len); at = nl + 1 + len + 1; if (std::find(seen.begin(), seen.end(), fn) != seen.end()) return ""; seen.push_back(fn);
+            if (!strcmp(fn, "own.txt")) own = b; else if (!strcmp(fn, "edits.json")) { if (friends) js = b; } else if (!strcmp(fn, "placed_saved.txt")) savedP = atoi(b.c_str()); else if (!strcmp(fn, "ground_saved.txt")) savedG = atoi(b.c_str()); else if (!strcmp(fn, "title.txt")) title = b.substr(0, b.find_first_of("\r\n")); else parts.push_back({ fn, b });
         }
-        if (own.empty()) return "";
+        if (own.empty() || js.size() < 2 || (friends && (!plainOwn(own) || !plainEdits(js)))) return "";
         const std::string id = freeId(); std::error_code e; std::filesystem::create_directories(dir(id), e); bool good_ = !e;
         for (auto& q : parts) good_ = good_ && put(dir(id) / q.first, q.second);
-        good_ = good_ && put(dir(id) / "edits.json", js) && put(dir(id) / "placed_saved.txt", std::to_string(lines(dir(id) / "placed.txt")) + "\n") && put(dir(id) / "ground_saved.txt", std::to_string(lines(dir(id) / "ground.txt")) + "\n") &&
+        good_ = good_ && put(dir(id) / "edits.json", js) && put(dir(id) / "placed_saved.txt", std::to_string(saved(savedP, lines(dir(id) / "placed.txt"))) + "\n") && put(dir(id) / "ground_saved.txt", std::to_string(saved(savedG, lines(dir(id) / "ground.txt"))) + "\n") &&
             put(dir(id) / "title.txt", freeTitle(title)) && put(dir(id) / "own.txt", own);
         if (!good_) { std::filesystem::remove_all(dir(id), e); return ""; }
-        log("maps: " + id + " is " + from + " as it was " + when); return id;
+        return id;
     }
+    static int saved(int said, int n) { return said < 0 || said > n ? n : said; }   // how many lines the build list has: all, unless the file says fewer
+    static bool plainOwn(const std::string& t) {   // forge, its top cell, the "own" object: the first two are a file name and a cell name
+        std::istringstream f(t); std::string a, b, c; for (auto* s : { &a, &b, &c }) { std::getline(f, *s); while (!s->empty() && (unsigned char)s->back() <= ' ') s->pop_back(); }
+        auto plain = [](const std::string& s, const char* also) { return !s.empty() && s.size() < 100 && s.find("..") == std::string::npos && std::all_of(s.begin(), s.end(), [&](unsigned char q) { return isalnum(q) || strchr(also, q); }); };
+        return plain(a, "_.") && a.size() > 6 && a.compare(a.size() - 6, 6, ".forge") == 0 && plain(b, "_") && !c.empty() && c[0] == '{' && plainEdits(c);
+    }
+public:
     bool rename(const std::string& id, const std::string& title) { return exists(id) && !title.empty() && put(dir(id) / "title.txt", title); }
     bool remove(const std::string& id) {
         if (!exists(id)) return false; std::error_code e; std::filesystem::create_directories(root / "maps" / "deleted", e);

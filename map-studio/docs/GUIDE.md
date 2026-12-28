@@ -230,7 +230,8 @@ Needs `AC4MapCreator.asi` in the game folder and the `MapCreator` folder (names.
 - "New map" offers a small island, open sea, or a big island. It is built while you play on.
 - Deleted maps go to "Deleted maps" at the end of the list, and A brings them back.
 - "Older versions" (under Y) lists what each save kept. A opens one as a map of its own, so the map itself is never replaced. A map whose loading never ends is marked after 90 seconds: close the game, and the next start puts another map in its place, so a save game on it opens too. It says so in the list.
-- One map of your own is loaded at a time. Between it and the Caribbean Edward travels without a restart. Opening another own map restarts the game (press A twice).
+- One map of your own is loaded at a time. Another one opens without a restart: Edward goes by way of the Caribbean and the files change places there. If that fails the game restarts, as it did before (an empty file `MapCreator\noswap.txt` always restarts). Not seen in the game yet.
+- **Maps from friends**: put the `.ac4map` file in `MapCreator\shared`; it opens as a new map and leaves yours alone. The file must come from this version or later.
 
 **The editor.** The bottom line of the screen names the buttons that do something now; no two are pressed together.
 
@@ -243,7 +244,10 @@ Needs `AC4MapCreator.asi` in the game folder and the `MapCreator` folder (names.
 - A road, a play area or a soldier's walk: A sets each point, B ends it.
 - D-pad left is undo and right is redo with an empty hand. B never undoes. Undo stops at the work of this session.
 - START opens the menu: try it here, save, time and weather, map setup (name, arrival, play area, older versions), quest, my maps, back to the Caribbean, leave.
-- A save takes two to three minutes; you can go on building. People, animals, ships and quest items come to life after a save and a restart.
+- A save takes two to three minutes; you can go on building. People, animals, ships and quest items come to life after a save.
+- **Check the map** (menu, and at every save) lists pieces in the air, people where nobody can walk, ships too close to land, doubles, pieces the game can't load, and an arrival or quest place outside the play area. A flies there.
+- Adjust on a road: Level the ground (off at first).
+- Test only: an empty file `MapCreator\livelife.txt` makes people, guards and animals come right after placing.
 - The Caribbean's own ground cannot be changed, so Ground is not in the Library there.
 - Sets: Adjust a piece, "Add to a new set", do the same on the others, then "Make the set" on the last. It is under "My sets" in the Library.
 

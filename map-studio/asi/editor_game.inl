@@ -329,7 +329,7 @@ static bool GroundHere();   // ground that is shown live lies under the cursor
 
 // ---- Adjust and Menu: lists of rows
 enum RowId { rNone, rTurn, rTurnStep, rJoin, rSlope, rHeight, rLeanF, rLeanS, rGrid, rDetail, rStraight, rChain, rSize, rMaterial, rGroundDo, rThrowSet, rEdgeClear, rWalk, rOwnWalk, rGather, rMakeSet,
-    rSave, rSaveReload, rPlay, rPage, rExit, rHome, rMaps, rTime, rClock, rWeather, rFog, rAir, rName, rStart, rEdge, rGoal, rReward, rQuestItem, rFire, rCheckAt };
+    rSave, rSaveReload, rPlay, rPage, rExit, rHome, rMaps, rTime, rClock, rWeather, rFog, rAir, rName, rStart, rEdge, rGoal, rReward, rQuestItem, rFire, rCheckAt, rRoadLevel };
 struct Row { RowView v{}; int id = rNone, n = 0; };
 enum MenuPage { mRoot, mWeather, mSetup, mQuest, mVersions, mCheck, mPages };
 static std::vector<Row> g_rows; static int g_page, g_rowAt[mPages], g_adjAt; static bool g_adjSel;   // g_adjSel: Adjust is on a piece under the cursor, not in hand
@@ -368,7 +368,8 @@ static void AdjustRows() {
     }
     const LibItem* l = InHand(); if (!l) return;
     if (l->kind == "edge") { if (!g_edge.empty()) AddRow(rEdgeClear, "Remove the play area"); return; }
-    if (l->kind == "road" || l->kind == "goal") return;
+    if (l->kind == "road") { SetRow(rRoadLevel, "Level the ground", "%s", g_roadLevel ? "Yes" : "No"); return; }
+    if (l->kind == "goal") return;
     if (IsBrush(*l)) {
         SetRow(rSize, "Size", "%.0f m", g_brushR * 2);
         if (l->kind == "surface") SetRow(rGroundDo, "A button", "%s", kGroundDo[g_groundDo].name);
@@ -445,6 +446,7 @@ static uint16_t UseRow(const Row& r, int d) {
     switch (r.id) {
     case rTurnStep: g_turnAt = (g_turnAt + s + 4) % 4; g_turnStep = kTurns[g_turnAt] * 0.0174533f; break;
     case rJoin: g_joinOn = !g_joinOn; break;
+    case rRoadLevel: g_roadLevel = !g_roadLevel; break;
     case rSlope: g_slopeOn = !g_slopeOn; if (!g_slopeOn) g_tiltP = g_tiltR = 0; break;
     case rTurn: if (g_carry.on) g_carry.yaw += s * 0.0174533f; if (sel) edit(0x0100, s < 0 ? 0x4000 : 0x8000); else g_ed.yaw += s * 0.0174533f; break;
     case rHeight:
