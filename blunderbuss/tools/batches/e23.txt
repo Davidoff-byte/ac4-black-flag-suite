@@ -1,0 +1,13 @@
+mark e23 start
+sleep 6000
+fcgive 93b4825aa 1
+sleep 3000
+frame e23_before
+machete
+sleep 4000
+frame e23_after
+lt -1
+sleep 2000
+frame e23_after_close
+lt 0
+mark done

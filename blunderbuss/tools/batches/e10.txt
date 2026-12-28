@@ -1,0 +1,35 @@
+mark e10 start
+sleep 6000
+fcgive 93b4825aa 1
+sleep 1500
+mark e10 pistolY
+equip 1
+sleep 1200
+pad Y 150
+sleep 2500
+mark e10 pistolAim
+equip 1
+sleep 800
+lt -1
+sleep 1200
+pad Y 150
+sleep 1500
+rt 200
+sleep 1500
+lt 0
+sleep 1500
+mark e10 holdY
+hold Y 1500
+sleep 2500
+mark e10 bbAim
+equip 20
+sleep 800
+lt -1
+sleep 1200
+frame e10_bbaim
+rt 200
+sleep 1500
+lt 0
+sleep 1000
+fcinv 77
+mark done

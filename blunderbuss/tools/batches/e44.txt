@@ -1,0 +1,36 @@
+mark e44 start
+sleep 8000
+fcgive 93b4825aa 1
+sleep 1500
+equip 20
+sleep 1500
+lt -1
+sleep 1200
+rt 150
+sleep 1800
+rt 150
+sleep 1000
+lt 0
+sleep 6000
+frame e44_pre
+mark e44 shoot1
+lt -1
+sleep 700
+rt 150
+sleep 100
+frame e44_a1
+sleep 700
+frame e44_a2
+sleep 1200
+frame e44_a3
+mark e44 shoot2
+rt 150
+sleep 100
+frame e44_b1
+sleep 700
+frame e44_b2
+sleep 1500
+frame e44_b3
+lt 0
+fcinv 77
+mark done

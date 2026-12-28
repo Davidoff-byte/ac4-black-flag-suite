@@ -1,0 +1,32 @@
+mark d16 start
+sleep 2000
+lt -1
+sleep 1500
+rt 150
+sleep 1500
+lt 0
+sleep 8000
+mark q1
+hold Y 200
+sleep 300
+frame d16_q1a
+sleep 400
+frame d16_q1b
+sleep 3000
+mark q2
+lt -1
+sleep 800
+rt 150
+sleep 300
+frame d16_q2a
+sleep 500
+frame d16_q2b
+sleep 1000
+lt 0
+sleep 3000
+mark q3
+hold Y 200
+sleep 500
+frame d16_q3
+sleep 3000
+mark done

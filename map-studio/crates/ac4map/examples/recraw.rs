@@ -1,0 +1,3 @@
+//! Write one record's body to a file. args: forge, file id hex, record id hex, out
+use ac4map::{datafile::Datafile, query};
+fn main() { let a: Vec<String> = std::env::args().collect(); let f = std::path::Path::new(&a[1]); let h = |s: &str| u64::from_str_radix(s, 16).unwrap(); let e = query::load_entries(f).unwrap().entries.into_iter().find(|e| e.file_id == h(&a[2])).unwrap(); let d = Datafile::parse(&query::read_entry_bytes(f, e.offset, e.size_on_disk as u32).unwrap()).unwrap(); let r = d.records.iter().find(|r| r.id == h(&a[3])).unwrap(); std::fs::write(&a[4], &r.body).unwrap(); println!("{} {:08X} {} B", r.name, r.class, r.body.len()); }

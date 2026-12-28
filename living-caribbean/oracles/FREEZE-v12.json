@@ -1,0 +1,40 @@
+{
+  "manifest": "FREEZE-v12",
+  "version": "v12",
+  "project": "ac4-living-caribbean",
+  "phase": 6,
+  "frozen_utc": "2026-12-21T19:33:00Z",
+  "note": "N2-v1 card for CORE-V5 step 2 read-only slice. v1-v11 untouched. Never edit after results; publish v13 instead.",
+  "files": [
+    {
+      "role": "card",
+      "file": "oracles/N2-naval-nemesis-read-v1.md",
+      "sha256": "809d3afac7d63d57b31092331424d92d6443f949a450e280349e24f3ca396299",
+      "bytes": 2667
+    },
+    {
+      "role": "checker",
+      "file": "work/phase6/tools/check_n2.py",
+      "sha256": "0461458d41ab063c96fdc4c41cf9d8dea2e3ec0ad10cd7959b61582f188436bb",
+      "bytes": 3980
+    },
+    {
+      "role": "build",
+      "file": "work/phase2/build-cache/AC4LivingCaribbean-CORE-V5-N2-b22eed82.asi",
+      "sha256": "b22eed82e8291e1ee360f1222b73a64ddd72ea6947fba8c0390e37760e47108b",
+      "bytes": 741888
+    },
+    {
+      "role": "source",
+      "file": "src/AC4LivingCaribbean/native_naval.cpp",
+      "sha256": "8728f0dd965dd6e7cfc8b25e1e4f6f8c4cb21a1c05d5faebcea5d6bd971d60dc",
+      "bytes": 12569
+    },
+    {
+      "role": "source",
+      "file": "src/AC4LivingCaribbean/native.cpp",
+      "sha256": "b002cf89b7709ec810c3b2d629fd3ed35cab2c4297cfe017f3431f4fac91b79b",
+      "bytes": 14806
+    }
+  ]
+}

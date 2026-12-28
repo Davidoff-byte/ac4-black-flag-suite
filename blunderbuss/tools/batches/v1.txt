@@ -1,0 +1,30 @@
+mark v1 start
+sleep 4000
+stick 0 1 2000
+sleep 2600
+lt -1
+sleep 1800
+rt 150
+sleep 2600
+lt 0
+sleep 3500
+stick 1 0 700
+sleep 1200
+lt -1
+sleep 1800
+rt 150
+sleep 2600
+lt 0
+sleep 3500
+hold A 3000
+stick 0 1 3000
+sleep 3600
+stick -1 0 900
+sleep 1500
+lt -1
+sleep 1800
+rt 150
+sleep 3000
+lt 0
+sleep 4000
+mark done

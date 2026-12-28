@@ -1,0 +1,32 @@
+mark fin start
+sleep 1500
+fcmat
+sleep 900
+rstick 1 0 450
+sleep 900
+rstick 1 0 450
+sleep 900
+rstick 1 0 450
+sleep 900
+rstick 1 0 450
+sleep 900
+rstick 1 0 450
+sleep 900
+rstick 1 0 450
+sleep 900
+rstick 1 0 450
+sleep 900
+rstick 1 0 450
+sleep 800
+stick 0 1 3000
+sleep 500
+lt -1
+sleep 1500
+rt 150
+sleep 2500
+lt 0
+sleep 4000
+stick 0 1 2500
+sleep 1500
+fcmat
+mark done

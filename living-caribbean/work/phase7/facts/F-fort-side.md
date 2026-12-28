@@ -1,0 +1,11 @@
+# F. Fort side at run time (static, AC4BFSP.exe, 2026-12-24)
+
+- 0x01B9B3E0 thiscall(FortTowerManager; params by value 12 bytes { type, SmallArray of side cells }, interrupt), ret 10h. For every tower in [+0x2C], count u16 [+0x32]: 0x017FAAF0 sets tower +0x18C (type) and +0x190 (sides), and with interrupt sends the tower's own "stop" event; then manager +0x60 (type) and +0x64 (sides). Frees the passed array (0x017EA190 -> 0x01827C60). STATIC.
+- type 0 player ship, 1 none, 2 sides in the list. A tower takes it only when it belongs to this manager (+0x188) and lives (+0x2E1, +0x184 == 1). STATIC.
+- 0x01B84CC0: friendly = manager type and every tower's +0x3B0 are not 0, and not 2 with the player's side in the list. Tower +0x3B0 is a second type field; whether the setter reaches it is not read. Used for the tower's target test 0x017E6310. STATIC.
+- 0x01B9B230 (init on stream-in) copies the fort's own data +0x48..+0x5E back to +0x60.. and empties the tower list. So the change ends when the fort unloads. STATIC, not seen in game.
+- Copy of a side list: 0x017ED2F0 thiscall(dest array, source array, heap = [0x04DD5EE0]); source needs only pointer +0 and u16 count +6. STATIC.
+- The function writes no save data itself (no call into saving seen in it or in its callees 0x017FAAF0, 0x017ED2F0, 0x017EA190). Whether a tower event leads to one: not checked.
+- UNKNOWN, needs the probe: does a hostile fort stop, does it then hit Spanish and British ships, does the capture sequence stay asleep, does it fall back after the unload, is the save unchanged.
+- Tower +0x3B0 is the side in use, +0x18C the ordered one. 0x017F9430 thiscall(tower, params by value) puts an order into use: 1 = stop watching, 0 = watch for the player's ship, 2 = watch for ships whose side is in the list (0x017DF880 compares cells); it ends in +0x3B0 / +0x3B4. The setter sends the tower's own events 0x04E1ACB0 / 0x04E1ACB4, on which its state machine re-arms. That the state machine then calls 0x017F9430 with the +0x18C order is NOT read, the probe shows it: compare +0x3B0 before and after. STATIC.
+- So the call for "ours" is type 2 with the cells of the enemy sides (a ship's cell: component 0x005200C0 +0x80, already used by Fx_SetSide), type 1 as the plain "stop firing".

@@ -1,0 +1,36 @@
+{
+  "manifest": "FREEZE-v10",
+  "version": "v10",
+  "project": "ac4-living-caribbean",
+  "phase": 4,
+  "frozen_utc": "2026-12-21T05:59:05Z",
+  "build_under_test": {
+    "file": "build/AC4LivingCaribbean.asi",
+    "bytes": 729600,
+    "sha256": "4e114198c498b87bc69fb992c0d1003857cbc6cc7cb73633d88fc6950052f011",
+    "cached": "work/phase2/build-cache/AC4LivingCaribbean-CORE-V4-P5C-4e114198.asi",
+    "notes": "CORE-V4-P5C = CORE-V3E + default-off P5c native-HUD probe mode (P5c_* config keys, 16-entry static byte table, hook candidate p5c_event_pump at 0x0045C130 stolenLen 6, one-shot direct call sub_12AD960 + up to 8 sub_12AD750 updates on the Engine::StepDispatchEvents step thread, journal events p5c_config/p5c_bytes_check/p5c_readiness/p5c_call/p5c_result; valid P5c-only config has no overlay init/draw, no ImGui events); default borderless display; static build/offline selftests only (legacy 91/0, feature 202/0, verify_features/verify_source/test_v3c/test_v3d fail=0) - live-unverified"
+  },
+  "note": "v10 oracle card set for the CORE-V4-P5C native-HUD probe build: 1 frozen native-HUD probe card (P5c-native-hud-v1, Card ID P5c-v1, finalized against actual implementation - exact keys/defaults/clamps/conflict reasons from log.cpp, exact p5c_* event fields and p5c_result status/outcome/reason strings from probe.cpp, hook/bytes facts from hooks.cpp; binary probe only, no-overlay P5c-only config) + README-v10 + 1 P5c-only template (work/phase3/templates/v10/P5c.ini) with all conflicting toggles 0/off/none. Paths relative to project root with forward slashes (same convention as FREEZE-v1..v9). 'files' = 1 card (role=card), README-v10 (role=readme), 1 template (role=template) with sha256/bytes required to match before any live run. This manifest does not hash itself. frozen_utc matches the Frozen UTC line in the P5c-v1 card and README-v10. v1-v9 cards/READMEs/templates/manifests/results are frozen and untouched (prior feature cards O2-v4 PASS / O3-v5 PASS / O5-v4 pending remain on the CORE-V3E cached build fd28d87a...6687ea, untouched). Never edit a frozen card/template after results - publish a new version and FREEZE-vN instead.",
+  "files": [
+    {
+      "role": "card",
+      "card_id": "P5c-v1",
+      "file": "oracles/P5c-native-hud-v1.md",
+      "sha256": "ba74e7cbb5734bd768814406ea511e4c256d45188c1bfab73b91b331e8f969e0",
+      "bytes": 48107
+    },
+    {
+      "role": "readme",
+      "file": "oracles/README-v10.md",
+      "sha256": "9210d878a9492d002222d70a139eac7f0760f22e3a535fd42db3b24a8bc58392",
+      "bytes": 6631
+    },
+    {
+      "role": "template",
+      "file": "work/phase3/templates/v10/P5c.ini",
+      "sha256": "39e630295e433f1d8f292da47274b97ab68a8fd00d154c30cb44b4a6be1b33e2",
+      "bytes": 4536
+    }
+  ]
+}

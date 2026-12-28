@@ -1,0 +1,16 @@
+mark e54 start
+sleep 8000
+fcicon 0 0
+fcgive 93b4825aa 1
+sleep 1500
+equip 20
+sleep 2500
+frame e54_hud0
+fcicon 1 0
+sleep 500
+equip 1
+sleep 1500
+equip 20
+sleep 2500
+frame e54_hud1
+mark done

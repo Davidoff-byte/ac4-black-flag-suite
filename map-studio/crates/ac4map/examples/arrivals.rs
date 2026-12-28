@@ -1,0 +1,4 @@
+//! The game's fast travel entries: name, world, arrival entity, portal. args: game dir
+use ac4map::{datafile::Datafile, query};
+fn main() { let g = std::path::PathBuf::from(std::env::args().nth(1).unwrap()); let f = g.join("DataPC.forge"); let e = query::load_entries(&f).unwrap().entries.into_iter().find(|e| e.file_id == 0x800).unwrap(); let d = Datafile::parse(&query::read_entry_bytes(&f, e.offset, e.size_on_disk as u32).unwrap()).unwrap();
+    for r in d.records.iter().filter(|r| r.class == 0x9FF4770F) { let ids: Vec<String> = (0..r.body.len().saturating_sub(7)).filter_map(|o| { let v = u64::from_le_bytes(r.body[o..o + 8].try_into().unwrap()); (v >> 32 > 1 && v >> 32 < 0x10 && r.body.get(o.wrapping_sub(1)).is_some_and(|b| *b < 4)).then(|| format!("+{o:x}={v:x}")) }).collect(); println!("{} {:x} {}B {}", r.name, r.id, r.body.len(), ids.join(" ")); } }

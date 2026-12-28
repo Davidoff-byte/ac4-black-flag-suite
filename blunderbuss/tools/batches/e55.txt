@@ -1,0 +1,7 @@
+mark e55 start
+sleep 8000
+fcicon 0 2
+sleep 8000
+fcicon 0 0
+sleep 8000
+mark done

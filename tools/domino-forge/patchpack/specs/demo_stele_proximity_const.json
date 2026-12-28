@@ -1,0 +1,31 @@
+{
+  "schema": "domino-patchpack-spec/1",
+  "name": "demo_stele_accomplishment_proximity_const",
+  "description": "Second demo patch on another decoded script from the 14 selected: Domino_Stele_AccomplishmentProximity (resource id 0xacecc3736). Edits the DominoVariableDefinition 0xacecc3759 InitialValue Float constant 30.0 -> 45.0 (the script's only float variable definition; semantics unverified). Copy policy smallest_entry selects the single 55,168-byte host entry DataBlock_MYS_Intro_01_Body in DataPC_Intro.forge (15 other retail copies are NOT overridden; warning recorded). Static build only; no game launch.",
+  "mode": "override",
+  "mod_name": "PatchPackDemo",
+  "forge_stamp": "0x6d6f6d31",
+  "target": {
+    "resource_id": "0xacecc3736",
+    "script_name": "Domino_Stele_AccomplishmentProximity"
+  },
+  "copies": {
+    "policy": "smallest_entry",
+    "exclude_backup_archives": true
+  },
+  "patches": [
+    {
+      "op": "set_port_constant",
+      "description": "DominoVariableDefinition 0xacecc3759 InitialValue.Value._dyn[0][5] (BaseType 10 Float) 30.0 -> 45.0",
+      "match": {
+        "class": "DominoVariableDefinition",
+        "id": "0xacecc3759"
+      },
+      "via": "initial_value",
+      "dyn_index": 0,
+      "expect_type": 10,
+      "expect_old": 30.0,
+      "value": 45.0
+    }
+  ]
+}

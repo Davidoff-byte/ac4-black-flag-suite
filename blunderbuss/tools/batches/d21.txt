@@ -1,0 +1,25 @@
+mark d21 start
+stick 0.35 1 1800
+sleep 300
+lt -1
+sleep 1200
+frame d21_aim0
+rstick 0.5 0 250
+sleep 300
+frame d21_aim1
+rstick 0.5 0 250
+sleep 300
+frame d21_aim2
+rt 150
+sleep 150
+frame d21_s1
+sleep 300
+frame d21_s2
+sleep 400
+frame d21_s3
+sleep 800
+frame d21_s4
+lt 0
+sleep 3000
+frame d21_s5
+mark done

@@ -1,0 +1,42 @@
+mark batch start
+frame 00_world
+status
+ess
+mark MACHETE
+machete
+sleep 12000
+status
+frame 01_machete_idle
+pad X 120
+sleep 350
+frame 02_machete_swing
+sleep 700
+pad X 120
+sleep 700
+pad X 120
+sleep 1500
+mark TOMAHAWK
+tomahawk
+sleep 12000
+status
+frame 03_tomahawk_idle
+pad X 120
+sleep 350
+frame 04_tomahawk_swing
+sleep 1500
+mark BOW
+bow
+sleep 14000
+status
+frame 05_bow_idle
+lt 1500
+alias 8176f2f4
+sleep 400
+frame 06_bow_quickshot
+sleep 1500
+mark SWORD
+sword
+sleep 4000
+status
+frame 08_sword
+mark done

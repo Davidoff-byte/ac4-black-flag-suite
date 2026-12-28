@@ -1,0 +1,44 @@
+mark d18 start
+sleep 2000
+lt -1
+sleep 1500
+rt 150
+sleep 1500
+lt 0
+sleep 19000
+mark y1
+hold Y 200
+sleep 350
+frame d18_y1a
+sleep 350
+frame d18_y1b
+sleep 4600
+mark y2
+hold Y 200
+sleep 350
+frame d18_y2a
+sleep 350
+frame d18_y2b
+sleep 4600
+mark y3
+hold Y 200
+sleep 350
+frame d18_y3a
+sleep 350
+frame d18_y3b
+sleep 4600
+mark y4
+hold Y 200
+sleep 350
+frame d18_y4a
+sleep 350
+frame d18_y4b
+sleep 4600
+mark y5
+hold Y 200
+sleep 350
+frame d18_y5a
+sleep 350
+frame d18_y5b
+sleep 4600
+mark done

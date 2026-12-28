@@ -1,0 +1,17 @@
+mark e24 start
+sleep 6000
+fcgive 93b4825aa 1
+sleep 3000
+frame e24_before
+fcswap 7 A2DB85F1B
+sleep 1500
+frame e24_after
+lt -1
+sleep 2000
+frame e24_after_close
+lt 0
+sleep 1000
+fcswap -1
+sleep 1000
+frame e24_restored
+mark done

@@ -1,0 +1,70 @@
+{
+  "manifest": "FREEZE-v14",
+  "version": "v14",
+  "project": "ac4-living-caribbean",
+  "phase": 6,
+  "frozen_utc": "2026-12-21T19:38:30Z",
+  "note": "N4-v1 card for CORE-V5 step 4. v1-v13 untouched.",
+  "files": [
+    {
+      "role": "card",
+      "file": "oracles/N4-contracts-board-v1.md",
+      "sha256": "76b501952c4a2772a0e030952f1ed022bf312fd8adf880eeb93fa50c4bb03ddc",
+      "bytes": 1815
+    },
+    {
+      "role": "checker",
+      "file": "work/phase6/tools/check_n4.py",
+      "sha256": "4277c6ae7afb5c929ff3617c660a40993c9f20a48d37e3892320633faec706ce",
+      "bytes": 3209
+    },
+    {
+      "role": "build",
+      "file": "work/phase2/build-cache/AC4LivingCaribbean-CORE-V5-N4-4fb4c945.asi",
+      "sha256": "4fb4c945e7fd159ef2acf5c1ac278754891db4bf3bf0a68a7f3de91d6ad0da6b",
+      "bytes": 746496
+    },
+    {
+      "role": "forge",
+      "file": "work/phase6/ui/out-solo-v2/Mods/LivingCaribbeanUI/DataPC_LivingCaribbeanUI.forge",
+      "sha256": "9c9f22f0c2eb63020b792b8bde7144d93d5d7da6bb6fdb04b3650f97e3a80b05",
+      "bytes": 2457600
+    },
+    {
+      "role": "forge",
+      "file": "work/phase6/ui/out-mapcreator-v2/Mods/LivingCaribbeanUI/DataPC_LivingCaribbeanUI.forge",
+      "sha256": "9443afaabb9c2e688b3a8d8a868282a6c1fee2fdadf80c540a6b20405f7cbc46",
+      "bytes": 2457600
+    },
+    {
+      "role": "tool",
+      "file": "work/phase6/ui/build_ui2.py",
+      "sha256": "66a098e59fd1178bfa1371ea63e6ab4a82c587e4210f9c79a79512df44b910ff",
+      "bytes": 7770
+    },
+    {
+      "role": "page",
+      "file": "work/phase6/ui/MenuPausePastOptions-v2.as",
+      "sha256": "54e28954cab91edc2bf62cc8534e8a8576c02b617aa848a26c491135cabb8db3",
+      "bytes": 3105
+    },
+    {
+      "role": "source",
+      "file": "src/AC4LivingCaribbean/native.cpp",
+      "sha256": "afd41b826c9275262f2b2f5bb77b2d17b3e70201b43ff650d8843c5ce5527e23",
+      "bytes": 16644
+    },
+    {
+      "role": "source",
+      "file": "src/AC4LivingCaribbean/feature_contracts.cpp",
+      "sha256": "5902dae5e07e2330bfe32c1baeb4be3d71d4107309c20cf3cc8a841cdf53e44f",
+      "bytes": 37209
+    },
+    {
+      "role": "source",
+      "file": "src/AC4LivingCaribbean/features.h",
+      "sha256": "9c0c506d867c0473cab60ee0a79da0334309d705c42300f25eb1f7ee96dcbd04",
+      "bytes": 8629
+    }
+  ]
+}

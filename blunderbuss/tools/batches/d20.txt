@@ -1,0 +1,22 @@
+mark d20 start
+frame d20_0
+stick 0.35 1 1800
+sleep 300
+frame d20_walk
+lt -1
+sleep 1300
+frame d20_aim
+rt 150
+sleep 150
+frame d20_s1
+sleep 250
+frame d20_s2
+sleep 300
+frame d20_s3
+sleep 500
+frame d20_s4
+sleep 1000
+frame d20_s5
+lt 0
+sleep 3000
+mark done

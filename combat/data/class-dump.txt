@@ -1,0 +1,854 @@
+== FightSettings ci 0x2937268 size 0x808 base ManagedObject n 334
+  +0x008 Float            NearQuadrantDistance
+  +0x00c Float            MediumQuadrantDistance
+  +0x010 Float            AppleWave1SpeedPerSec
+  +0x014 Float            AppleWave1StartDelay
+  +0x018 Float            AppleWave1MaxRange
+  +0x01c Float            AppleWave2SpeedPerSec
+  +0x020 Float            AppleWave2StartDelay
+  +0x024 Float            AppleWave2MaxRange
+  +0x028 Float            AppleWorldSpeed
+  +0x7d8 U8               AppleHealthDepletionTime
+  +0x7da U8               AppleHealthRegenTime
+  +0x7db U8               AppleHealthRegenDelay
+  +0x038 Float            AppleRechargeDelay
+  +0x03c Float            AppleAnimSlowdownRatio
+  +0x040 Float            AppleAnimApplyEffectsRatio
+  +0x044 Float            AppleAnimApplyEffectsCriticalStateRatio
+  +0x048 Float            AppleAnimRumbleRatio
+  +0x04c Float            AppleAnimRumbleCriticalStateRatio
+  +0x050 Float            AppleAnimMindBurnFXRatio
+  +0x054 Float            AppleWitnessRange
+  +0x058 Float            AppleChanceForCrowdNPCAskToSpare
+  +0x05c Float            AppleChangeAllegianceAnimTimeLimit
+  +0x7ec U8               OneOnOneGunDamage
+  +0x7ed U8               OneOnOneBowDamage
+  +0x7ee U8               OneOnOneCrossbowDamage
+  +0x7a8 U8               OneOnOneThrownDaggerDamage
+  +0x7a9 U8               OneOnOneSpearSweepDamage
+  +0x6d8 BaseObject       FightingOneOnOneMsg cls=UIString
+  +0x078 Float            FightingOneOnOneMsgDuration
+  +0x7aa Bool             AllNPCsOneOnOne
+  +0x080 Float            RangedWeaponShotFrequency
+  +0x084 Float            OuterRingRangedWeaponShotFrequency
+  +0x088 Float            RangedWeaponHighProfileAccuracyModifier
+  +0x6e0 SmallArray<BaseObject> RangedWeaponRangeAccuracyModifierArray cls=RangeAccuracyModifier
+  +0x090 ObjectPtr        RangeWeaponDelayMultiplierCurve cls=AnimTrackFloat
+  +0x094 Float            MaxGunFireWindow
+  +0x098 Float            MinRangeWeaponPacingDelay
+  +0x09c Float            MaxRangeWeaponPacingDelay
+  +0x0a0 Float            FightCameraInsertActionDelay
+  +0x7ab U8               MinTargetsForKillCam
+  +0x7af Bool             EnableFightSteeringTests
+  +0x0ac Float            FightSteeringFlockingLerpFactor
+  +0x0b0 Float            FightSteeringNotFlockingLerpFactor
+  +0x0b4 Float            FightSteeringPauseAngleThreshold
+  +0x0b8 Float            FightSteeringPauseDuration
+  +0x0bc Float            FightSteeringInnerRingSeparationForceLength
+  +0x0c0 Float            FightSteeringOuterRingSeparationForceLength
+  +0x0c4 Float            SurroundChangeDelay
+  +0x0c8 Float            MaxDefenselessTime
+  +0x0cc Float            RangeAttackFiringConeMaxDistance
+  +0x0d0 U32              RangeAttackHiddenTargetChanceModifier
+  +0x0d4 U32              RangeAttackBulletBenderChanceModifier
+  +0x0d8 U32              RangeAttackCloseTargetHitPercentage
+  +0x0dc U32              RangeAttackTargetNotMovingAwayHitPercentage
+  +0x0e0 U32              RangeAttackTargetMovingAwayHitPercentage
+  +0x0e4 Float            AngleToForceMissTarget
+  +0x000 Float            AngleToForceMissTargetDegree
+  +0x0e8 Float            HinderStrafeMultiplier
+  +0x0ec Float            HinderTurnMultiplier
+  +0x0f0 Float            HinderAttackDefenseMultiplier
+  +0x0f4 Float            HinderPositioningMultiplier
+  +0x7ac Bool             DisableFireLineIfWet
+  +0x7ad Bool             DisableGrenadeVolleyIfWet
+  +0x7ae Bool             DisablePlayerLongAttacksInWaterSnow
+  +0x104 Float            MaxNPCAttackDistanceForHinderedMovement
+  +0x108 Float            MaxAssassinAttackDistanceForHinderedMovement
+  +0x10c Float            MaxAssassinUnarmedAttackDistanceForHinderedMovement
+  +0x110 Float            MinWaterLevelForHinderMovements
+  +0x114 Float            MinSnowLevelForBlizzardHinderMovements
+  +0x118 Float            MinRainLevelToAffectRangedWeaponAim
+  +0x11c Float            MinFogLevelToAffectRangedWeaponAim
+  +0x120 Float            AngleToForceMissTargetFoggy
+  +0x000 Float            AngleToForceMissTargetFoggyDegree
+  +0x124 Float            AngleToForceMissTargetBlizzard
+  +0x000 Float            AngleToForceMissTargetBlizzardDegree
+  +0x128 Float            AngleToForceMissTargetRain
+  +0x000 Float            AngleToForceMissTargetRainDegree
+  +0x12c Float            RangeAttackFiringConeMaxDistanceFoggy
+  +0x130 Float            RangeAttackFiringConeMaxDistanceBlizzard
+  +0x134 Float            RangeAttackFiringConeMaxDistanceRain
+  +0x138 U32              RangeAttackCloseTargetHitPercentageFoggy
+  +0x13c U32              RangeAttackCloseTargetHitPercentageBlizzard
+  +0x140 U32              RangeAttackCloseTargetHitPercentageRain
+  +0x144 U32              RangeAttackTargetNotMovingAwayHitPercentageFoggy
+  +0x0a8 U32              RangeAttackTargetNotMovingAwayHitPercentageBlizzard
+  +0x14c U32              RangeAttackTargetNotMovingAwayHitPercentageRain
+  +0x150 U32              RangeAttackTargetMovingAwayHitPercentageFoggy
+  +0x154 U32              RangeAttackTargetMovingAwayHitPercentageBlizzard
+  +0x158 U32              RangeAttackTargetMovingAwayHitPercentageRain
+  +0x15c Float            WeatherCommentFrequency
+  +0x160 SmallArray<ObjectPtr> FightPacingSettings cls=FightPacingSetting
+  +0x168 Object           CheatKillingSpreeFightPacingSettings cls=FightPacingSetting
+  +0x208 Float            LowHealthPacingRatio
+  +0x7b0 U8               CurrentFightPacingSetting
+  +0x7b1 U8               InitialFightPacingSetting
+  +0x7b2 U8               LowHealthFightPacingSetting
+  +0x7b3 U8               OneOnOneFightPacingSetting
+  +0x7b4 Bool             AllNPCsFightCowards
+  +0x220 Float            KickOpenDuration
+  +0x224 Float            KickStunDuration
+  +0x228 Float            OpenToComboDuration
+  +0x22c Float            NonLethalComboOpenToComboDuration
+  +0x230 Float            CounterDodgeOpenToComboDuration
+  +0x234 Float            KillStreakCoolOffDuration
+  +0x7b5 U8               MaxConsecutiveKicks
+  +0x7b6 Bool             UseWeaponComponentComboLength
+  +0x7b7 U8               ComboLengthUnarmed
+  +0x7b8 U8               ComboLengthHiddenBlade
+  +0x7b9 U8               ComboLengthMedium
+  +0x7ba U8               ComboLengthSmall
+  +0x7bb U8               ComboLengthMachete
+  +0x7bc U8               ComboLengthHeavy
+  +0x7bd U8               ComboLengthLong
+  +0x7be U8               ComboLengthMusket
+  +0x7bf U8               ComboLengthBlunt
+  +0x7c0 U8               ComboLengthDualWield
+  +0x7c1 U8               NPCComboLengthUnarmed
+  +0x7c2 U8               NPCComboLengthHiddenBlade
+  +0x7c3 U8               NPCComboLengthMedium
+  +0x7c4 U8               NPCComboLengthSmall
+  +0x7c5 U8               NPCComboLengthMachete
+  +0x7c6 U8               NPCComboLengthHeavy
+  +0x7c7 U8               NPCComboLengthLong
+  +0x7c8 U8               NPCComboLengthMusket
+  +0x7c9 U8               NPCComboLengthBlunt
+  +0x7fc U8               NPCComboLengthDualWield
+  +0x7ca Bool             DisableSpecialCameras
+  +0x7cb Bool             MixedAttacksConsumeAmmo
+  +0x7cc U8               MinIntervalBetweenAutomaticGunAttacks
+  +0x7cd U8               MaxIntervalBetweenAutomaticGunAttacks
+  +0x7ce Bool             EnableRangedCounterKills
+  +0x7cf Bool             GunCounterKillsConsumeAmmo
+  +0x7d0 Bool             CrossbowCounterKillsConsumeAmmo
+  +0x7d1 U8               MinIntervalBetweenRangedCounterKills
+  +0x7d2 U8               MaxIntervalBetweenRangedCounterKills
+  +0x7d3 Bool             EnableDoubleComboKills
+  +0x7d4 Bool             DoubleComboKillsConsumesAmmo
+  +0x7d5 Bool             DoubleComboKillsChecksAmmoLoaded
+  +0x7d6 U8               NumKillStreaksForInitialDoubleCounter
+  +0x7d7 U8               NumKillStreaksForDoubleCounter
+  +0x6e8 StaticArray<BaseObject> SpecialAttackSettings cls=SpecialAttackSettings
+  +0x484 Float            ThrowSandHurtDurationPlayer
+  +0x488 Float            ThrowSandHurtDurationNPC
+  +0x48c Float            CounterGrabWindow
+  +0x490 Float            CounterGrabBtnMashDelay
+  +0x7d9 U8               CounterGrabBtnMashCount
+  +0x498 U32              TotalMaxFightersInPlayerInnerANDOuterRing
+  +0x49c U32              MaxFightersInPlayerInnerRing
+  +0x4a0 U32              MaxFightersInNPCsInnerRing
+  +0x4a4 U32              MinNavOffset
+  +0x4a8 U32              MaxNavOffset
+  +0x4ac Float            GunnerOuterRingNavDistMax
+  +0x4b0 S32              OasisID_AFSUseKick
+  +0x708 BaseObject       FightTutorialTitle cls=UIString
+  +0x710 BaseObject       CounterGrabTutorial cls=UIString
+  +0x4bc Float            FinalKillSlowMotionDuration
+  +0x4c0 Float            FinalKillSlowMotionIntensity
+  +0x4c4 Float            FinalKillSlowMotionAdjustedDuration
+  +0x7dc Bool             EnableCounterInterrupting
+  +0x7dd Bool             ExtraSpecialSlamAttack
+  +0x7de Bool             ExtraSpecialSpearSweep
+  +0x7df Bool             NewGunSpecialAttack
+  +0x7e0 Bool             NewHeavySpecialAttack
+  +0x7e1 Bool             EnableNPCCombos
+  +0x7e2 Bool             EnableKickAttack
+  +0x7f4 Bool             EnableNewStepDodgeControls
+  +0x801 Bool             EnableNewStepDodgeControls2
+  +0x4e8 Float            StepDodgeControls2TapThreshold
+  +0x7fd Bool             EnableNoFeetButtonWithStepDodge
+  +0x800 Bool             EnableMixedAttacks
+  +0x4ec Float            MixedAttackRange
+  +0x804 Bool             AttackIntention
+  +0x7e7 Bool             FightTestOpponentsHealthBar
+  +0x7e8 Bool             FightTestPacingBoost
+  +0x7f2 Bool             FightStrategyHighlight
+  +0x7f5 Bool             FightTestAppleEnabled
+  +0x7f6 Bool             FightTestDisableMorale
+  +0x7fa Bool             FightTestUseAlternateCounterGrabBtn
+  +0x7fb Bool             FightTestEnableSpectacularKillFightReactions
+  +0x4f0 Object           ReleaseToCrowdAIAction cls=ActionAIData
+  +0x7ff Bool             EnableIntroOutro
+  +0x5b4 U32              MinTargetsForIntro
+  +0x5b8 Float            FightIntroOccurenceTime
+  +0x5bc Float            MinTargetsForWeaponShowOff
+  +0x5c0 Float            WeaponShowOffTime
+  +0x5c4 Float            FightOutroOccurenceTime
+  +0x7a0 SmallArray<BaseObject> HaythamProgressionCharacter cls=ProgressionCharacterSelector
+  +0x7f1 Bool             TapYToThrowWeapon
+  +0x5c8 Float            ChainBladeChargeTime
+  +0x7f3 Bool             InterruptCounterPoseOnButtonPress
+  +0x5cc Float            CounterSlowMotionStartRatio
+  +0x5d0 Float            CounterSlowMotionStartRatioShellshocked
+  +0x5d4 Float            CounterBackInterruptRatio
+  +0x5d8 Float            CounterHurtWeaponPickupDelay
+  +0x5dc Float            ShellshockedAssassinAttackSpeedFactor
+  +0x5e0 Float            AttackHurtOpenWindowRatio
+  +0x5e4 Float            AttackOpenWindowRatio
+  +0x5e8 Float            OpenDefenseOpenWindowRatio
+  +0x5ec Float            BackForthOpenWindowRatio
+  +0x5f0 Float            StunKillOpenWindowRatio
+  +0x5f4 Float            ComboKillOpenWindowRatio
+  +0x5f8 Float            CounterOpenWindowRatio
+  +0x5fc Float            ContextualOpenWindowRatio
+  +0x600 Float            AttackOnGroundOpenWindowRatio
+  +0x604 Float            DoubleCounterOpenWindowRatio
+  +0x444 Float            DoubleComboKillOpenWindowRatio
+  +0x608 Float            MaxAngleToAttractToTarget
+  +0x000 Float            MaxAngleToAttractToTargetDegree
+  +0x60c Float            MaxFightTargetingDistance
+  +0x610 Float            MaxAssassinAttackDistance
+  +0x614 Float            MaxDistanceComboKill
+  +0x618 Float            MaxAssassinUnarmedAttackDistance
+  +0x61c Float            FindNewTargetDelay
+  +0x620 Float            MaxCosAngleToFindTarget
+  +0x000 Float            MaxAngleToFindTargetDegree
+  +0x624 Float            AssassinTargetBoxWidth
+  +0x628 Float            AssassinTargetBoxLength
+  +0x62c Float            NPCTargetBoxWidth
+  +0x630 Float            NPCTargetBoxLength
+  +0x7e9 Bool             HigherPriorityToCloseTarget
+  +0x7eb Bool             AngleHasPriorityOverDistance
+  +0x634 Float            CounterSlowMotionDuration
+  +0x638 Float            CounterSlowMotionIntensity
+  +0x63c Float            SlowMotionAdjustedDuration
+  +0x640 Float            SlowMotionAdjustedDurationShellshocked
+  +0x644 Float            MaxWaitTimeForDefenceCounter
+  +0x648 Float            TimeButtonHeldForParry
+  +0x64c Float            TimeCounterInputIsValid
+  +0x7f8 Bool             DamageOnCounterHurt
+  +0x650 Object           CounterTripMineExplosionAction cls=ActionExplosion
+  +0x694 Float            MinTimeBetweenFightEvents
+  +0x698 Float            MaxTimeBetweenFightEvents
+  +0x7fe U8               NBOpponentTimeDivider
+  +0x69c Float            CounterHorseChargeDuration
+  +0x6a0 Float            MinDistanceStartHorseChargeAttackQTE
+  +0x6a4 Float            MaxDistanceStartHorseChargeAttackQTE
+  +0x6a8 Float            CounterHorseChargeMaxDist
+  +0x7e4 U8               HorseChargeAttackDamage
+  +0x7e5 Bool             EnableNPCsVSNPCsFireLines
+  +0x7e6 Bool             EnableFireLinesAgainstPlayer
+  +0x6ac Float            FireLineReflexShotDistance
+  +0x6b0 Float            FireLineMinDistanceSqr
+  +0x6b4 Float            RegularFirelineRandomDelay
+  +0x6b8 Float            MustFireNowFirelineRandomDelay
+  +0x6bc Float            MustFireNowFirelineQuickShotRandomDelay
+  +0x7ef U8               FireLineVsPlayerNbMembers
+  +0x7f0 U8               FireLineVsPlayerMaxSize
+  +0x6c0 Float            DelayBetweenPlayerFireLines
+  +0x6c4 Float            FireLineEmptyInnerRingDelay
+  +0x6c8 Reference        FireLineReadyCustomActionPack cls=CustomActionPack
+  +0x6cc Reference        FireLineAimCustomActionPack cls=CustomActionPack
+  +0x6d0 Reference        FireLineFireCustomActionPack cls=CustomActionPack
+  +0x6d4 Float            DelayBetweenNPCsVsNPCsFireLines
+  +0x7f7 Bool             EnableGrenadeVolleysAgainstPlayer
+  +0x02c Float            DelayBetweenGrenadeVolleys
+  +0x7f9 U8               GrenadeVolleyNbMembers
+  +0x030 Float            GrenadeVolleyPositionArc
+  +0x034 Float            GrenadeVolleyPositionDist
+  +0x060 Float            GrenadeVolleyMinTargetDistance
+  +0x064 Float            GrenadeVolleyEmptyInnerRingDelay
+  +0x068 Reference        GrenadeVolleyThrowCustomActionPack cls=CustomActionPack
+  +0x06c Float            SnitchDisableAttacksTime
+  +0x070 Float            AngleRatioForMovement
+  +0x074 Float            AngleInterpolatorMultiplier
+  +0x07c Float            MinAngleToAdjustUpperBody
+  +0x000 Float            MinAngleToAdjustUpperBodyDegree
+  +0x08c Float            MaxAngleToAdjustUpperBody
+  +0x000 Float            MaxAngleToAdjustUpperBodyDegree
+  +0x0a4 Float            MaxDistForHeavySlam
+  +0x0f8 Float            MaxDistForHeavySlamKill
+  +0x0fc Float            MaxDistForPassOver
+  +0x100 Float            MaxDistForShootPistol
+  +0x7ea Bool             HackFightStyle
+  +0x148 Enum             HackedFightStyle cls=FightStyle
+  +0x718 BaseObject       VariationHackSettings cls=VariationHackSettings
+  +0x79c BaseObject       TransitionsHackSettings cls=TransitionsHackSettings
+  +0x20c Float            WeaponStatsSpeedRating1
+  +0x210 Float            WeaponStatsSpeedRating2
+  +0x214 Float            WeaponStatsSpeedRating3
+  +0x218 Float            WeaponStatsSpeedRating4
+  +0x21c Float            WeaponStatsSpeedRating5
+  +0x238 Float            CounterStunDuration
+  +0x23c Float            ComboResisteDisableWindow
+  +0x240 Float            AnalogStrafingExponent
+  +0x244 Float            AttackLength
+  +0x248 Float            NPCAttackLength
+  +0x24c Float            NPCSpecialAttackLength
+  +0x250 StaticArray<Float> WeaponScanBoxWidth
+  +0x2d8 StaticArray<Float> WeaponScanBoxHeight
+  +0x360 StaticArray<Float> WeaponScanBoxLength
+  +0x000 Float            MaxAttackInterpolationDistance
+  +0x4e4 Float            MaxAttackInterpolationDistanceSqr
+  +0x3e8 Float            RangeAttack4MInterpolationFactor
+  +0x3ec Float            RangeAttack3MInterpolationFactor
+  +0x3f0 Float            RangeAttack2MInterpolationFactor
+  +0x000 Float            MaxOpenDefenseDistance
+  +0x3f4 Float            MaxOpenDefenseDistanceSqr
+  +0x000 Float            MaxMeatShieldDistance
+  +0x3f8 Float            MaxMeatShieldDistanceSqr
+  +0x3fc StaticArray<Float> DamageMultiplierByTargetArchtype
+  +0x7e3 U8               NPCComboKillFailDamage
+  +0x42c U32              NumberOfAttackParriedBeforeIcon
+  +0x430 Float            BreakDefenceIconTime
+  +0x434 Float            ThrowRocksCoolDownMin
+  +0x438 Float            ThrowRocksCoolDownMax
+  +0x43c U32              DamageNonLethalContextualAttack
+  +0x440 U32              DamageNonLethalContextualCounterKill
+  +0x448 U32              DamageNonLethalContextualStunKill
+  +0x44c Float            MaxAngleRadForValidCliff
+  +0x450 Float            MinHeightForValidCliff
+  +0x454 Float            MaxDistanceFromTargetWhileRunning
+  +0x458 Float            MaxDistanceFromTargetWhileNotRunning
+  +0x45c Float            MaxDistanceFromWallWhileRunning
+  +0x460 Float            MaxDistanceFromWallWhileNotRunning
+  +0x464 Float            MaxDistanceFromLowWallWhileRunning
+  +0x468 Float            MaxDistanceFromLowWallWhileNotRunning
+  +0x46c Float            MaxDistanceFromCliffWhileRunning
+  +0x470 Float            MaxDistanceFromCliffWhileNotRunning
+  +0x474 Float            MinSlowMoFactorContextualAttackWallFront
+  +0x478 Float            MinDistanceForSlowMoFactorContextualAttackWallFront
+  +0x47c Float            MinSlowMoFactorContextualAttackLowWallFront
+  +0x480 Float            MinDistanceForSlowMoFactorContextualAttackLowWallFront
+  +0x494 Float            MinSlowMoFactorContextualAttackCliffFront
+  +0x4b4 Float            MinDistanceForSlowMoFactorContextualAttackCliffFront
+  +0x4b8 Reference        RangedAttackCustomActionPack cls=CustomActionPack
+  +0x4c8 Reference        RangedAttackPistolCustomActionPack cls=CustomActionPack
+  +0x4cc Reference        CounterFailCustomActionPack cls=CustomActionPack
+  +0x4d0 Reference        TargetLockedCustomActionPack cls=CustomActionPack
+  +0x4d4 Reference        FightTauntingCustomActionPack cls=CustomActionPack
+  +0x4d8 Float            TauntVoiceMinDelay
+  +0x4dc Float            PerTeamMemberTauntTimerModifier
+  +0x802 U8               TeamLockCounterMax
+  +0x803 U8               UnavailableTimer
+  +0x4e0 Float            NumAttackForCounterHelp
+== FightManagerDifficultyData ci 0x29347e8 size 0x50 base 0x1 n 23
+  +0x000 Float            UpbeatDuration
+  +0x004 Float            DownbeatDuration
+  +0x008 Float            MinDownbeatDuration
+  +0x00c Float            MaxUpbeatDuration
+  +0x010 Float            UpDownBeatLinearModifierFactor
+  +0x014 U32              MaxFightersEasiest
+  +0x018 U32              MaxFightersHardest
+  +0x01c Float            DesireToRecycleEasiest
+  +0x020 Float            DesireToRecycleHardest
+  +0x024 Float            RecycleTimerDurationEasiest
+  +0x028 Float            RecycleTimerDurationHardest
+  +0x02c Float            EasiestToHardestProgressionTime
+  +0x030 Float            MaxTimeForRecycling
+  +0x034 Float            KilledNPCBonusTime
+  +0x000 Float            MinRecyclePointDistance
+  +0x038 Float            MinRecyclePointDistanceSqr
+  +0x000 Float            MaxRecyclePointDistance
+  +0x03c Float            MaxRecyclePointDistanceSqr
+  +0x000 Float            MinExcludeDistance
+  +0x040 Float            MinExcludeDistanceSqr
+  +0x044 U32              NbrGuardsToKillBeforeTargetDuel
+  +0x048 Float            PlayerArmedGrabNoAttackDuration
+  +0x04c Float            PlayerArmedGrabAttackOnlyFromBehindDuration
+== FightManagerData ci 0x2934848 size 0x5c base 0x1 n 2
+  +0x000 U32              Pad
+  +0x004 BaseObject       NormalSettings cls=0x3c043a23
+== FightPacingSetting ci 0x2937328 size 0xa0 base 0x2 n 42
+  +0x004 String           SettingName
+  +0x008 Float            FightActionsMaximumDelay
+  +0x00c Float            FightActionsMinimumDelay
+  +0x010 Float            KillStreakFightActionsMaximumDelay
+  +0x014 Float            KillStreakFightActionsMinimumDelay
+  +0x018 Float            FightDecisionsMaximumDelay
+  +0x01c Float            FightDecisionsMinimumDelay
+  +0x020 Float            KillStreakFightDecisionsMaximumDelay
+  +0x024 Float            KillStreakFightDecisionsMinimumDelay
+  +0x09c U8               FightActionsPacing
+  +0x09d U8               FightDecisionsPacing
+  +0x09e U8               KillStreakFightActionsPacing
+  +0x09f U8               KillStreakFightDecisionsPacing
+  +0x038 Float            PlayerTargetLockAcquisitionDelay
+  +0x03c Float            CounterDisarmDecisionOffset
+  +0x040 Float            CounterKillDecisionOffset
+  +0x044 Float            ContextualCounterKillDecisionOffset
+  +0x048 Float            CounterLongRangeDecisionOffset
+  +0x04c Float            DoubleCounterKillDecisionOffset
+  +0x050 Float            CounterGrabDecisionOffset
+  +0x054 Float            AttackDecisionOffset
+  +0x058 Float            ComboAttackDecisionOffset
+  +0x05c Float            MaxDecisionPacingDelayViaComboAttack
+  +0x060 Float            OpenDefenseAttackDecisionOffset
+  +0x064 Float            MeatShieldAttackDecisionOffset
+  +0x068 Float            ComboKillDecisionOffset
+  +0x06c Float            ChainBladeAttackDecisionOffset
+  +0x070 Float            PistolAttackDecisionOffset
+  +0x074 Float            CounterHurtDecisionOffset
+  +0x078 Float            CounterThrowDecisionOffset
+  +0x07c Float            CounterChainBladeDecisionOffset
+  +0x080 Float            CounterPistolDecisionOffset
+  +0x084 Float            ContextualAttackDecisionOffset
+  +0x088 Float            DefenseExecutionDecisionOffset
+  +0x08c Float            StunDecisionOffset
+  +0x090 Float            StunKillDecisionOffset
+  +0x094 Float            DodgeDecisionOffset
+  +0x098 Float            HurtedDecisionOffset
+  +0x028 Float            AttackActionOffset
+  +0x02c Float            ComboAttackActionOffset
+  +0x030 Float            OpenDefenseAttackActionOffset
+  +0x034 Float            ChainBladeAttackActionOffset
+== FightManager ci 0x29b2cd8 size 0xa20 base WorldComponent n 23
+  +0x100 BaseObject       Data cls=0xf93b9f6a
+  +0x15c Bool             MoraleEnabled
+  +0x15d Bool             RecyclingSystemEnabled
+  +0x15e Bool             AutoDisableRecyclingSystem
+  +0x15f U8               InitialFightActionsPacing
+  +0x160 U8               InitialFightDecisionsPacing
+  +0x010 Enum             ActivePacing cls=ActiveFightPacing
+  +0x161 U8               CurrentFightActionsPacing
+  +0x162 U8               CurrentFightDecisionsPacing
+  +0x163 U8               CurrentKillStreakFightActionsPacing
+  +0x164 U8               CurrentKillStreakFightDecisionsPacing
+  +0x014 Float            CurrentMaxAttackDelay
+  +0x018 Float            CurrentMinAttackDelay
+  +0x01c Float            CurrentKillStreakMaxAttackDelay
+  +0x020 Float            CurrentKillStreakMinAttackDelay
+  +0x024 Float            CurrentMaxDecisionDelay
+  +0x028 Float            CurrentMinDecisionDelay
+  +0x02c Float            CurrentKillStreakMaxDecisionDelay
+  +0x030 Float            CurrentKillStreakMinDecisionDelay
+  +0x034 Float            CurrentSteeringOuterRingSeparationForceLength
+  +0x000 Bool             PauseFight
+  +0x040 Object           FireLineManager cls=FireLineManager
+  +0x0b0 Object           GrenadeVolleyManager cls=GrenadeVolleyManager
+== FightTask ci 0x29850e0 size 0x2f0 base CharacterTask n 1
+  +0x01c BaseObject       FightContextData cls=0x81f3332e
+== FightStrategy ci 0x29b32f8 size 0x38 base ManagedObject n 12
+  +0x008 SmallArray<ObjectPtr> PrimaryFightStrategyRoles cls=FightStrategyRole
+  +0x010 ObjectPtr        FightStrategyInterruptionController cls=FightStrategyInterruptionController
+  +0x014 ObjectPtr        FightActionsSequencer cls=FightActionsSequencer
+  +0x018 S32              DifficultyRating
+  +0x01c S32              VisualImpact
+  +0x020 Enum             GroupType cls=FightStrategyGroupType
+  +0x024 Float            MinDelayBetweenOccurences
+  +0x034 Bool             IsSimultaneousAttackStrategy
+  +0x028 Enum             FightStrategyType cls=FightStrategyType
+  +0x02c ObjectPtr        CustomRequirement cls=FightStrategyCustomRequirement
+  +0x030 String           StrategyName
+  +0x035 Bool             Enabled
+== FightStrategyRole ci 0x29b3058 size 0x28 base 0x2 n 10
+  +0x004 ObjectPtr        PositionRequirement cls=PositionRequirement
+  +0x008 ObjectPtr        ExcludedPosition cls=PositionRequirement
+  +0x00c ObjectPtr        FightModeRequirement cls=FightModeRequirement
+  +0x010 ObjectPtr        ExcludedFightMode cls=FightModeRequirement
+  +0x014 ObjectPtr        CustomRequirement cls=CustomFightStrategyRoleRequirement
+  +0x020 Bool             ReloadedRangedWeaponRequired
+  +0x021 Bool             SpecificWeaponRequired
+  +0x018 Enum             RequiredWeaponType cls=WeaponType
+  +0x01c Enum             RequiredFighterType cls=FSRFighterType
+  +0x022 Bool             InPosition
+== FightStrategyManager ci 0x29b39d8 size 0x2b0 base MandatoryUniverseComponent n 52
+  +0x008 SmallArray<ObjectPtr> AttackFightStrategies cls=FightStrategy
+  +0x010 SmallArray<ObjectPtr> AgileOffensiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x018 SmallArray<ObjectPtr> AgileDefensiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x020 SmallArray<ObjectPtr> AgileReactiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x028 SmallArray<ObjectPtr> ParanoidOffensiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x030 SmallArray<ObjectPtr> ParanoidDefensiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x038 SmallArray<ObjectPtr> ParanoidReactiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x040 SmallArray<ObjectPtr> BruteOffensiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x048 SmallArray<ObjectPtr> BruteDefensiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x050 SmallArray<ObjectPtr> BruteReactiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x058 SmallArray<ObjectPtr> SwissOffensiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x060 SmallArray<ObjectPtr> SwissDefensiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x068 SmallArray<ObjectPtr> SwissReactiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x070 SmallArray<ObjectPtr> MilitianOffensiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x078 SmallArray<ObjectPtr> MilitianDefensiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x080 SmallArray<ObjectPtr> MilitianReactiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x088 SmallArray<ObjectPtr> LeaderOffensiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x090 SmallArray<ObjectPtr> LeaderDefensiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x098 SmallArray<ObjectPtr> LeaderReactiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x0a0 SmallArray<ObjectPtr> AC3MilitiaOffensiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x0a8 SmallArray<ObjectPtr> AC3MilitiaDefensiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x0b0 SmallArray<ObjectPtr> AC3MilitiaReactiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x0b8 SmallArray<ObjectPtr> AC3RedCoatOffensiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x0c0 SmallArray<ObjectPtr> AC3RedCoatDefensiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x0c8 SmallArray<ObjectPtr> AC3RedCoatReactiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x0d0 SmallArray<ObjectPtr> HaythamOffensiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x0d8 SmallArray<ObjectPtr> HaythamDefensiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x0e0 SmallArray<ObjectPtr> HaythamReactiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x0e8 SmallArray<ObjectPtr> ElTiburonOffensiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x0f0 SmallArray<ObjectPtr> A\B@4I cls=DecisionTreeActionPattern
+  +0x0f8 SmallArray<ObjectPtr> ElTiburonReactiveDecisionTreeActionPatterns cls=DecisionTreeActionPattern
+  +0x100 ObjectPtr        DefaultFightStrategiesInterruptionController cls=FightStrategyInterruptionController
+  +0x104 Reference        StartFightStrategyActionsCustomActionPack cls=CustomActionPack
+  +0x108 Reference        WaitForFightStrategyToStartCustomActionPack cls=CustomActionPack
+  +0x10c Reference        TauntCustomActionPack cls=CustomActionPack
+  +0x110 Reference        PlayerFleeingLeaderCustomActionPack cls=CustomActionPack
+  +0x114 Reference        PlayerFleeingNotLeaderCustomActionPack cls=CustomActionPack
+  +0x118 Reference        PlayerTauntsEnemyCustomActionPack cls=CustomActionPack
+  +0x11c Reference        TauntedByPlayerResistCustomActionPack cls=CustomActionPack
+  +0x120 Reference        GrabbedBegToBeReleasedCustomActionPack cls=CustomActionPack
+  +0x15a Bool             UseFightStrategies
+  +0x15b Bool             FightStrategiesEnabled
+  +0x124 ObjectPtr        MoraleSettings cls=MoraleSettings
+  +0x128 Reference        PartOfFightStrategyFX cls=FX
+  +0x15c U8               PositioningScoreWeight
+  +0x15d U8               DifficultyRatingScoreWeight
+  +0x158 U8               UsageFrequencyScoreWeight
+  +0x159 U8               VisualImpactScoreWeight
+  +0x12c ObjectPtr        FireLineFightActionsPattern cls=DecisionTreeActionPattern
+  +0x130 ObjectPtr        BlockingGuardsFireLineFightActionsPattern cls=DecisionTreeActionPattern
+  +0x134 ObjectPtr        GrenadeVolleyFightActionsPattern cls=DecisionTreeActionPattern
+  +0x138 StaticArray<BaseObject> InitialDelayByGroupType cls=MinMaxInitialDelay
+== CSrvAttackPacing ci 0x29a7000 size 0x60 base CSrvAbstract n 0
+== MoraleSettings ci 0x29b3bd8 size 0x2c base 0x2 n 10
+  +0x004 S32              ModifierValueDisarm
+  +0x008 S32              ModifierValueGunKill
+  +0x00c S32              ModifierValueGunThreaten
+  +0x010 S32              ModifierValueWeaponGrabKill
+  +0x014 S32              ModifierValueAssassinGrabbedAndHurt
+  +0x018 S32              ModifierValueAssassinCritical
+  +0x01c S32              ModifierValueAssassinFlee
+  +0x020 S32              ModifierValueAssassinHurtByStrategy
+  +0x024 S32              ModifierValueAppleOfEden
+  +0x028 Float            ModifierIntervalGunThreaten
+== BerserkParams ci 0x2a48e28 size 0x64 base PushExclusiveReactionParams n 1
+  +0x060 Bool             ForceDeathOnBerserk
+== PlayerHealthSettings ci 0x28fe138 size 0x14 base 0x2 n 4
+  +0x004 Float            HealthRegenDelay
+  +0x008 Float            HealthRegenFrequency
+  +0x010 U8               HealthRegenAmount
+  +0x00c ObjectPtr        HealthRegenCurve cls=AnimTrackFloat
+== ArmorSettings ci 0x28fe058 size 0x10 base 0x2 n 3
+  +0x004 Handle           InventoryItemSettings cls=InventoryItemSettings
+  +0x008 U32              MaxArmorResistance
+  +0x00c U8               PlayerExtraHealth
+== AttributeFromFactorModifier ci 0x299cdc0 size 0xc base 0x2 n 1
+  +0x004 SmallArray<ObjectPtr> Modifiers cls=FactorModifier
+== DamageLevelThresholdTemplate ci 0x299cc40 size 0x30 base ManagedObject n 1
+  +0x008 StaticArray<S32> DamageLevelThresholds
+== DamageData ci 0x2a53068 size 0x14 base 0x2 n 18
+  +0x010 U8               CT_OldSize
+  +0x011 U8               DS_OldSize
+  +0x004 SmallArray<U8>   DamageData
+  +0x00c Enum             Character cls=DamageData::CharacterType
+  +0x000 U8               QuickAtk
+  +0x000 U8               StrongAtk
+  +0x000 U8               ExtraDamageHurtAtk
+  +0x000 U8               CounterQuick
+  +0x000 U8               CounterStrong
+  +0x000 U8               ComboKill
+  +0x000 U8               QuickPunch
+  +0x000 U8               StrongPunch
+  +0x000 U8               Clothesline
+  +0x000 U8               SwordBlock
+  +0x000 U8               ThrowingKnife
+  +0x000 U8               Arrow
+  +0x000 U8               Rock
+  +0x000 U8               Throw
+== DamageEvent ci 0x2a920c0 size 0x28 base Event n 11
+  +0x01c Bool             IsNonLethal
+  +0x01c Bool             IsSpectacular
+  +0x01c Bool             IsDrowning
+  +0x01c Bool             AllowFriendlyFire
+  +0x01c Bool             GenerateDangerEvent
+  +0x01c Bool             IsRanged
+  +0x008 Enum             AttackType cls=AttackType
+  +0x00c S32              DamageLife
+  +0x010 Enum             AttackWeapon cls=WeaponType
+  +0x014 U32              AttackWeaponExtraMoraleHit
+  +0x018 Enum             HitLocation cls=HitLocation
+== FightDamageEvent ci 0x2a23c20 size 0x170 base 0x67f2e868 n 34
+  +0x14d Bool             CalculateDamageFromRankManager
+  +0x054 Enum             ContactType cls=0x9f65e296
+  +0x058 Handle           DamageSourceEntity cls=Entity
+  +0x05c Float            TimeOfImpact
+  +0x030 Vec4             Direction
+  +0x040 Vec4             AttackerPositionAtContact
+  +0x060 S32              ExtraDamageOnHurt
+  +0x064 Float            PushDistance
+  +0x14b Bool             IsCounterPossible
+  +0x14a Bool             IsDeflectPossible
+  +0x148 Bool             IsAttackerWeaponArabian
+  +0x147 Bool             CanOnlyBeBlockedToStun
+  +0x146 Bool             IsLastComboHit
+  +0x145 U8               ComboCount
+  +0x149 U8               StreakAttackCount
+  +0x124 Enum             AttackVariationID cls=VariationID
+  +0x128 Enum             AttackFightStyle cls=FightStyle
+  +0x050 Enum             ComboDirection cls=HitDirection
+  +0x120 Float            ComboAnimationSpeed
+  +0x14c Bool             ForceMountFall
+  +0x140 Bool             IsCrushedByBreakable
+  +0x141 Bool             IsGentlePushed
+  +0x142 Bool             ForceHurtBlock
+  +0x143 Bool             IsOpenDefenseAttack
+  +0x144 Bool             IsOpenStunAttack
+  +0x11c Enum             AttackerMovementDir cls=MovementDirection
+  +0x118 Handle           MeatShieldMainShooter cls=Entity
+  +0x114 Enum             MeatShieldNumShots cls=MeatShieldedNumShots
+  +0x110 Enum             AttackerFoot cls=FightFoot
+  +0x130 BaseObject       AttackWeaponStats cls=WeaponStats
+  +0x070 Object           Response cls=0xfa5340cc
+  +0x068 Enum             DamageRating cls=DamageRating
+  +0x12c Enum             IncapacitateRating cls=IncapacitateRating
+  +0x138 BaseObject       DamageImpactClosestBone cls=BoneHandle
+== FightDamageResponse ci 0x2a23d40 size 0xa0 base 0x2 n 14
+  +0x020 Enum             ResponseType cls=0x224a467b
+  +0x024 Enum             BlockType cls=FightDamageResponse::BlockType
+  +0x028 Enum             DefenseWeapon cls=WeaponType
+  +0x02c Enum             DefenseWeaponDesc cls=WeaponDesc
+  +0x030 Enum             DefenseTool cls=ToolWeaponType
+  +0x049 Bool             IsDoubleHiddenBladeKill
+  +0x044 BaseObject       DefenseWeaponStats cls=WeaponStats
+  +0x034 Handle           Responder cls=Entity
+  +0x010 Vec4             StopPosition
+  +0x04a Bool             BlockMovement
+  +0x038 Enum             CounterThrowDirection cls=FightDamageResponse::CounterThrowDirection
+  +0x03c Enum             DefenseFightFoot cls=FightFoot
+  +0x040 Enum             DefenseVariationID cls=VariationID
+  +0x04b Bool             UseWeaponSpecificAnim
+== ScriptedDamageData ci 0x2a37d28 size 0xac base 0x2 n 8
+  +0x004 Enum             DamageType cls=ScriptedDamageData::DamageType
+  +0x008 Object           CoverZoneCondition cls=ZoneCondition
+  +0x090 U32              PlayerDamage
+  +0x0a8 Bool             NPCInstantKill
+  +0x094 U32              NPCDamage
+  +0x098 U32              HitProbability
+  +0x09c SmallArray<ObjectPtr> BulkList cls=BulkSelector
+  +0x0a4 Handle           Zone cls=Entity
+== WeaponComponent ci 0x2a5e178 size 0x80 base EquippableComponent n 24
+  +0x05e Bool             IsBlunt
+  +0x05e Bool             IsFunny
+  +0x05e Bool             UsePoseID
+  +0x05e Bool             IsRanged
+  +0x05e Bool             AddToThrowableObjectManager
+  +0x000 Bool             IsPickableByNPC
+  +0x000 Bool             IsPickableByPlayer
+  +0x05e Bool             CanSprintWhileCarryingWeapon
+  +0x030 Enum             WeaponType cls=WeaponType
+  +0x034 Enum             WeaponDesc cls=WeaponDesc
+  +0x058 BaseObject       Stats cls=WeaponStats
+  +0x000 S32              RateOfFire
+  +0x000 S32              CloseRangeEfficiency
+  +0x000 S32              LongRangeEfficiency
+  +0x038 Handle           ItemSettings cls=InventoryItemSettings
+  +0x03c Reference        SoundSet cls=SoundSet
+  +0x040 Reference        SecondarySoundSet cls=SoundSet
+  +0x044 Reference        NPCSoundSet cls=SoundSet
+  +0x048 Reference        SpearWeaponHalf cls=Entity
+  +0x04c Reference        SpearJunkHalf cls=Entity
+  +0x050 BaseObjectPtr    RangedWeaponProperties cls=RangedWeaponProperties
+  +0x020 Vec4             PickupOffset
+  +0x05d Bool             UseOverrideAttachBone
+  +0x054 Enum             OverrideAttachBoneID cls=Skeleton::BipedBoneID
+== WeaponStats ci 0x2a5e1d8 size 0x5 base 0x1 n 5
+  +0x000 U8               Speed
+  +0x001 U8               Damage
+  +0x002 U8               MaxCombo
+  +0x003 Bool             EnableParry
+  +0x004 U8               MoraleHit
+== RangedWeaponProperties ci 0x2a5e238 size 0x30 base 0x1 n 13
+  +0x000 Float            CloseRange
+  +0x004 Float            FarRange
+  +0x008 U32              LoadedAmmoCount
+  +0x00c U32              LoadedAmmoCapacity
+  +0x010 U32              AmmoConsumedOnFire
+  +0x02c Bool             IsInfiniteAmmoEnabled
+  +0x02d Bool             IsSilent
+  +0x014 S32              DamageLifeCloseFocus
+  +0x018 S32              DamageLifeFarFocus
+  +0x01c Enum             DamageRating cls=DamageRating
+  +0x020 Enum             IncapacitateRating cls=IncapacitateRating
+  +0x024 Reference        CollisionMaterialFXPack cls=WeaponCollisionMaterialFXPack
+  +0x028 U32              DestReloadStage
+== ComboAttackFightAction ci 0x29b2df8 size 0x78 base FightAction n 3
+  +0x068 U32              NbHits
+  +0x06c Enum             EndCondition cls=ComboEndCondition
+  +0x070 Bool             AllowComboKill
+== CounterKillFightAction ci 0x29b4098 size 0x68 base FightAction n 0
+== FightAction ci 0x29b2d38 size 0x68 base 0x2 n 4
+  +0x004 Enum             CurrentActionState cls=FightActionState
+  +0x008 Float            DelayBeforeAction
+  +0x00c Enum             SoundCategory cls=FightActionSoundCategory
+  +0x010 ObjectPtr        FightActionContainer cls=FightActionContainer
+== AttackFightAction ci 0x29b2d98 size 0x70 base FightAction n 1
+  +0x068 Bool             AllowAttackOnGround
+== CSrvNPCDeath ci 0x2a90780 size 0x6c base CSrvAbstract n 3
+  +0x060 Bool             WasStealthAssassinated
+  +0x060 Bool             DeadBodyEventDisabled
+  +0x05c Float            BroadcastDeathEventIntervalTime
+== CSrvNPCHealth ci 0x2a636d8 size 0x74 base CSrvHealth n 1
+  +0x064 S32              BeatUpLife
+== CSrvPlayerHealth ci 0x28d62e0 size 0xf8 base CSrvHealth n 13
+  +0x064 S32              BrokenHealth
+  +0x068 Float            HealthRegenDelay
+  +0x06c Float            HealthRegenFrequency
+  +0x070 U32              HealthRegenAmount
+  +0x074 ObjectPtr        HealthRegenCurve cls=AnimTrackFloat
+  +0x078 S32              CriticalHealthThreshold
+  +0x07c ObjectPtr        PlayerHealthSettingsOverride cls=PlayerHealthSettings
+  +0x080 Float            BreathLevel
+  +0x088 Bool             BreathPaused
+  +0x089 Bool             BreathMeterReachedCritical
+  +0x08a Bool             ResumeBreathOnSwimTaskInit
+  +0x08b Bool             EmitLowLifeEvent
+  +0x084 Float            ImmunityTime
+== CLBlockingGuard ci 0x2a78f78 size 0xd0 base CLAbstract n 11
+  +0x070 Handle           BlockingPosition cls=GameplayPosition
+  +0x060 Vec4             BlockingOrientation
+  +0x074 Float            WarningThreshold
+  +0x094 Bool             CanWarn
+  +0x078 Float            StartSlowDownDistance
+  +0x07c Float            TurnOnSpotTimeScale
+  +0x080 Enum             RunToBlockingPositionSpeed cls=NavigationSpeed
+  +0x084 Reference        WarningCustomActionPack cls=CustomActionPack
+  +0x088 Reference        TauntCustomActionPack cls=CustomActionPack
+  +0x08c Reference        InitialReactionPack cls=ReactionPack
+  +0x090 Reference        BlockingReactionPack cls=ReactionPack
+== AttackInSmokeParams ci 0x2a9df10 size 0x68 base PushExclusiveReactionParams n 2
+  +0x060 Enum             PreventiveAttack cls=FightSignatureAttack
+  +0x064 Enum             WeaponTypeForAttack cls=WeaponType
+== LowMoraleFleeParams ci 0x29e0ae8 size 0x74 base PushExclusiveReactionParams n 6
+  +0x060 Enum             CrowdInteractionMode cls=CrowdInteractionMode
+  +0x070 Bool             CanChargePlayer
+  +0x071 Bool             CanAskToSpare
+  +0x064 Enum             NavigationSpeed cls=NavigationSpeed
+  +0x068 Reference        PreReactionCustomActionPack cls=CustomActionPack
+  +0x06c Reference        AskToSpareCustomActionPack cls=CustomActionPack
+== CSNPCFightInteractions ci 0x2a49468 size 0x88 base CSAbstract n 0
+== FightCounterKillActionMap ci 0x2948a40 size 0x20 base ActionEnumMap n 2
+  +0x010 SmallArray<BaseObject> Entries cls=FightCounterKillMapEntry
+  +0x018 BaseObject       InvalidEntry cls=FightCounterKillMapEntry
+== FightCounterKillMapEntry ci 0x29489e0 size 0x8 base 0x1 n 7
+  +0x000 Enum             WeaponType cls=WeaponType
+  +0x000 Enum             HitDir cls=HitDirection
+  +0x000 Enum             Foot cls=FightFoot
+  +0x000 Enum             variation cls=VariationID
+  +0x000 Enum             FightStyle cls=FightStyle
+  +0x000 Enum             WeaponDesc cls=WeaponDesc
+  +0x004 U32              ActionAlias
+== FightAttackNormalActionMap ci 0x2949700 size 0x28 base ActionEnumMap n 2
+  +0x010 SmallArray<BaseObject> Entries cls=FightAttackNormalMapEntry
+  +0x018 BaseObject       InvalidEntry cls=FightAttackNormalMapEntry
+== FightAttackNormalMapEntry ci 0x29496a0 size 0x10 base 0x1 n 9
+  +0x000 Enum             WeaponType cls=WeaponType
+  +0x000 Enum             MoveDir cls=MovementDirection
+  +0x000 Enum             range cls=CombatRange
+  +0x000 Enum             Foot cls=FightFoot
+  +0x000 Enum             variation cls=VariationID
+  +0x000 Enum             FightStyle cls=FightStyle
+  +0x004 Enum             Direction cls=HitDirection
+  +0x008 Enum             UnarmedBone cls=UnarmedAttackBone
+  +0x00c U32              ActionAlias
+== FightDataItem ci 0x28c0678 size 0x70 base EntityDataItem n 62
+  +0x008 Bool             IsMoreResistantToCounterDamage
+  +0x008 Bool             NeverAutoExcludeFromFightManager
+  +0x008 Bool             ImmuneToStunBlock
+  +0x008 Bool             ImmuneToIncapacitate
+  +0x008 Bool             IsOneOnOneFighter
+  +0x008 Bool             IsOneOnOneFigherVulnerableToContextualAttacks
+  +0x008 Bool             IsDeserter
+  +0x008 Bool             IsDefenselessWhileAiming
+  +0x008 Bool             IsDazedBySmoke
+  +0x008 Bool             IsBerserk
+  +0x008 Bool             CanOnlyBeBlockedToStun
+  +0x008 Bool             AllowPickupWeapon
+  +0x008 Bool             AllowedToChase
+  +0x008 Bool             AllowedToDoChaseActions
+  +0x008 Bool             AllowedToSearch
+  +0x008 Bool             CanPerformMeleeAttack
+  +0x008 Bool             CanDodge
+  +0x008 Bool             CanAttackFromOuterRing
+  +0x008 Bool             AlwaysPerformLongCombo
+  +0x008 Bool             CanBePartOfFireLine
+  +0x008 Bool             IsSystemicFireLine
+  +0x008 Bool             ShouldDoStaticFireline
+  +0x008 Bool             UseWholeGroupInFireline
+  +0x008 Bool             ShouldRepeatFireline
+  +0x008 Bool             CanBePartOfGrenadeVolley
+  +0x008 Bool             AlwaysMissesRangedWeaponShot
+  +0x008 Bool             CanShootWithoutReload
+  +0x008 Bool             SkipIsSufficientlyArmedAgainstTarget
+  +0x008 Bool             CanPerformGrab
+  +0x008 Bool             ImmuneToMoraleBreak
+  +0x008 Bool             UseRedBallFirstForLowMoraleFlee
+  +0x008 Bool             InfiniteThrowingKnives
+  +0x008 Bool             IsBoardingNeedToDie
+  +0x008 Bool             IsInExitWater
+  +0x010 Enum             Rank cls=0x57540487
+  +0x014 Enum             PreferredWeapon cls=WeaponType
+  +0x018 Enum             SecondPreferredWeapon cls=WeaponType
+  +0x01c Enum             WeaponAbilityInfo cls=WeaponAbility
+  +0x064 BaseObject       AbilityInfo cls=EnemyAbilityInfo
+  +0x020 Enum             DecisionTree cls=DecisionTree_Sig
+  +0x024 Enum             FightRank cls=EnemyRankID
+  +0x028 Enum             FighterType cls=0xfbb5b130
+  +0x068 Bool             IsInterceptSniper
+  +0x069 Bool             CanThrowActualRocks
+  +0x06a Bool             IsInterceptTackler
+  +0x06b Bool             IsBurstSprinter
+  +0x02c Enum             FightCourage cls=NPCFightCourage
+  +0x030 Reference        FightReactionPack cls=ReactionPack
+  +0x034 Enum             PreferredQuadrantPos cls=QuadrantPos
+  +0x038 Enum             PreferredRingDistance cls=RingDistance
+  +0x03c Enum             FSRFighterType cls=FSRFighterType
+  +0x040 S32              RangeWeaponDelay
+  +0x06c Bool             CanMoveWhileReloadingInFight
+  +0x044 Float            IdealLowBoundDistance
+  +0x048 Float            IdealHighBoundDistance
+  +0x04c S32              InitialMorale
+  +0x050 S32              MoraleAdjustmentWhenKilled
+  +0x054 Float            ThrowingKnivesFrequency
+  +0x058 SmallArray<Vec4> PreComputedSpots
+  +0x000 Bool             FightDebugDisplayEnabled
+  +0x000 Bool             DecisionTreeDebugDisplayEnabled
+  +0x060 Enum             ArmorType cls=FightArmorType
+== SpawnNPCParams ci 0x2a19260 size 0xe4 base SpawnCharacterParams n 0
+== NavalDamageZone ci 0x2a80250 size 0x100 base 0x2 n 7
+  +0x040 Enum             State cls=NavalDamageZone::State
+  +0x044 ObjectPtr        ZoneEntity cls=Entity
+  +0x048 Handle           Owner cls=Entity
+  +0x010 Vec4             ZonePosition
+  +0x020 Vec4             FXCurrentPosition
+  +0x030 Vec4             FXDesiredPosition
+  +0x04c BaseObject       NavalDamageZoneSettings cls=NavalDamageZoneSettings
+== ShipDamageEvent ci 0x28f1978 size 0x160 base Event n 20
+  +0x154 Bool             UseOverriddenDamageValue
+  +0x040 Float            OverriddenDamageToHull
+  +0x044 Float            OverriddenDamageToMast
+  +0x048 Float            OverriddenDamageToCrew
+  +0x010 Vec4             ImpactPosition
+  +0x020 Vec4             ImpactDirection
+  +0x030 Vec4             ImpactNormal
+  +0x04c Enum             CollidedType cls=ShipProjectile::CollisionType
+  +0x06c BaseObject       AttackerFactionSelector cls=FactionSelector
+  +0x050 Enum             AmmoType cls=NavalAmmoType
+  +0x054 Float            DamageModifier
+  +0x058 Enum             CrewSide cls=ShipSide
+  +0x05c U32              VolleyID
+  +0x060 Handle           TargetShip cls=Entity
+  +0x064 Handle           IntendedTargetShip cls=Entity
+  +0x068 Handle           DamageSourceEntity cls=Entity
+  +0x155 Bool             SwivelSwaySuccess
+  +0x156 Bool             AllowNullAttacker
+  +0x070 BaseObject       CustomAmmoSettings cls=NavalAmmoSettings
+  +0x157 Bool             ForcedDamage
+== VolleyDamage ci 0x2a17600 size 0x28 base 0x2 n 9
+  +0x020 Bool             HitEvenBehindCover
+  +0x020 Bool             InstantKill
+  +0x004 U32              Damage
+  +0x008 U32              HitProbability
+  +0x00c U32              MissProbability
+  +0x010 U32              SendToEntityMinDelayTime
+  +0x014 U32              SendToEntityMaxDelayTime
+  +0x018 U32              MaxShots
+  +0x01c U32              IgnoreDamageZone
+== FortDamageModifiers ci 0x29f6f98 size 0x40 base ManagedObject n 1
+  +0x008 StaticArray<Float> DamageMultipliers

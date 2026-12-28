@@ -1,0 +1,29 @@
+mark e48 start
+sleep 8000
+sleep 6000
+sleep 8000
+sleep 10000
+fcgive 93b4825aa 1
+sleep 1500
+equip 20
+sleep 1500
+frame e48_pre
+mark e48 aim
+lt -1
+sleep 300
+frame e48_a0
+sleep 500
+frame e48_a1
+sleep 800
+frame e48_a2
+rt 150
+sleep 150
+frame e48_f1
+sleep 500
+frame e48_f2
+sleep 900
+frame e48_f3
+lt 0
+sleep 1500
+frame e48_post
+mark done

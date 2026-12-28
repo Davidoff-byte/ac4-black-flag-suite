@@ -1,0 +1,147 @@
+mark e51 start
+sleep 8000
+fcgive 93b4825aa 1
+sleep 1500
+equip 20
+sleep 2000
+mark b 8AD161FC
+fcdraw 36 1
+sleep 400
+fcrebone 8AD161FC
+fcdraw 1 36
+sleep 700
+frame e51_8AD161FC
+mark b 8D7E045C
+fcdraw 36 1
+sleep 400
+fcrebone 8D7E045C
+fcdraw 1 36
+sleep 700
+frame e51_8D7E045C
+mark b 91F26FCE
+fcdraw 36 1
+sleep 400
+fcrebone 91F26FCE
+fcdraw 1 36
+sleep 700
+frame e51_91F26FCE
+mark b 92601CC7
+fcdraw 36 1
+sleep 400
+fcrebone 92601CC7
+fcdraw 1 36
+sleep 700
+frame e51_92601CC7
+mark b 96B86E97
+fcdraw 36 1
+sleep 400
+fcrebone 96B86E97
+fcdraw 1 36
+sleep 700
+frame e51_96B86E97
+mark b 98E77ADE
+fcdraw 36 1
+sleep 400
+fcrebone 98E77ADE
+fcdraw 1 36
+sleep 700
+frame e51_98E77ADE
+mark b 9A571186
+fcdraw 36 1
+sleep 400
+fcrebone 9A571186
+fcdraw 1 36
+sleep 700
+frame e51_9A571186
+mark b B6938BD1
+fcdraw 36 1
+sleep 400
+fcrebone B6938BD1
+fcdraw 1 36
+sleep 700
+frame e51_B6938BD1
+mark b C832BA13
+fcdraw 36 1
+sleep 400
+fcrebone C832BA13
+fcdraw 1 36
+sleep 700
+frame e51_C832BA13
+mark b CDB3A1CE
+fcdraw 36 1
+sleep 400
+fcrebone CDB3A1CE
+fcdraw 1 36
+sleep 700
+frame e51_CDB3A1CE
+mark b D27C95DF
+fcdraw 36 1
+sleep 400
+fcrebone D27C95DF
+fcdraw 1 36
+sleep 700
+frame e51_D27C95DF
+mark b DD08B492
+fcdraw 36 1
+sleep 400
+fcrebone DD08B492
+fcdraw 1 36
+sleep 700
+frame e51_DD08B492
+mark b ED3B27C2
+fcdraw 36 1
+sleep 400
+fcrebone ED3B27C2
+fcdraw 1 36
+sleep 700
+frame e51_ED3B27C2
+mark b EEF1099C
+fcdraw 36 1
+sleep 400
+fcrebone EEF1099C
+fcdraw 1 36
+sleep 700
+frame e51_EEF1099C
+mark b F4282803
+fcdraw 36 1
+sleep 400
+fcrebone F4282803
+fcdraw 1 36
+sleep 700
+frame e51_F4282803
+mark b F58E778C
+fcdraw 36 1
+sleep 400
+fcrebone F58E778C
+fcdraw 1 36
+sleep 700
+frame e51_F58E778C
+mark b FA76F582
+fcdraw 36 1
+sleep 400
+fcrebone FA76F582
+fcdraw 1 36
+sleep 700
+frame e51_FA76F582
+mark b 1630ABF4
+fcdraw 36 1
+sleep 400
+fcrebone 1630ABF4
+fcdraw 1 36
+sleep 700
+frame e51_1630ABF4
+mark b 60D2CD32
+fcdraw 36 1
+sleep 400
+fcrebone 60D2CD32
+fcdraw 1 36
+sleep 700
+frame e51_60D2CD32
+mark b 3A835926
+fcdraw 36 1
+sleep 400
+fcrebone 3A835926
+fcdraw 1 36
+sleep 700
+frame e51_3A835926
+mark done

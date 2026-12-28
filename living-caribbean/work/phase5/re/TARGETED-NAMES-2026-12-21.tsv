@@ -1,0 +1,36 @@
+address	name	confidence	evidence
+0x12FEB00	NavalBoarding__ExecuteOutcome	high	compares token *(this+16) with "Free"/"Seize" then sub_56A210(this+16,"Sink"); calls sub_12F6820/sub_12FEA00/sub_12F66E0; only caller sub_1302B30
+0x12F6820	NavalBoarding__DoFree	medium	Free branch of sub_12FEB00; posts 16-byte msg (vt 0x26C5A5C) code 18 with target ship handle ctx+212 via sub_649FE0
+0x12FEA00	NavalBoarding__DoSeize	medium	Seize branch; sub_1135B40(541), v2[237]=v2[242], sub_10A9420(shipType,...); msg code 19
+0x12F66E0	NavalBoarding__DoSink	medium	Sink branch; msg code 20; builds ShipInfoEvent via sub_1082810 type 55 at +12, tier clamp <=2 at +3520
+0x12EE300	NavalBoarding__PostOrderEvent	high	allocs 224 (sub_10828B0) NavalOrderEvent ctor sub_1932A50; +48 ship ctx+208, +168 ship ctx+212, +204 flag, token string copy, +152 outcome mask; posts sub_649FE0
+0x12CA530	NavalBoarding__TokenToMask	high	token -> 1 Free / 2 Seize / 4 Sink / 8 (ctx+639) / 9 default
+0x12D16F0	NavalBoarding__LogOutcome	medium	calls sub_107EC20 which logs telemetry tag "NAVAL_SINK" with ship type ctx[242] and token
+0x56A210	StringHolder__Equals	high	strcmp of holder string against a C string; used for "Sink" test
+0x130CA30	NavalBoarding__BuildOptionList	medium	builds 72-byte option records, availability mask *(ctx[55]+316), bytes ctx+641..643; does not write ctx+16
+0x12B3360	NavalOutcome__InvalidName	high	returns "INVALID"
+0x12B3370	NavalOutcome__FreeName	high	returns "Free"
+0x12B3380	NavalOutcome__SeizeName	high	returns "Seize"
+0x12B3390	NavalOutcome__SinkName	high	returns "Sink"
+0x1B89900	NavalOutcomeUI__SetSelectedToken	medium	copies selected option record name (rec+12) into this+224; defaults to "Sink" when the list is empty
+0x1B8E9F0	NavalOutcomeUI__MapTokenToItem	low	vtable data 0x2721BD0; maps this+224 token to sub-objects
+0x13CE110	NotorietyHunters__SpawnForLevel	high	asm: per wanted level [mgr+0BCh] reads [[settings+0A0h]+level*4-4]; per element: 0x60 request, 0x98 SpawnShipParams (sub_197B9A0), sub_12FBD20 copies ship list into params+0x30, sub_4FEE80(req,5,params), sub_569560
+0x13D2620	NotorietyHunters__SpawnForLevel_thunk	medium	thunk/jump to 0x13CE110 (define_func done in temp copy only)
+0x197B9A0	SpawnShipParams__ctor	high	sets vt 0x270A538 (SpawnShipParams), size 0x98
+0x12FBD20	SpawnShipParams__SetShipList	medium	copies a 4-byte-element array from the settings entry into SpawnShipParams+0x30
+0xAFF2B0	FlashGetURL__Dispatch	high	parses "Print:", "PrintAsBitmap:", "FSCommand:", "script" prefixes
+0xAED1C0	GFx__HandleBuiltinFSCommand	medium	FSCommand: branch target; handles "launch" and "embedded:"; not the game-command route
+0x803E50	MenuHandler__OnFSCommandSend	high	thiscall(this,int*out,int,int count,wchar_t**args,int) retn 14h, args[0]=command id; proven live by ac4map pause-menu entry
+0xA28A50	XInputPad__Poll	high	copies cur bytes 464..479 to prev 448..463; byte 475 = wButtons&0x100 (LEFT_SHOULDER), 474 = LT>30, 477 = RB, 476 = RT>30
+0xA38E50	Pad__IsButtonPressed	high	returns !prev[448+i] && cur[464+i] (gate CS +924, word +922)
+0xA38ED0	Pad__IsButtonReleased	medium	mirror of sub_A38E50 (cur off, prev on)
+0x801E20	PadEvents__FireButtonEdges	high	loops i<16 with name table off_27BEE60, fires "FirePadButtonPressed/Released"; index 11 named "ShoulderLeft2" = LB
+0xA065D0	Input__DetectActivePad	medium	XInputGetState per slot, sets M+1892, notifies dword_4DD991C/dword_27F63C0; no button read
+0xA09170	InputManager__CreateSingleton	high	allocs 60 bytes vt 0x25A52B0, stores in dword_4DD5EDC, then sub_A1B940
+0x65E700	PadButtonReader__ctor	medium	sets vt 0x1E5C4F8, sub_A062A0(0), clears fields, appends one null slot to its array
+0xA0C590	InputForward__VSlot31	low	jmp [[this+0x760]]+0x7C; object type at +0x760 not resolved
+0xA0C5E0	InputForward__VSlot36	low	jmp [[this+0x760]]+0x90
+0xA0C630	InputForward__VSlot41	low	jmp [[this+0x760]]+0xA4
+0xA0C680	InputForward__VSlot46	low	jmp [[this+0x760]]+0xB8
+0xA0C6D0	InputForward__VSlot51	low	jmp [[this+0x760]]+0xCC
+0xA0C720	InputForward__VSlot56	low	jmp [[this+0x760]]+0xE0

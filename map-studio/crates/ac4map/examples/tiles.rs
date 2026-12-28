@@ -1,0 +1,8 @@
+//! The ground tiles of cells and the material each uses. args: forge, cell names...
+use ac4map::{datafile::Datafile, query}; use std::collections::BTreeMap;
+fn main() { let a: Vec<String> = std::env::args().collect(); let f = std::path::Path::new(&a[1]); let l = query::load_entries(f).unwrap().entries;
+    let mut names: BTreeMap<u64, (u32, String, String)> = BTreeMap::new(); let mut open = BTreeMap::new();
+    for e in &l { let Ok(b) = query::read_entry_bytes(f, e.offset, e.size_on_disk as u32) else { continue }; let Ok(d) = Datafile::parse(&b) else { continue }; for r in &d.records { names.entry(r.id).or_insert((r.class, r.name.clone(), e.info.name.clone())); } if e.info.type_hash == 0xE1C72FA2 || a[2..].iter().any(|c| c == &e.info.name) { open.insert(e.file_id, (e.info.name.clone(), d)); } }
+    let ids = |b: &[u8]| b.windows(8).map(|w| u64::from_le_bytes(w.try_into().unwrap())).filter(|v| v >> 32 > 0 && v >> 32 < 64).collect::<Vec<_>>();
+    for c in &a[2..] { let (_, (_, d)) = open.iter().find(|(_, x)| &x.0 == c).unwrap(); println!("== {c}"); for r in d.records.iter().filter(|r| r.class == 0x0984415E && r.name.contains("Terrain")) { println!(" {} {} B", r.name, r.body.len());
+        for m in ids(&r.body) { if let Some(x) = names.get(&m) { if x.0 == 0x0984415E { continue } println!("   {m:#x} {:08X} {} in {}", x.0, x.1, x.2); if let Some((_, t)) = open.get(&m) { let mut seen = vec![]; for n in ids(&t.records[0].body) { if let Some(y) = names.get(&n) { if y.0 == 0x85C817C3 && !seen.contains(&n) { seen.push(n); println!("      {n:#x} {} in {}", y.1, y.2) } } } } } } } } }

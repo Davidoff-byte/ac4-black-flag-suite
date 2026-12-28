@@ -1,0 +1,24 @@
+mark e29 start
+sleep 6000
+fcgive 93b4825aa 1
+sleep 2000
+mark e29 bb
+equip 20
+sleep 800
+lt -1
+sleep 2000
+rt 250
+sleep 1500
+lt 0
+sleep 1000
+mark e29 pistol
+equip 1
+sleep 800
+lt -1
+sleep 2000
+rt 250
+sleep 300
+frame e29_pistol
+sleep 1500
+lt 0
+mark done

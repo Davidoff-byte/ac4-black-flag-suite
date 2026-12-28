@@ -1,0 +1,39 @@
+LIVING CARIBBEAN N30 FOR D:\AC4-MAIN\game  (staged 2026-12-26, NOT installed)
+
+Close the game first. Nothing is deleted: old files are moved to a backup folder.
+
+A. SWAP N29s -> N30
+0. Check that these are what is there now (sha256 starts with):
+     CommunityPatches\modules\ZZ_LivingCaribbean.dll   4207158a
+     LivingCaribbean\AC4LivingCaribbean.ini            7301ff92
+     LivingCaribbean\page.dat                          1b2b3b2d
+     LivingCaribbean\chart-land.bin                    a91c8886  (the same in N30)
+     Mods\EditorMenuUI\DataPC_EditorMenuUI.forge       4e7874a6
+   If the ini differs, it was changed by hand: do not overwrite it, only add the line WorldMenus=1 under OwnForts=1.
+   If the EditorMenuUI file differs, skip step 4: the merged one here was made from 4e7874a6.
+1. Make a folder D:\AC4-MAIN\backup\<date>-pre-LC-N30. COPY into it and compare:
+     %LOCALAPPDATA%\LivingCaribbean               as progress-LivingCaribbean   (the war, captains, chart)
+     D:\AC4-MAIN\game\saves                as saves                      (the game's saves)
+     Mods\LivingCaribbeanUI\DataPC_LivingCaribbeanUI.forge   as old-page        (the mod writes this file itself)
+2. MOVE into its folder old-mod: the DLL, the ini, page.dat and the EditorMenuUI file of step 0. chart-land.bin stays.
+3. Copy the DLL, the ini and page.dat from living-caribbean to the same places in D:\AC4-MAIN\game.
+4. Copy the EditorMenuUI file from pause-menu-for-AC4-MAIN-only to the same place.
+   This is the map editor's pause menu plus 9 lines for Living Caribbean.
+   Without it the objects still work, but after 3 seconds the small window opens instead of the big page.
+5. Compare with SHA256SUMS.txt.
+6. Start the game. The mod makes its pause page again on this start. If it says "Restart the game once", do that.
+
+PROGRESS: do NOT touch %LOCALAPPDATA%\LivingCaribbean in the swap. N30 reads and goes on with the N29s progress as it is.
+If the progress still has 30 captains, the first start keeps 20 and leaves the old file beside it as fleets-30.txt, as N29s does.
+
+B. BACK FROM N30 TO N29s
+1. Close the game. MOVE the DLL, the ini, page.dat and the EditorMenuUI file into a new folder in the backup.
+2. MOVE the four files from old-mod back to where they were, and copy old-page back over Mods\LivingCaribbeanUI\DataPC_LivingCaribbeanUI.forge.
+3. Progress, one of two:
+   KEEP what was played with N30: do nothing. N29s reads it.
+   AS IT WAS BEFORE THE SWAP: move %LOCALAPPDATA%\LivingCaribbean into the backup folder, then copy progress-LivingCaribbean
+   there under the name LivingCaribbean. The game's own saves are in "saves", only needed if those should go back too.
+
+ONLY OFF, WITHOUT GOING BACK: WorldMenus=0 in LivingCaribbean\AC4LivingCaribbean.ini.
+
+The folder pause-menu-for-AC4-MAIN-only holds the game's own menu movie. It is for this PC only and never goes into a public file.

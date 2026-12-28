@@ -1,0 +1,10 @@
+mark e28 start
+sleep 2000
+lt -1
+sleep 1500
+rt 150
+sleep 7000
+rt 150
+sleep 7000
+lt 0
+mark done

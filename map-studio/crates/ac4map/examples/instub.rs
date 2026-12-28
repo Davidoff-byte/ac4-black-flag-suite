@@ -1,0 +1,9 @@
+//! Records of added things in a mod's place files whose matrix is near a point, and every id they name: where it is held. args: mod forge, x y z
+use ac4map::{datafile::Datafile, entity, modmap::companions, query}; use std::collections::*;
+fn main() { let a: Vec<String> = std::env::args().collect(); let m = std::path::Path::new(&a[1]); let c: Vec<f32> = a[2..5].iter().map(|v| v.parse().unwrap()).collect();
+    let mine: Vec<(u64, u32, String, Datafile)> = query::load_entries(m).unwrap().entries.iter().filter_map(|e| Some((e.file_id, e.info.type_hash, e.info.name.clone(), Datafile::parse(&query::read_entry_bytes(m, e.offset, e.size_on_disk as u32).ok()?).ok()?))).collect();
+    let mut at: HashMap<u64, Vec<(String, u32, String)>> = HashMap::new(); for (id, _, n, d) in &mine { at.entry(*id).or_default().push(("FILE".into(), 0, n.clone())); for r in &d.records { at.entry(r.id).or_default().push((r.name.clone(), r.class, n.clone())); } }
+    for (_, _, n, d) in &mine { if !n.starts_with("Cell") { continue } let listed: HashSet<u64> = companions(&d.prefetch).unwrap().into_iter().collect();
+        for r in &d.records { if r.body.len() < 90 { continue } let Ok(Some(t)) = entity::parse_transform(&r.body[13..]) else { continue }; let q = t.matrix[3]; if (0..3).any(|i| (q[i] - c[i]).abs() > 0.3) { continue }
+            println!("== {n} {:x} {} class {:x} {} bytes", r.id, r.name, r.class, r.body.len()); let mut seen = HashSet::new();
+            for (o, x) in r.body.windows(8).enumerate().map(|(o, w)| (o, u64::from_le_bytes(w.try_into().unwrap()))) { if x > u32::MAX as u64 && x < 1 << 38 && seen.insert(x) { if let Some(v) = at.get(&x) { println!("  +{o:x} {x:x} {} {:?}", if d.records.iter().any(|r| r.id == x) { "here" } else if listed.contains(&x) { "listed" } else { "-" }, v.iter().take(3).collect::<Vec<_>>()); } else { println!("  +{o:x} {x:x} NOT IN MOD"); } } } } } }

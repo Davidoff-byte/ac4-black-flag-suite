@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AC4 Map Studio</title>
+<link rel="stylesheet" href="/style.css">
+<script type="importmap">{"imports":{"three":"/vendor/three.module.min.js","three/addons/controls/OrbitControls.js":"/vendor/OrbitControls.js"}}</script>
+</head>
+<body>
+<header>
+  <h1>Map Studio</h1>
+  <select id="map" aria-label="Map"></select>
+  <input id="name" placeholder="Name your map" maxlength="40" aria-label="Name of your map">
+  <button id="save">Save</button>
+  <select id="open" aria-label="Open a saved map"><option value="">Open…</option></select>
+  <button id="share" title="Save this map as a small .ac4map file you can send to someone">Share…</button>
+  <button id="import" title="Open an .ac4map file someone sent you">Open a shared map…</button>
+  <input id="file" type="file" accept=".ac4map" hidden>
+  <span class="gap"></span>
+  <button id="undo" title="Ctrl+Z">Undo</button>
+  <button id="redo" title="Ctrl+Y">Redo</button>
+  <button id="remove">Remove from game</button>
+  <button id="install" class="main">Put in game</button>
+  <button id="quit" title="Close Map Studio">Quit</button>
+</header>
+<main>
+  <aside id="left">
+    <section>
+      <h2>Overview map</h2>
+      <canvas id="mini" width="520" height="400"></canvas>
+      <p class="hint">Click the map to go there.</p>
+    </section>
+    <section id="land" hidden>
+      <h2>Shape the land</h2>
+      <div id="tools" role="group" aria-label="Brush"></div>
+      <div id="paints" role="group" aria-label="Kind of ground" hidden></div>
+      <div id="plants" role="group" aria-label="What to plant" hidden></div>
+      <label>Size <output id="bsizev"></output><input id="bsize" type="range" min="3" max="40" step="1" value="10"></label>
+      <label>Strength <output id="bstrv"></output><input id="bstr" type="range" min="5" max="100" step="5" value="50"></label>
+      <p id="toolhint" class="hint">Pick a brush, then drag over the ground.</p>
+    </section>
+    <section class="grow">
+      <h2>Add something</h2>
+      <div id="kinds" role="group" aria-label="What to add"></div>
+      <input id="find" type="search" placeholder="crate, barrel, bench, palm…" aria-label="Search props">
+      <div id="props" aria-label="Props"></div>
+    </section>
+    <section id="sky" hidden>
+      <h2>Sky and sea</h2>
+      <label>Weather<select id="sweather"></select></label>
+      <div class="two">
+        <label>Hour on arrival<input id="shour" type="number" min="0" max="24" step="0.5" placeholder="as it is"></label>
+        <label>Waves, 0 to 12<input id="ssea" type="number" min="0" max="12" step="1" placeholder="as it is"></label>
+      </div>
+      <label class="check"><input id="sstill" type="checkbox"> The clock stands still</label>
+    </section>
+  </aside>
+  <div id="stage">
+    <canvas id="view"></canvas>
+    <div id="busy" hidden></div>
+    <div id="placing" hidden></div>
+    <div id="build" hidden></div>
+    <p id="status" role="status" hidden title="Click to close"></p>
+    <div id="keys">Drag to look · right-drag or WASD to travel · wheel to zoom · click a prop, then drag it</div>
+  </div>
+  <aside id="right">
+    <section id="sel" hidden>
+      <h2 id="selname"></h2>
+      <p id="selnote" class="hint"></p>
+      <p id="stand" class="warn" hidden>Nobody can stand here, so it won’t appear in the game. Move it onto the green ground.</p>
+      <div id="quest" hidden>
+        <label>Name (only you see this)<input id="qname" maxlength="40"></label>
+        <label>What the game says when it’s picked up<select id="qword"></select></label>
+        <div class="two">
+          <label>Part of<select id="qgoal"></select></label>
+          <label>Reward, R<input id="qpay" type="number" min="0" max="100000" step="50"></label>
+        </div>
+        <label class="check"><input id="qfinish" type="checkbox"> Bring the others here. This one appears only when you have the rest of the goal.</label>
+        <p id="qsum"></p>
+      </div>
+      <div id="boat" hidden>
+        <label>Takes Edward to<select id="bto"></select></label>
+        <label>Name in the game’s menu<input id="bname" maxlength="40"></label>
+        <p id="bsum"></p>
+      </div>
+      <div id="walk" hidden>
+        <p id="wsum"></p>
+        <div class="row"><button id="wdraw">Draw where he walks</button><button id="wclear" hidden>His usual walk</button></div>
+        <div id="wmore" hidden><div id="wstill">
+          <label class="check"><input id="wround" type="checkbox"> From the last stop on to the first, instead of back the same way</label>
+          <label>Seconds he stands at each stop<input id="wstand" type="number" min="0" max="600" step="1"></label>
+        </div></div>
+      </div>
+      <div class="grid3">
+        <label>East<input id="px" type="number" step="0.1"></label>
+        <label>North<input id="py" type="number" step="0.1"></label>
+        <label>Height<input id="pz" type="number" step="0.1"></label>
+      </div>
+      <label>Turn <output id="rzv"></output><input id="rz" type="range" min="-180" max="180" step="1"></label>
+      <div class="row">
+        <button id="drop">Drop to ground</button>
+        <button id="copy">Copy</button>
+        <button id="apart" title="Move or delete the parts of this building one by one" hidden>Take apart</button>
+        <button id="del">Delete</button>
+      </div>
+      <p class="hint">Shift-drag: up and down · Q / E: turn · C: copy · Del: delete</p>
+    </section>
+    <section id="quests" hidden>
+      <h2>Quests</h2>
+      <ul id="qlist"></ul>
+      <p id="qbad" class="warn" hidden></p>
+      <div id="qedit" hidden></div>
+    </section>
+    <section class="grow">
+      <h2>Your changes <span id="count"></span></h2>
+      <ul id="changes"></ul>
+    </section>
+  </aside>
+</main>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

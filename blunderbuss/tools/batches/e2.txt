@@ -1,0 +1,16 @@
+mark e2 start
+addon b0fd20646
+sleep 3000
+ess
+fcgive aae32a46e 1
+fcgive aae32a46f 1
+sleep 1000
+fcgive aae329f30 20
+fcgive 93b4825aa 1
+sleep 3000
+fcstatus
+ess
+equip 20
+sleep 2000
+frame e2_equip
+mark done

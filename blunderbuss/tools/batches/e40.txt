@@ -1,0 +1,25 @@
+mark e40 start
+sleep 8000
+fcpeek 4E1CC54 1
+fcgive 93b4825aa 1
+sleep 1500
+equip 20
+sleep 1500
+fcdump 1
+sleep 300
+equip 1
+sleep 1500
+fcdump 2
+sleep 300
+equip 20
+sleep 1500
+fcdump 3
+sleep 300
+equip 1
+sleep 1500
+fcdump 4
+sleep 300
+equip 20
+sleep 1500
+fcdump 5
+mark done

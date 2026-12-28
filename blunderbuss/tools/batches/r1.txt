@@ -1,0 +1,19 @@
+mark r1 start
+sleep 6000
+equip 20
+sleep 2500
+frame r1_back
+lt -1
+sleep 1600
+frame r1_aim
+rt 150
+sleep 250
+frame r1_fire
+sleep 900
+frame r1_reload
+lt 0
+sleep 5000
+frame r1_holster
+sleep 5000
+status
+mark done

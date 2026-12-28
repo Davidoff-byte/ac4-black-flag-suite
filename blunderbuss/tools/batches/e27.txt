@@ -1,0 +1,23 @@
+mark e27 start
+sleep 6000
+fcslot 0
+fcgive 93b4825aa 1
+sleep 3000
+fcvis 33
+lt -1
+sleep 2000
+frame e27_all
+fchide 18 1
+sleep 500
+frame e27_no18
+fchide 33 1
+sleep 500
+frame e27_none
+fchide 33 0
+lt 0
+sleep 1500
+frame e27_wide_no18
+fchide 18 0
+sleep 500
+frame e27_wide_all
+mark done

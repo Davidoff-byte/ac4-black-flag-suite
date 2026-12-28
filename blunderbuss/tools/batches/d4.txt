@@ -1,0 +1,27 @@
+mark d4 start
+sleep 3000
+lt -1
+sleep 1500
+rt 150
+sleep 3000
+lt 0
+sleep 4000
+mark blowpipe
+equip 16
+sleep 2500
+lt -1
+sleep 1500
+rt 150
+sleep 2000
+lt 0
+sleep 2000
+mark pistol
+equip 1
+sleep 1500
+lt -1
+sleep 1200
+rt 150
+sleep 2000
+lt 0
+sleep 2000
+mark done

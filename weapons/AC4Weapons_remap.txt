@@ -1,0 +1,58 @@
+# mode	from	to	note   (generated 2026-12-13: same block + same clip suffix, family -> tomahawk)
+tomahawk	9b67e21a	9b67e222	HumanGround_Assassination2 musket_fall_kill_ass
+tomahawk	9b67e21c	9b67e221	HumanGround_Assassination2 musket_fall_kill_npc
+tomahawk	9b67e21d	9b67e224	HumanGround_Assassination2 musket_jump_air_kill_ass
+tomahawk	9b67e21e	9b67e225	HumanGround_Assassination2 musket_jump_air_kill_npc
+tomahawk	9b67e234	9b67e225	HumanGround_Assassination2 incapacite_jump_air_kill_npc
+tomahawk	9b67e235	9b67e224	HumanGround_Assassination2 incapacite_jump_air_kill_ass
+tomahawk	9b67e238	9b67e221	HumanGround_Assassination2 incapacite_fall_kill_npc
+tomahawk	9b67e239	9b67e222	HumanGround_Assassination2 incapacite_fall_kill_ass
+tomahawk	9b67e242	9b67e23f	HumanGround_Assassination2 musket_jump_air_poss_ass
+tomahawk	9b67e243	9b67e23e	HumanGround_Assassination2 musket_jump_air_poss_npc
+tomahawk	9b67e278	9b67e284	HumanGround_Assassination2 musket_air_unsheathe_footl_a
+tomahawk	9b67e28a	9b67e286	HumanGround_Assassination2 musket_air_unsheathe_footr_a
+tomahawk	9b67e28b	9b67e284	HumanGround_Assassination2 musket_air_unsheathe_footl_a
+tomahawk	9b67e28c	9b67e286	HumanGround_Assassination2 musket_air_unsheathe_footr_a
+tomahawk	9b67e2d9	9b67e22c	HumanGround_Assassination2 unarmed_run_front_kill_ass
+tomahawk	9b67e2da	9b67e22e	HumanGround_Assassination2 unarmed_run_front_kill_npc
+tomahawk	9b67e2db	9b67e22b	HumanGround_Assassination2 unarmed_run_front_positionf_ass_footr
+tomahawk	9b67e2dc	9b67e22d	HumanGround_Assassination2 unarmed_run_front_positionf_npc_footr
+tomahawk	9b67e349	9b67e34b	HumanGround_Assassination2 unarmed_run_back_positionf_npc_footr
+tomahawk	9b67e34a	9b67e34c	HumanGround_Assassination2 unarmed_run_back_kill_npc
+tomahawk	9b67e350	9b67e22e	HumanGround_Assassination2 sword_run_front_kill_npc
+tomahawk	9b67e352	9b67e22d	HumanGround_Assassination2 sword_run_front_positionf_npc_footr
+tomahawk	9b67e35b	9b67e22b	HumanGround_Assassination2 sword_run_front_positionf_ass_footr
+tomahawk	9b67e35c	9b67e22c	HumanGround_Assassination2 sword_run_front_kill_ass
+# bow on the blowpipe (hand-mapped 2026-12-13 from clip names; a remapped alias that does not play (ret 0) falls back to the original)
+bow	8176f302	8176f2ef	quickshot unsheath center -> bow focus unsheathed front to aim
+bow	8176f303	8176f2f0	unsheath 90 left -> waitturn left90 to aim
+bow	8176f304	8176f2f1	unsheath 180 left -> waitturn left180 to aim
+bow	8176f305	8176f2f2	unsheath 90 right -> waitturn right90 to aim
+bow	8176f306	8176f2f3	unsheath 180 right -> waitturn right180 to aim
+bow	8176f2f4	8176f2e0	quickshot shoot -> bow reflex front center
+bow	8176f2f5	8176f2e0	quickshot shoot -> bow reflex front center
+bow	8176f2f6	8176f2e0	quickshot shoot -> bow reflex front center
+bow	8176f2f7	8176f2e0	quickshot shoot -> bow reflex front center
+bow	8176f307	8176f2e0	quickshot shoot -> bow reflex front center
+bow	8176f2f8	8176f2e5	quickshot sheath -> bow reflex front to wait
+bow	8176f2f9	8176f2e5	quickshot sheath -> bow reflex front to wait
+bow	8176f2fa	8176f2e5	quickshot sheath -> bow reflex front to wait
+bow	8176f2fb	8176f2e5	quickshot sheath -> bow reflex front to wait
+bow	8176f2fc	8176f2e5	quickshot sheath -> bow reflex front to wait
+bow	9f92400a	c42ed029	beam idle -> bow beam aim up right wait
+bow	9f92400b	c42ed02a	beam shoot -> bow beam shoot up right
+bow	9f92400c	c42ed02b	beam reload -> bow beam shoot to aim
+bow	9f92400d	c42ed028	beam unsheath B -> bow beam unsheath to aim
+bow	9f92400e	c42ed028	beam unsheath A -> bow beam unsheath to aim
+bow	9f92400f	2710b192	beam sheath -> bow beam cancel to sheath
+bow	9f924010	2710b192	beam sheath -> bow beam cancel to sheath
+bow	9f924000	c42ed029	focus aim wait -> bow beam aim wait
+bow	9f924001	c42ed02a	focus shoot -> bow beam shoot
+bow	9f924002	2710b192	focus sheath -> bow beam cancel to sheath
+bow	9f924003	2710b192	focus sheath -> bow beam cancel to sheath
+bow	9f924006	2710b192	focus sheath -> bow beam cancel to sheath
+bow	9f924004	c42ed028	focus unsheath -> bow beam unsheath to aim
+bow	9f924005	c42ed028	focus unsheath -> bow beam unsheath to aim
+bow	9f924012	c42ed028	focus unsheath -> bow beam unsheath to aim
+bow	9f924013	c42ed028	focus unsheath -> bow beam unsheath to aim
+bow	9f924007	c42ed02b	focus reload -> bow beam shoot to aim

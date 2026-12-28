@@ -1,0 +1,16 @@
+mark m start
+sleep 2000
+fcmat
+fcdraw 36 1
+sleep 400
+fcrebone AE2A0BAA
+fcdraw 1 36
+sleep 800
+fcmat
+fcdraw 36 1
+sleep 400
+fcrebone 96B86E97
+fcdraw 1 36
+sleep 800
+fcmat
+mark done

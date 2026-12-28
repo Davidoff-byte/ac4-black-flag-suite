@@ -1,0 +1,21 @@
+mark e45 start
+sleep 8000
+fcgive 93b4825aa 1
+sleep 2000
+equip 20
+sleep 1500
+fchide 18 1
+sleep 500
+frame e45_back
+fchide 18 0
+sleep 500
+frame e45_back2
+mark e45 ui
+addon ae5995b57
+sleep 4000
+equip 1
+sleep 1500
+equip 20
+sleep 2000
+frame e45_hud
+mark done

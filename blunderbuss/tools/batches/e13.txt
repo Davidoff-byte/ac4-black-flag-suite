@@ -1,0 +1,41 @@
+mark e13 start
+sleep 6000
+fcslot 0
+fcstatus
+mark e13 provoke
+equip 1
+sleep 800
+lt -1
+sleep 1500
+rt 200
+sleep 1200
+lt 0
+sleep 7000
+frame e13_fight
+mark e13 bbY
+equip 20
+sleep 600
+pad Y 150
+sleep 150
+frame e13_y1
+sleep 400
+frame e13_y2
+sleep 1200
+frame e13_y3
+fcinv 77
+mark e13 bbY2
+pad Y 150
+sleep 300
+frame e13_y4
+sleep 1500
+fcinv 77
+mark e13 bbAim
+lt -1
+sleep 2500
+rt 250
+sleep 300
+frame e13_a1
+sleep 1500
+lt 0
+fcinv 77
+mark done

@@ -1,0 +1,11 @@
+mark r start
+sleep 3000
+frame r_back
+lt -1
+sleep 1200
+frame r_aim
+rt 150
+frame r_fire
+sleep 3000
+lt 0
+mark done

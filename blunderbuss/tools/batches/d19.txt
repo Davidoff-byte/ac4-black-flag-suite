@@ -1,0 +1,80 @@
+mark d19 start
+sleep 2000
+lt -1
+sleep 1500
+rt 150
+sleep 1500
+lt 0
+sleep 15000
+mark y1
+hold Y 150
+sleep 300
+frame d19_y1a
+sleep 300
+frame d19_y1b
+sleep 700
+mark y2
+hold Y 150
+sleep 300
+frame d19_y2a
+sleep 300
+frame d19_y2b
+sleep 700
+mark y3
+hold Y 150
+sleep 300
+frame d19_y3a
+sleep 300
+frame d19_y3b
+sleep 700
+mark y4
+hold Y 150
+sleep 300
+frame d19_y4a
+sleep 300
+frame d19_y4b
+sleep 700
+mark y5
+hold Y 150
+sleep 300
+frame d19_y5a
+sleep 300
+frame d19_y5b
+sleep 700
+mark y6
+hold Y 150
+sleep 300
+frame d19_y6a
+sleep 300
+frame d19_y6b
+sleep 700
+mark y7
+hold Y 150
+sleep 300
+frame d19_y7a
+sleep 300
+frame d19_y7b
+sleep 700
+mark y8
+hold Y 150
+sleep 300
+frame d19_y8a
+sleep 300
+frame d19_y8b
+sleep 700
+mark y9
+hold Y 150
+sleep 300
+frame d19_y9a
+sleep 300
+frame d19_y9b
+sleep 700
+mark y10
+hold Y 150
+sleep 300
+frame d19_y10a
+sleep 300
+frame d19_y10b
+sleep 700
+sleep 3000
+mark done

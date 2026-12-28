@@ -1,0 +1,22 @@
+mark e52 start
+sleep 8000
+fcgive 93b4825aa 1
+sleep 1500
+equip 20
+sleep 2000
+frame e52_idle
+stick 0 1 2500
+sleep 600
+frame e52_walk1
+sleep 1000
+frame e52_walk2
+sleep 1500
+hold A 2500
+stick 0 1 2500
+sleep 1200
+frame e52_run
+sleep 2000
+stick -1 0 800
+sleep 1500
+frame e52_side
+mark done

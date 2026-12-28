@@ -1,0 +1,4 @@
+//! The bytes around the build tag list of a map's world record. args: forge...
+use ac4map::{datafile::Datafile, modmap, query};
+fn main() { for a in std::env::args().skip(1) { let p = std::path::Path::new(&a); for e in query::load_entries(p).unwrap().entries.iter().filter(|e| e.info.type_hash == 0xFBB63E47) { let d = Datafile::parse(&query::read_entry_bytes(p, e.offset, e.size_on_disk as u32).unwrap()).unwrap(); let b = &d.records[0].body; let t = modmap::build_tags(b); println!("{} {} B, {} records; tags {:x?}", e.info.name, b.len(), d.records.len(), t); if t.is_empty() { continue }
+    let (s, n) = (t[0].0 - 4 - 80, t.last().unwrap().0 + 70); for (i, c) in b[s..n.min(b.len())].chunks(16).enumerate() { println!("{:05x} {}", s + i * 16, c.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ")) } } } }

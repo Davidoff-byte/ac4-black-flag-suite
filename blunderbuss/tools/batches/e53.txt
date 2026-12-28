@@ -1,0 +1,12 @@
+mark e53 start
+sleep 8000
+fcgive 93b4825aa 1
+sleep 1500
+equip 20
+sleep 2500
+frame e53_hud
+hold LB 2500
+sleep 1200
+frame e53_wheel
+sleep 2000
+mark done

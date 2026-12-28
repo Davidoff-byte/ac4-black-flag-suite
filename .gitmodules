@@ -1,0 +1,4 @@
+[submodule "coop"]
+	path = coop
+	url = https://github.com/Davidoff-byte/AC4Coop.git
+	branch = rewrite/v2

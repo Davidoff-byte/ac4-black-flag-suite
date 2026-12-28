@@ -1,0 +1,17 @@
+mark bp1 start
+sleep 3000
+fcdraw 36 1
+sleep 500
+fcdraw 1 36
+sleep 1000
+frame bp1_back
+rstick 0.6 0 700
+sleep 600
+frame bp1_side
+rstick 0.6 0 700
+sleep 600
+frame bp1_front
+rstick 0.6 0 700
+sleep 600
+frame bp1_side2
+mark done

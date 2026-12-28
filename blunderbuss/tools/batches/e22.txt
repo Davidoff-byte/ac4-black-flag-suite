@@ -1,0 +1,18 @@
+mark e22 start
+sleep 6000
+fcgive 93b4825aa 1
+sleep 3000
+lt -1
+sleep 2000
+frame e22_before
+bow
+sleep 3000
+frame e22_after
+fchide 33 1
+sleep 500
+frame e22_after_no33
+fchide 33 0
+lt 0
+sleep 1500
+frame e22_wide
+mark done

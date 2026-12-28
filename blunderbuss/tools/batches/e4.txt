@@ -1,0 +1,27 @@
+mark e4 start
+holders
+fcinv 77
+fccont 77 r
+fcgive aae32a46e 1
+sleep 500
+fcgive aae329f30 20
+fcgive 93b4825aa 1
+sleep 2500
+fcstatus
+equip 20
+sleep 1500
+frame e4_equip
+pad Y 150
+frame e4_y0
+sleep 400
+frame e4_y1
+sleep 800
+frame e4_y2
+sleep 2000
+fcinv 77
+hold Y 1500
+frame e4_hy
+sleep 2000
+fcinv 77
+fcstatus
+mark done

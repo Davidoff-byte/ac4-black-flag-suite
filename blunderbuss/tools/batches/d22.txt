@@ -1,0 +1,20 @@
+mark d22 start
+sleep 3000
+lt -1
+sleep 1500
+rt 150
+sleep 3000
+mark p2
+sleep 3500
+rt 150
+sleep 3000
+mark p3
+sleep 3500
+rt 150
+sleep 3000
+mark p4
+sleep 3500
+rt 150
+sleep 5000
+lt 0
+mark done

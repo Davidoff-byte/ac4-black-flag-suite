@@ -1,0 +1,19 @@
+mark d8 start
+sleep 3000
+lt -1
+sleep 1500
+rt 150
+sleep 6500
+rt 150
+sleep 6500
+rt 150
+sleep 6500
+rt 150
+sleep 6500
+rt 150
+sleep 6500
+rt 150
+sleep 6500
+lt 0
+sleep 2000
+mark done
