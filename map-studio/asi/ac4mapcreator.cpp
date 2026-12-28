@@ -2103,8 +2103,19 @@ static std::vector<uint64_t> g_spawnIds;
 // fault left the handle lock 0x04DD6020 held, which froze the game). The reference is kept for the session (keeps it loaded).
 static std::unordered_map<uint64_t, int*> g_refs;
 bool OverlayBufferInfo(void* p, unsigned* bytes, unsigned* usage, unsigned* cpu, unsigned* bind);
+// An own map's object: only while he is there, and never held. The world holds them; what this plug-in still held when it was torn
+// down stayed behind (45 ground textures, in game 2026-12-28) and the next own map, with the same ids, got them. So the count goes
+// back to what it was: an object nobody counts (0) stays as it is, a cell made only by this question is given back.
+static void* OwnObj(uint64_t id) {
+    void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!w || !OwnWorld(w)) return nullptr;
+    int* hc = ((int*(__thiscall*)(void*, uint32_t, uint32_t, uint32_t))0x00A0BE50)((void*)0x04DD5FA0, (uint32_t)id, (uint32_t)(id >> 32), 0); if (!hc) return nullptr;
+    void* o = (void*)(uintptr_t)(hc[0] & (hc[2] >> 31));
+    if ((InterlockedDecrement((volatile LONG*)&hc[2]) & 0xFFFFFF) == 0 && !hc[0]) ((void(__thiscall*)(void*, void*))0x00A0C160)((void*)0x04DD5FA0, hc);
+    return o;
+}
 static void* ObjById(uint64_t id) {
     int* hc = nullptr; auto it = g_refs.find(id);
+    if ((uint32_t)(id >> 32) >= 0x2A && (uint32_t)(id >> 32) <= 0x2F) return OwnObj(id);
     if (it != g_refs.end()) hc = it->second;
     else { hc = ((int*(__thiscall*)(void*, uint32_t, uint32_t, uint32_t))0x00A0BE50)((void*)0x04DD5FA0, (uint32_t)id, (uint32_t)(id >> 32), 0); if (hc) g_refs[id] = hc; }
     return hc ? (void*)(uintptr_t)(hc[0] & (hc[2] >> 31)) : nullptr;
@@ -2128,9 +2139,10 @@ static DWORD g_liveLast; static int g_liveMade;
 // ring at +100 of 0x04DD5FA0: object vt[7], then the delete queue sub_A29D90 on the loader thread) frees it, measured
 // 2026-12-18 with a logging vtable (slot 0 from 0x00A29E24). Holding one reference on its own handle cell (entity +0xC8,
 // refcount in the low 24 bits of cell[2], as CreateReference 0x00A0BE50 adds) keeps it.
+static std::vector<std::pair<int*, void*>> g_kept;   // let go when their world is gone (swap_game.inl)
 static bool KeepAlive(void* e) {
     __try { int* hc = *(int**)((uintptr_t)e + 0xC8); if (!hc || (void*)(uintptr_t)hc[0] != e) { Log("keep: %p handle cell %p does not point back (%08X)", e, hc, hc ? hc[0] : 0); return false; }
-        InterlockedExchangeAdd((volatile LONG*)&hc[2], 1); return true; } __except (1) { return false; }
+        InterlockedExchangeAdd((volatile LONG*)&hc[2], 1); g_kept.push_back({ hc, e }); return true; } __except (1) { return false; }
 }
 static int SafeOpenForge(const char* fn) { __try { return ((int(__cdecl*)(const char*, int, int, int))0x00A421A0)(fn, 1, 0, 0); } __except (ExAt(GetExceptionInformation())) { return -1; } }
 static void* SafeInstantiate(void* t) { __try { return Instantiate((uintptr_t)t); } __except (ExAt(GetExceptionInformation())) { return nullptr; } }
