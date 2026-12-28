@@ -48,3 +48,10 @@ Changing between own maps without a restart (`swap_game.inl`):
 Ships right after placing (static): the ship's navigation object GcLShipNavigation has SpawningSpecificationList at +0x180 and
 DelayVirtualPatrolActivation (bool, what the builder sets to 1 for own maps) at +0x644, from the property table at 0x02A22EA4 to 0x02A22FE4.
 Where the BuildTag sits in a live copy: not measured yet.
+
+Run 5, 20:42 to 20:54, with the new ids: Caribbean to Big island, to Pirate Cove, to Big island, always into the editor. 43 and 22 leftovers got
+another id, the count went to 0, each new map opened with its own edits (173 pieces / 3054 touches, then 0 / 34). 48 s and 71 s from
+editor to editor. No crash. [V live] Not compared: Pirate Cove after a change against Pirate Cove after a normal start.
+Map check on Pirate Cove: 173 pieces, one note (Conttoyor floor and 6 more, 8.0 m in the air at 75.5 7.4 -0.2). Whether that is right was not looked at.
+Ship tag: the ship's spawner 9035E5396 loads on an own map (block D24B3206A, 406 ms), but none of the ten ship tags was found in 45,677 objects
+within 5 steps of it. METHOD pointer walk, 0x700 bytes each; the walk stops at 60,000 objects, so this is UNPROVEN, not a negative.
