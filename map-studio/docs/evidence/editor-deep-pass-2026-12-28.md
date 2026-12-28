@@ -55,3 +55,15 @@ editor to editor. No crash. [V live] Not compared: Pirate Cove after a change ag
 Map check on Pirate Cove: 173 pieces, one note (Conttoyor floor and 6 more, 8.0 m in the air at 75.5 7.4 -0.2). Whether that is right was not looked at.
 Ship tag: the ship's spawner 9035E5396 loads on an own map (block D24B3206A, 406 ms), but none of the ten ship tags was found in 45,677 objects
 within 5 steps of it. METHOD pointer walk, 0x700 bytes each; the walk stops at 60,000 objects, so this is UNPROVEN, not a negative.
+
+## Whole buildings, and why they could not be climbed (krys, 2026-12-28)
+
+- Cause: city blocks bake their parts' collision into one shape per block (MultiInertComponent). A part in it has InertComponent (vtable 01E59268)
+  +0xB5 bit 2 set, read by sub_625C70 from the byte that `own_collision` clears in a build. With it sub_6228F0, sub_622960 and sub_625D70 leave the
+  part out of the physics world and sub_5C7AA0 drops its body; sub_621400 (clone) copies the bit. The live copies of the editor kept it, so a
+  freshly placed city part was only drawn until save and load. [V static, AC4BFSP.exe] AC4BFMP.exe not looked at.
+- Fix: `InstantiateSolid` clears the bit on the source while it is cloned. NOT yet run in the game.
+- Survey (`examples/bldsurvey.rs`): 308 buildings of Havana, Kingston, Nassau, 2,806 parts: 2,777 with a shape, 2,513 with a GuidanceSystem, 2,670 in a merged shape.
+- Library: `tools/mkbuildings.py` writes buildings.txt: 350 buildings, 3,100 parts, all from catalog pieces; places within 0.05 mm of the originals.
+- Build check (`examples/solidcheck.rs`): a town of 68 of them on an own map: 900 parts, 0 still merged, 896 with a shape (the 4 others are plants), 772 with holds;
+  built in 75 s, 1.2 GB forge. Not loaded in the game.

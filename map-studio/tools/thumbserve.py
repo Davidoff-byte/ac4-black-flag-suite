@@ -7,7 +7,7 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_response(code); self.send_header('Access-Control-Allow-Origin', '*'); self.send_header('Content-Type', ctype); self.end_headers()
     def do_GET(self):
         p = {'/thumbs.js': (os.path.join(here, 'thumbs.js'), 'text/javascript'), '/catalog.txt': (os.path.join(root, 'catalog.txt'), 'text/plain'), '/life.txt': (os.path.join(root, 'life.txt'), 'text/plain'),
-             '/have': (None, 'text/plain')}.get(self.path.split('?')[0])
+             '/buildings.json': (os.path.join(root, 'buildings.json'), 'application/json'), '/have': (None, 'text/plain')}.get(self.path.split('?')[0])
         if not p: return self._h(404)
         self._h(200, p[1])
         if p[0]: self.wfile.write(open(p[0], 'rb').read())

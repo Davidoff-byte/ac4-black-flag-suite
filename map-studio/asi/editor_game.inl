@@ -28,6 +28,7 @@ static std::string Capital(std::string s) { if (!s.empty()) s[0] = (char)toupper
 static std::string NoSource(const std::string& n) { const size_t p = n.rfind(" ("); return p != std::string::npos && p && n.back() == ')' ? n.substr(0, p) : n; }
 static int ShelfOf(const LibItem& l, int tab, std::string& name) {   // its kind, -1: not in the Library (menu entries, makers' markers)
     if (g_app == 0 && (l.kind == "surface" || l.kind == "road")) return -1;   // the Caribbean's own ground cannot be changed: ground is for own maps
+    if (l.kind == "set" && l.src[1] > 0 && l.src[0] < g_sets.size()) { name = g_sets[(size_t)l.src[0]].shelf; return cBuildings; }
     if (l.kind == "set") { name = l.name.compare(0, 5, "Set: ") ? l.name : l.name.substr(5); return cSets; }
     if (l.kind == "surface") { if (!(l.src[1] > 0)) return -1; name = Capital(strchr(kSurfaces[(int)l.src[0]].name, ' ') + 1); return cGround; }
     if (l.kind == "ground") return -1;   // the shaping is on the ground brush itself (kGroundDo)
@@ -56,7 +57,9 @@ static void BuildShelves() {
         auto in = at[c].emplace(n, g_shelf[c].size()); if (in.second) g_shelf[c].push_back({ n, {} });
         g_shelf[c][in.first->second].of.push_back({ t, i });
     }
-    for (int c = 0; c < cCats; ++c) if (c != cGround && c != cSets) std::stable_sort(g_shelf[c].begin(), g_shelf[c].end(), [](const Tile& a, const Tile& b) { return _stricmp(a.name.c_str(), b.name.c_str()) < 0; });
+    for (int c = 0; c < cCats; ++c) if (c != cGround && c != cSets) std::stable_sort(g_shelf[c].begin(), g_shelf[c].end(), [](const Tile& a, const Tile& b) {
+        auto whole = [](const Tile& t) { return g_ed.lib[t.of[0].first][t.of[0].second].kind == "set"; }; const bool x = whole(a), y = whole(b);   // whole houses before loose walls and roofs
+        return x != y ? x : _stricmp(a.name.c_str(), b.name.c_str()) < 0; });
     static int app = -1; if (app != g_app) { app = g_app; g_catAt = app == 1 ? cGround : cBuildings; }   // an own map starts with its ground
     unsigned n = 0; for (auto& c : g_shelf) n += (unsigned)c.size(); Log("library: %u tiles on the shelves", n); FillRecent();
 }
@@ -120,7 +123,8 @@ static void PieceRows(const PlacedRec& r, float rows[9]) {   // its axes: from t
     if (r.tilted) { memcpy(rows, r.rot, 36); return; }
     const float c = cosf(r.yaw), s = sinf(r.yaw), q[9] = { c, s, 0, -s, c, 0, 0, 0, 1 }; memcpy(rows, q, 36);
 }
-// Pieces put down since the last save are pictures to the game: its own ray goes through them. This one stops at their shapes,
+// Pieces put down since the last save may be shapes on the screen only (their island's block is still loading, or has none): the
+// game's ray goes through those. This one stops at their shapes,
 // so the next piece can stand on them or hang from them. Called by the camera with the game's hit in c; nearer pieces win.
 static bool CarryingPiece(int i);
 static void CastPieces(const float a[3], const float b[3], Cursor& c, bool& hit) {
@@ -247,7 +251,7 @@ static float SettleHand(void* w, const LibItem& li, float at[3]) {   // returns 
     auto lean = [&](float y) { if (prop && g_slopeOn) { g_tiltP = g_tiltR = 0; if (g_cursor.ok && !g_wet && g_cursor.n[2] > 0.35f) SlopeLean(g_cursor.n, y, g_tiltP, g_tiltR); } };
     if (!g_cursor.ok || !shape) {
         const auto md = Middle(li.id); const float c = cosf(g_ed.yaw), s = sinf(g_ed.yaw); at[0] -= md.first * c - md.second * s; at[1] -= md.first * s + md.second * c;
-        if (!g_wet && g_cursor.n[2] > 0.7f) at[2] += StandUp(li.id); g_onWall = false; lean(g_ed.yaw); return g_ed.yaw;
+        if (!g_wet && g_cursor.n[2] > 0.7f && li.kind != "set") at[2] += StandUp(li.id);   // a house keeps its footings in the ground g_onWall = false; lean(g_ed.yaw); return g_ed.yaw;
     }
     const float base = li.templ ? atan2f(li.rows[1], li.rows[0]) : 0;   // a copy of an object near by starts with that one's heading
     float yaw = g_ed.yaw + base; g_settled = Settle(w, shape, li.templ ? g_names[li.id].name : li.name, at, yaw, g_ed.lift, g_onWall ? g_ed.yaw - g_wallFrom : 0, true, -1, nullptr);
@@ -385,7 +389,7 @@ static void AdjustRows() {
     if (kSnaps[g_snapAt]) SetRow(rGrid, "Grid", "%d m", kSnaps[g_snapAt]); else SetRow(rGrid, "Grid", "Off");
     if (!IsLife(*l) && l->kind != "set") SetRow(rDetail, "Seen from far", "%s", kDetailNames[g_ed.detail]);
     if (g_tab == kTabCaves) SetRow(rChain, "Cave pieces", g_chainOn ? "Join end to end" : "Go anywhere");
-    if (l->kind == "set") AddRow(rThrowSet, "Throw this set away"); else AddRow(rStraight, "Stand straight again");
+    if (l->kind == "set" && l->src[1] > 0) {} else if (l->kind == "set") AddRow(rThrowSet, "Throw this set away"); else AddRow(rStraight, "Stand straight again");
 }
 static void CheckRows(); static void CheckGo(int n); static void CheckStart(bool tell);   // check_game.inl
 static void MenuRows() {

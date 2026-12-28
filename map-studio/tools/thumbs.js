@@ -136,3 +136,35 @@ export async function looks(from = 'CaribbeanSea') {
   for (const r of rows) { try { (await one('quest', from, r[1], r[2], r[3], r[4].trim())) ? ok++ : bad++; } catch (e) { bad++; } }
   return { total: rows.length, ok, bad };
 }
+
+// Whole buildings (tools/mkbuildings.py): one picture each, put together from the pieces the game will place. Served as /buildings.json.
+export async function buildings(from = 0, to = 1e9) {
+  const list = (await (await fetch(`${S}/buildings.json`)).json()).slice(from, to), have = new Set((await (await fetch(`${S}/have`)).text()).split('\n'));
+  const props = new Map(), meshes = new Map(), mats = new Map(); let ok = 0; const bad = [];
+  const material = (map, mid) => { const k = `${map} ${mid}`; if (!mats.has(k)) mats.set(k, (async () => {
+    const m = new THREE.MeshLambertMaterial({ color: 0xa89f8c, side: THREE.DoubleSide, alphaTest: 0.4 }), t = mid ? await tex(`/api/mat?v=2&map=${map}&id=${mid}`) : null;
+    if (t) { t.flipY = false; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; m.map = t; m.color.set(0xffffff); } return m; })()); return mats.get(k); };
+  for (const b of list) {
+    if (have.has(b.id)) { ok++; continue; }
+    try {
+      const g = new THREE.Group(); g.rotation.x = -Math.PI / 2; let missing = 0;
+      for (const q of b.parts) {
+        const k = `${q.from} ${q.id}`; if (!props.has(k)) props.set(k, api(`/api/prop?map=${q.from}&cell=${q.cell}&id=0x${q.id}`).catch(() => null));
+        const item = await props.get(k); if (!item || !item.parts.length) { missing++; continue; }
+        const at = new THREE.Matrix4().fromArray(q.m);
+        for (const p of item.parts) { const mk = `${q.from} ${p.mesh}`; if (!meshes.has(mk)) meshes.set(mk, geos(q.from, p.mesh).catch(() => []));
+          for (const [i, geo] of (await meshes.get(mk)).entries()) { const mesh = new THREE.Mesh(geo, await material(q.from, p.mats[i] || p.mats[0] || '')); mesh.matrixAutoUpdate = false; mesh.matrix.multiplyMatrices(at, new THREE.Matrix4().fromArray(p.m)); g.add(mesh); } }
+      }
+      if (!g.children.length || missing) bad.push(`${b.name}: ${missing} parts without a picture`);
+      if (g.children.length) {
+        scene.add(g); g.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(g), c = box.getCenter(new THREE.Vector3()), r = box.getBoundingSphere(new THREE.Sphere()).radius || 1, dist = r / Math.sin(THREE.MathUtils.degToRad(15)) * 0.9;
+        const shoot = async (x, z, name) => { camera.position.copy(c).addScaledVector(new THREE.Vector3(x, 0.6, z).normalize(), dist); camera.near = dist / 100; camera.far = dist * 4; camera.updateProjectionMatrix(); camera.lookAt(c); renderer.render(scene, camera);
+          await fetch(S, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body: `${name} ${canvas.toDataURL('image/png')}` }); };
+        await shoot(1, 1.15, b.id); await shoot(-1, -1.15, `${b.id}B`); scene.remove(g); ok++;   // B: from behind, to check it by eye
+      }
+    } catch (e) { bad.push(`${b.name}: ${e.message}`); }
+    window.bldState = { ok, bad, total: list.length, last: b.name };
+  }
+  return window.bldState = { ok, bad, total: list.length, done: true };
+}

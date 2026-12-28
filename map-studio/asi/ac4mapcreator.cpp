@@ -466,6 +466,20 @@ static uintptr_t FindTemplate(void* w, const float at[3], const char* const* nam
     return best;
 }
 static void* Instantiate(uintptr_t t) { void* out = nullptr; ((int(__thiscall*)(void*, void**))0x527BA0)((void*)t, &out); return out; }
+// A copy with a body of its own. City blocks bake the collision of their parts into one shape for the whole block
+// (MultiInertComponent); a part in it has bit 2 of InertComponent +0xB5 set (loaded by sub_625C70 from the byte that the builder
+// clears, modmap.rs own_collision), and the game then never gives the part a body (sub_6228F0, sub_622960; sub_5C7AA0 even throws an
+// existing one away). A clone takes the bit along (sub_621400), so a house put down was a picture without a wall to climb until
+// the map was saved and built. The bit is off on the source only while it is copied.
+static void* InstantiateSolid(uintptr_t t) {
+    uint8_t* had[8]; int n = 0; const uint32_t arr = Rd<uint32_t>(t + 0x60); const uint16_t cnt = Rd<uint16_t>(t + 0x66);
+    for (uint32_t i = 0; arr && i < cnt && i < 64 && n < 8; ++i) {
+        const uint32_t c = Rd<uint32_t>(arr + 4 * i); const char* cn = c ? ClassName(c) : nullptr; if (!cn || strcmp(cn, "InertComponent")) continue;
+        uint8_t* b = (uint8_t*)(uintptr_t)(c + 0xB5); if (*b & 2) { *b &= ~2; had[n++] = b; }
+    }
+    void* e = nullptr; __try { e = Instantiate(t); } __finally { for (int i = 0; i < n; ++i) *had[i] |= 2; }
+    return e;
+}
 static void SetPos(void* e, const float p[3]) { alignas(16) float v[4] = { p[0], p[1], p[2], Rd<float>((uintptr_t)e + 0x4C, 1.0f) }; ((int(__thiscall*)(void*, float*))0x431490)(e, v); }
 static void AddTo(void* w, void* e) { ((void(__thiscall*)(void*, void*))0x70E860)(w, e); }
 static void RemoveEnt(void* e) { void* w = (void*)Rd<uint32_t>((uintptr_t)e + 0x5C); if (w) ((void(__thiscall*)(void*, void*))0x70E880)(w, e); }
@@ -1954,7 +1968,7 @@ static std::string PlacedLineWith(const std::string& line, const PlacedRec& r, f
     if (detail >= 0) for (auto& x : f) if (x.compare(0, 2, "l:") == 0) { sprintf_s(t, "l:%d", detail); x = t; }
     std::string out; for (size_t k = 0; k < f.size(); ++k) { if (k) out += '|'; out += f[k]; } return out + "\n";
 }
-static const LibItem* LibFor(const std::string& label, uint64_t id); static void* SafeInstantiate(void* t); static bool SafePoseAdd(void* w, void* e, const LibItem& li, float yaw, const float p[3]);
+static const LibItem* LibFor(const std::string& label, uint64_t id); static void* SafeSolid(void* t); static bool SafePoseAdd(void* w, void* e, const LibItem& li, float yaw, const float p[3]);
 // A piece brought back (redo, or undoing a delete) whose original stands near the camera: a live copy again, posed by its
 // line's matrix. Null: it comes back as a marker (a catalog piece then loads from its island, LoadTick).
 static void* LiveAgain(void* w, const PlacedRec& r, const std::string& line) {
@@ -1962,7 +1976,7 @@ static void* LiveAgain(void* w, const PlacedRec& r, const std::string& line) {
     size_t a = 0; for (int k = 0; k < 3; ++k) { a = line.find('|', a); if (a == std::string::npos) return nullptr; ++a; }
     LibItem li{}; const char* q = line.c_str() + a; float m[12]; for (float& v : m) { char* e; v = strtof(q, &e); if (e == q) return nullptr; q = e; }
     for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) li.rows[i * 3 + j] = m[i * 4 + j];
-    void* e = SafeInstantiate((void*)l->templ); return e && SafePoseAdd(w, e, li, 0, r.p) ? e : nullptr;
+    void* e = SafeSolid((void*)l->templ); return e && SafePoseAdd(w, e, li, 0, r.p) ? e : nullptr;
 }
 // Copy (RB + Y on a selected piece): the same library item goes into your hand, turned the same way, so the ghost follows
 // the cursor and A puts copies down as usual (live where the library item is live). Found by name, else by source id.
@@ -1971,8 +1985,10 @@ static int g_jumpTab = -1, g_jumpItem = 0;
 // RB + Y (first tile of the Objects tab, "Set N"); A puts every piece down at once around the cursor, B undoes them together.
 // Kept in MapCreator\sets.txt: "set NAME", then "m label|hexid|dx dy dz dyaw-degrees" (relative to the first piece, in its
 // turn), "end".
-struct SetPart { std::string label; uint64_t id; float d[3], dyaw; };
-struct PieceSet { std::string name; std::vector<SetPart> parts; };
+// MapCreator\buildings.txt (tools/mkbuildings.py) has the game's own whole houses in the same form: "set NAME|SHELF|PICTURE", and nine
+// more numbers on a part that leans (its axes). They are on the Library's Buildings shelf and are never written to sets.txt.
+struct SetPart { std::string label; uint64_t id; float d[3], dyaw; bool tilted = false; float rot[9] = {}; };
+struct PieceSet { std::string name; std::vector<SetPart> parts; std::string shelf; uint64_t pic = 0; };
 static std::vector<PieceSet> g_sets; static std::vector<unsigned> g_gather; static volatile int g_setPreview = -1;   // serials of gathered placed pieces
 static const LibItem* LibFor(const std::string& label, uint64_t id) {
     for (int pass = 0; pass < 2; ++pass) for (int t = 0; t < kTabs; ++t) for (auto& l : g_ed.lib[t]) {
@@ -1983,36 +1999,48 @@ static const LibItem* LibFor(const std::string& label, uint64_t id) {
 }
 static void KeepSets() {
     char f[MAX_PATH]; sprintf_s(f, "%ssets.txt", g_work); FILE* o = OpenNew(f); if (!o) return;
-    for (auto& st : g_sets) { fprintf(o, "set %s\n", st.name.c_str()); for (auto& m : st.parts) fprintf(o, "m %s|%llX|%.3f %.3f %.3f %.1f\n", m.label.c_str(), (unsigned long long)m.id, m.d[0], m.d[1], m.d[2], m.dyaw * 57.2958f); fputs("end\n", o); }
+    for (auto& st : g_sets) { if (!st.shelf.empty()) continue; fprintf(o, "set %s\n", st.name.c_str()); for (auto& m : st.parts) fprintf(o, "m %s|%llX|%.3f %.3f %.3f %.1f\n", m.label.c_str(), (unsigned long long)m.id, m.d[0], m.d[1], m.d[2], m.dyaw * 57.2958f); fputs("end\n", o); }
     CloseNew(o, f);
 }
 static void SetItems() {   // the sets as the first tiles of the Objects tab
     auto& v = g_ed.lib[kTabObjects]; v.erase(std::remove_if(v.begin(), v.end(), [](const LibItem& l) { return l.kind == "set"; }), v.end());
-    for (size_t i = 0; i < g_sets.size(); ++i) { LibItem li{}; li.kind = "set"; char t[96]; _snprintf_s(t, _TRUNCATE, "Set: %s (%u pieces)", g_sets[i].name.c_str(), (unsigned)g_sets[i].parts.size()); li.name = t; li.src[0] = (float)i; v.insert(v.begin() + i, li); }
+    for (size_t i = 0; i < g_sets.size(); ++i) { LibItem li{}; li.kind = "set"; char t[96]; _snprintf_s(t, _TRUNCATE, "Set: %s (%u pieces)", g_sets[i].name.c_str(), (unsigned)g_sets[i].parts.size()); li.name = t; li.src[0] = (float)i; if (!g_sets[i].shelf.empty()) { li.name = g_sets[i].name; li.id = g_sets[i].pic; li.src[1] = 1; } v.insert(v.begin() + i, li); }
 }
-static void LoadSets() {
-    char f[MAX_PATH]; sprintf_s(f, "%ssets.txt", g_work); FILE* i = nullptr; if (fopen_s(&i, f, "r") || !i) return;
+static void ReadSets(const char* file, bool ours) {
+    char f[MAX_PATH]; sprintf_s(f, "%s%s", g_work, file); FILE* i = nullptr; if (fopen_s(&i, f, "r") || !i) return;
     char line[512];
     while (fgets(line, sizeof line, i)) {
         char* nl = strpbrk(line, "\r\n"); if (nl) *nl = 0;
-        if (!strncmp(line, "set ", 4)) { g_sets.push_back({ line + 4, {} }); continue; }
+        if (!strncmp(line, "set ", 4)) {
+            g_sets.push_back({ line + 4, {} }); if (!ours) continue;
+            PieceSet& s = g_sets.back(); const size_t p = s.name.find('|'), q = p == std::string::npos ? p : s.name.find('|', p + 1); if (q == std::string::npos) { g_sets.pop_back(); break; }
+            s.shelf = s.name.substr(p + 1, q - p - 1); s.pic = _strtoui64(s.name.c_str() + q + 1, nullptr, 16); s.name.resize(p); continue;
+        }
         if (strncmp(line, "m ", 2) || g_sets.empty()) continue;
         char* a = strchr(line + 2, '|'); if (!a) continue; *a = 0; char* b = strchr(a + 1, '|'); if (!b) continue; *b = 0;
         SetPart m{ line + 2, _strtoui64(a + 1, nullptr, 16), {}, 0 }; float dy = 0;
-        if (sscanf_s(b + 1, "%f %f %f %f", &m.d[0], &m.d[1], &m.d[2], &dy) == 4) { m.dyaw = dy * 0.0174533f; g_sets.back().parts.push_back(m); }
+        float* const r = m.rot; const int got = sscanf_s(b + 1, "%f %f %f %f %f %f %f %f %f %f %f %f %f", &m.d[0], &m.d[1], &m.d[2], &dy, r, r + 1, r + 2, r + 3, r + 4, r + 5, r + 6, r + 7, r + 8);
+        if (got >= 4) { m.dyaw = dy * 0.0174533f; m.tilted = got == 13; g_sets.back().parts.push_back(m); }
     }
-    fclose(i); SetItems(); Log("sets: %u", (unsigned)g_sets.size());
+    fclose(i);
+}
+static void LoadSets() {
+    ReadSets("sets.txt", false); ReadSets("buildings.txt", true); SetItems(); Log("sets: %u", (unsigned)g_sets.size());
 }
 // One library item put down (the A press's two ways, without the cave chain and quest items): live where it has a template.
-static void PlaceLib(void* w, const LibItem& li, const float at[3], float yaw, int stroke) {
+// rot: its axes before the turn, for a part that leans; it then stands as those say whatever way the object near by stands.
+static void PlaceLib(void* w, const LibItem& from, const float at[3], float yaw, int stroke, const float* rot = nullptr, bool exact = false) {
     if (g_ed.nPlaced >= 4096) return;
+    LibItem li = from; if (exact) { static const float I[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 }; memcpy(li.rows, rot ? rot : I, 36); }
     if (li.templ) {
-        void* e = Instantiate(li.templ); if (!e) { Log("set: could not copy %s", li.name.c_str()); return; }
+        void* e = InstantiateSolid(li.templ); if (!e) { Log("set: could not copy %s", li.name.c_str()); return; }
         Pose(e, li, yaw, at, false); AddTo(w, e); g_ed.placed[g_ed.nPlaced++] = { e, { at[0], at[1], at[2] }, li.name, li.id, yaw, stroke };
         AppendPlaced(PlacedText(li.name, li.id, at, yaw, (const float*)((uintptr_t)e + 0x10)) + li.datafile + "||l:" + std::to_string(g_ed.detail) + "\n");
     } else {
-        const float c = cosf(yaw), sn = sinf(yaw); const float m[16] = { c, sn, 0, 0, -sn, c, 0, 0, 0, 0, 1, 0, at[0], at[1], at[2], 1 };
+        const float c = cosf(yaw), sn = sinf(yaw); float m[16] = { c, sn, 0, 0, -sn, c, 0, 0, 0, 0, 1, 0, at[0], at[1], at[2], 1 };
+        if (rot) for (int r = 0; r < 3; ++r) { m[4 * r] = c * rot[3 * r] - sn * rot[3 * r + 1]; m[4 * r + 1] = sn * rot[3 * r] + c * rot[3 * r + 1]; m[4 * r + 2] = rot[3 * r + 2]; }
         g_ed.placed[g_ed.nPlaced++] = { nullptr, { at[0], at[1], at[2] }, li.name, li.id, yaw, stroke, (int)li.src[1] };
+        if (rot) { PlacedRec& nr = g_ed.placed[g_ed.nPlaced - 1]; nr.tilted = true; for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) nr.rot[i * 3 + j] = m[i * 4 + j]; }
         AppendPlaced(PlacedText(li.name, li.id, at, yaw, m) + li.datafile + "|" + li.ship + "|f:" + li.from + "|l:" + std::to_string(g_ed.detail) + "\n");
     }
 }
@@ -2146,6 +2174,7 @@ static bool KeepAlive(void* e) {
 }
 static int SafeOpenForge(const char* fn) { __try { return ((int(__cdecl*)(const char*, int, int, int))0x00A421A0)(fn, 1, 0, 0); } __except (ExAt(GetExceptionInformation())) { return -1; } }
 static void* SafeInstantiate(void* t) { __try { return Instantiate((uintptr_t)t); } __except (ExAt(GetExceptionInformation())) { return nullptr; } }
+static void* SafeSolid(void* t) { __try { return InstantiateSolid((uintptr_t)t); } __except (ExAt(GetExceptionInformation())) { return nullptr; } }
 static bool SafePoseAdd(void* w, void* e, const LibItem& li, float yaw, const float p[3]);
 static void* g_watchEnt; static DWORD g_watchAt;
 // Who destroys a live copy (debug, 2026-12-18): the copy gets its own vtable whose first slots log the caller chain.
@@ -2234,7 +2263,7 @@ static void LoadTick() {
             if (st == 3) { g_liveFailed.insert(r.id); Log("live: %s - its block did not load", r.label.c_str()); continue; }
             if (st != 2) continue;
             void* t = ObjById(r.id); if (!t) { g_liveFailed.insert(r.id); Log("live: %s (%llX) not in its block", r.label.c_str(), r.id); continue; }
-            void* e = SafeInstantiate(t);
+            void* e = SafeSolid(t);
             if (!e) { g_liveFailed.insert(r.id); Log("live: %s - no copy", r.label.c_str()); continue; }
             LibItem li{}; static const float I[12] = { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 }; memcpy(li.rows, I, sizeof I); float yaw = r.yaw;
             if (r.tilted) { memcpy(li.rows, r.rot, sizeof r.rot); yaw = 0; }
@@ -2602,15 +2631,16 @@ static void EditorFrame(const Pad* p) {
     if ((down & 0x1000) && li && li->kind == "set") {   // A: the whole set around the cursor, one undo step
         const int si = (int)li->src[0];
         if (!g_cursor.ok) Toast(true, "Aim at the ground to place");
+        else if (si >= 0 && si < (int)g_sets.size() && g_ed.nPlaced + (int)g_sets[si].parts.size() > 4096) Toast(true, "This needs %d places, and the map has %d of 4096 left", (int)g_sets[si].parts.size(), 4096 - g_ed.nPlaced);
         else if (si >= 0 && si < (int)g_sets.size()) {
             const PieceSet& st = g_sets[si]; const int stroke = ++g_stroke; const float c = cosf(g_ed.yaw), sn = sinf(g_ed.yaw); int n = 0;
             for (auto& m : st.parts) {
                 const LibItem* l = LibFor(m.label, m.id); if (!l) l = CatItem(m.id); if (!l) continue;
                 const float p[3] = { at[0] + m.d[0] * c - m.d[1] * sn, at[1] + m.d[0] * sn + m.d[1] * c, at[2] + m.d[2] };
-                const int before = g_ed.nPlaced; PlaceLib(w, *l, p, g_ed.yaw + m.dyaw, stroke); n += g_ed.nPlaced - before;
+                const int before = g_ed.nPlaced; PlaceLib(w, *l, p, g_ed.yaw + m.dyaw, stroke, m.tilted ? m.rot : nullptr, !st.shelf.empty()); n += g_ed.nPlaced - before;
             }
             Log("set: %s put down, %d pieces at %.2f %.2f %.2f (%d placed)", st.name.c_str(), n, at[0], at[1], at[2], g_ed.nPlaced);
-            Toast(false, "Set %s: %d pieces put down", st.name.c_str(), n);
+            if (st.shelf.empty()) Toast(false, "Set %s: %d pieces put down", st.name.c_str(), n); else if (n == (int)st.parts.size()) Toast(false, "%s put down", st.name.c_str()); else Toast(true, "%s: only %d of %d parts could be put down", st.name.c_str(), n, (int)st.parts.size());
         }
     }
     if ((down & 0x1000) && li && li->kind == "goal") {   // A: a step of the map's quest
@@ -2704,7 +2734,7 @@ static void EditorFrame(const Pad* p) {
         }
     }
     if ((down & 0x1000) && li && li->templ && g_cursor.ok && g_ed.nPlaced < 4096) {    // A: place a copy here
-        void* e = Instantiate(li->templ);
+        void* e = InstantiateSolid(li->templ);
         if (e) { Pose(e, *li, g_ed.yaw, at); AddTo(w, e); g_ed.placed[g_ed.nPlaced++] = { e, { at[0], at[1], at[2] }, li->name, li->id, g_ed.yaw, ++g_stroke }; }
         else Toast(true, "Could not make a copy of %s", li->name.c_str());
         Log("place: %s %08X at %.2f %.2f %.2f yaw %.0f (%d placed)", li->name.c_str(), (unsigned)(uintptr_t)e, at[0], at[1], at[2], g_ed.yaw * 57.2958f, g_ed.nPlaced);
@@ -3036,7 +3066,7 @@ static void EditorFrame(const Pad* p) {
             const float d[3] = { g.p[0] - g_cam.pos[0], g.p[1] - g_cam.pos[1], g.p[2] - g_cam.pos[2] }; const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2];
             if (z > 0.5f) { Mark& mk = g_view.marks[g_view.nMarks++]; mk.nx = (d[0] * R[0] + d[1] * R[1] + d[2] * R[2]) / (z * t); mk.ny = (d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / (z * t); mk.dist = z; sprintf_s(mk.label, "In the set: %.30s", g.label.c_str()); }
         }
-        if (g_setPreview >= 0 && g_setPreview < (int)g_sets.size() && g_cursor.ok) {   // where a set's pieces would go
+        if (g_setPreview >= 0 && g_setPreview < (int)g_sets.size() && g_sets[g_setPreview].shelf.empty() && g_cursor.ok) {   // where a set's pieces would go
             const float c = cosf(g_ed.yaw), sn = sinf(g_ed.yaw);
             for (auto& m : g_sets[g_setPreview].parts) { if (g_view.nMarks >= kMaxMarks) break;
                 const float qp[3] = { g_cursor.p[0] + m.d[0] * c - m.d[1] * sn, g_cursor.p[1] + m.d[0] * sn + m.d[1] * c, g_cursor.p[2] + m.d[2] };
