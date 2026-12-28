@@ -73,7 +73,7 @@ static void MapsClose(bool leave) {   // leave: Edward is about to go somewhere,
 static void OpenMaps(bool over) {
     HookPad(); g_mapsOver = over; g_mapsOn = true; g_mpPage = mpList; g_mpTyping = false; g_mpDotsOf = "?"; g_toastAt = 0;
     MapsRead(); MapsRows(); g_mapsFlow.reset(); g_mapsFlow.mode = fMaps;
-    if (!over) { g_mpAt[mpList] = 0; for (int i = 0; i < (int)g_mpRows.size(); ++i) if (g_mpRows[i].what == mrMap && !g_mpRows[i].v.set && CardOf(g_mpRows[i].id)->loaded) g_mpAt[mpList] = i; }   // on the way out: the map in the game; from it: the Caribbean
+    if (!over) { g_mpAt[mpList] = 0; for (int i = 0; i < (int)g_mpRows.size(); ++i) if (g_mpRows[i].what == mrMap && CardOf(g_mpRows[i].id)->loaded) g_mpAt[mpList] = i; }   // your own map, from the Caribbean and on it (X edits it); the Caribbean is the first row
     InterlockedExchange(&g_cam.on, 1); Log("maps: open, %u maps", (unsigned)g_mpCards.size());
 }
 static void WantApp(int app) { MapsClose(true); g_wantAt = GetTickCount() - 1200; InterlockedExchange(&g_wantApp, app); }
@@ -138,7 +138,7 @@ static void MapsPanel() {
     v.note[0] = 0;
     if (r && r->what == mrKind) strcpy_s(v.note, kMapKinds[r->n].about); else if (want == "main") strcpy_s(v.note, "The whole game as you know it. Your story, your ship and everything you own stay the same."); else if (c) sprintf_s(v.note, "%d pieces, %d touches of ground%s", c->pieces, c->touches, c->changed ? ". It has changes that are not saved into the map yet: open it in the editor, then Menu, Save" : ""); else if (g_mpPage == mpBin && !v.nRows) strcpy_s(v.note, "Nothing here");
     auto H = [&](const char* g, const char* what) { if (v.nHints < kHints) { strcpy_s(v.hints[v.nHints].g, g); strcpy_s(v.hints[v.nHints].t, what); ++v.nHints; } };
-    if (g_mpTyping) H("A", "Done");
+    if (g_mpTyping) { H("A", "Done"); strcpy_s(v.note, "Type the name on the keyboard"); }
     else { const bool m = r && r->what == mrMap, main = r && r->what == mrMain; if (r) H("A", main || (m && c && c->built) ? "Go there" : m ? "Build it" : g_mpPage == mpNew ? "Make it" : g_mpPage == mpBin ? "Bring it back" : "Choose"); if (m || main) H("X", "Go there and edit"); if (m) H("Y", "Rename, copy, delete"); H("B", g_mpPage == mpList ? "Close" : "Back"); }
     LeaveCriticalSection(&g_viewCs);
 }

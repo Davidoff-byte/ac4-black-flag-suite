@@ -431,8 +431,25 @@ pub fn paint(files: &mut [Datafile], dabs: &[Dab]) -> Result<usize, String> {
                 w[*k] += p[o] as f32;
             }
         }
-        let painted: BTreeSet<usize> = near.iter().map(|n| n.1).collect();
+        // A square shows four kinds. The first four painted on it stay and a fifth is left out, as the in-game editor shows it
+        // (overlay.cpp LpApply); a kind painted over almost wholly (under 1%) makes room.
+        let mut painted: Vec<usize> = Vec::new();
         for (d, kind) in near {
+            let off = |c: f32, low: f32| c.clamp(low, low + SQUARE) - c;
+            if off(d.x, low[0]).hypot(off(d.y, low[1])) >= d.radius * 0.95 {
+                continue; // only its faint rim reaches this square
+            }
+            if !painted.contains(&kind) {
+                if painted.len() == 4 {
+                    let much = |k: usize| all.iter().map(|w| w[k] as f64).sum::<f64>();
+                    let (i, least) = painted.iter().map(|&k| much(k)).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+                    if least >= 0.01 * 255.0 * (WIDE * WIDE) as f64 {
+                        continue;
+                    }
+                    painted.remove(i);
+                }
+                painted.push(kind);
+            }
             let span = |c: f32, low: f32| {
                 let i = |v: f32| ((v - low) / SQUARE * WIDE as f32).clamp(0.0, WIDE as f32) as usize;
                 i(c - d.radius)..i(c + d.radius + 0.25)
@@ -453,6 +470,9 @@ pub fn paint(files: &mut [Datafile], dabs: &[Dab]) -> Result<usize, String> {
         let mut much: Vec<(f32, usize)> = (0..KINDS.len()).map(|k| (all.iter().map(|w| w[k]).sum(), k)).filter(|m| m.0 > 0.0).collect();
         much.sort_by(|a, b| painted.contains(&b.1).cmp(&painted.contains(&a.1)).then(b.0.total_cmp(&a.0)));
         let keep: Vec<usize> = much.iter().take(4).map(|m| m.1).collect();
+        if keep.is_empty() {
+            continue;
+        }
         if std::env::var("AC4MAP_PAINTDEBUG").is_ok() && painted.iter().any(|k| *k >= 8) {
             eprintln!("square {sx},{sy}: painted {:?} keep {:?} much {:?}", painted.iter().map(|k| KINDS[*k].0).collect::<Vec<_>>(), keep.iter().map(|k| KINDS[*k].0).collect::<Vec<_>>(), much.iter().map(|m| (KINDS[m.1].0, m.0 as u32)).collect::<Vec<_>>());
         }

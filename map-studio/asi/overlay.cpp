@@ -65,7 +65,7 @@ ID3D11ShaderResourceView* LoadPng(const wchar_t* path, UINT* pw, UINT* ph) {
 }
 // The ground materials' own textures, out of the game's files (MapCreator\looks\<kind>_n.dds, _d.dds, _s.dds: normal, diffuse,
 // specular; written by "ac4map ground-looks"). A block-compressed DDS with its mips, as a texture and two views of it.
-struct Look { ID3D11Texture2D* tex = nullptr; ID3D11ShaderResourceView *srv = nullptr, *ui = nullptr; std::vector<uint8_t> tail; UINT tailW = 0; int fam = 0; };   // srv: as the game reads it, ui: for our own panel (no gamma); tail: its 8 x 8 mip's bytes; fam: 1 BC1, 2 BC2, 3 BC3 ...
+struct Look { ID3D11Texture2D* tex = nullptr; ID3D11ShaderResourceView *srv = nullptr, *ui = nullptr, *gamma = nullptr; std::vector<uint8_t> tail; UINT tailW = 0; int fam = 0; };   // srv: as the game reads it, ui: without gamma (our own panel), gamma: with it (BC1 to BC3); tail: its 8 x 8 mip's bytes; fam: 1 BC1, 2 BC2, 3 BC3 ...
 struct KindLook { bool asked = false, ok = false; Look t[3]; };
 std::vector<std::string> g_lookNames; std::unordered_map<int, KindLook> g_looks;
 bool LoadDds(const char* path, Look& o) {
@@ -81,7 +81,7 @@ bool LoadDds(const char* path, Look& o) {
     const int base = 70 + (fam - 1) * 3; D3D11_TEXTURE2D_DESC td{}; td.Width = w; td.Height = h; td.MipLevels = mips; td.ArraySize = 1; td.Format = (DXGI_FORMAT)base; td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_IMMUTABLE; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
     if (FAILED(g_dev->CreateTexture2D(&td, sd.data(), &o.tex)) || !o.tex) return false;
     D3D11_SHADER_RESOURCE_VIEW_DESC vd{}; vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; vd.Texture2D.MipLevels = mips; vd.Format = (DXGI_FORMAT)(base + 1); g_dev->CreateShaderResourceView(o.tex, &vd, &o.ui);
-    vd.Format = (DXGI_FORMAT)(base + (srgb ? 2 : 1)); g_dev->CreateShaderResourceView(o.tex, &vd, &o.srv); o.fam = fam; return o.srv && o.ui;
+    vd.Format = (DXGI_FORMAT)(base + (srgb ? 2 : 1)); g_dev->CreateShaderResourceView(o.tex, &vd, &o.srv); if (fam <= 3) { vd.Format = (DXGI_FORMAT)(base + 2); g_dev->CreateShaderResourceView(o.tex, &vd, &o.gamma); } o.fam = fam; return o.srv && o.ui;
 }
 KindLook* LooksOf(int kind) {   // null: not known. On the presenting thread.
     if (kind < 0 || kind >= (int)g_lookNames.size() || !g_picDir[0] || !g_dev) return nullptr;
@@ -696,6 +696,8 @@ static void LpUpload(LpSquare& q) {   // every mip, averaged down as paint.rs do
 // A material no ground on screen has shown yet: its textures from our own copies. Which of a tile's three groups of slots takes
 // the normal, the diffuse and the specular one is read off a material the game does show: the same small mip, byte for byte.
 static int g_lpGroup[3] = { -1, -1, -1 };   // slot group -> 0 normal, 1 diffuse, 2 specular
+static bool g_lpSrgb[3];   // slot group -> the game reads it with gamma: ours is read the same way
+static bool SrgbView(ID3D11ShaderResourceView* v) { D3D11_SHADER_RESOURCE_VIEW_DESC d{}; v->GetDesc(&d); return d.Format == DXGI_FORMAT_BC1_UNORM_SRGB || d.Format == DXGI_FORMAT_BC2_UNORM_SRGB || d.Format == DXGI_FORMAT_BC3_UNORM_SRGB || d.Format == DXGI_FORMAT_BC7_UNORM_SRGB; }
 static bool LpGroups() {
     if (g_lpGroup[0] >= 0) return true; static DWORD at; if (GetTickCount() - at < 500) return false; at = GetTickCount();
     std::vector<std::pair<int, std::array<ID3D11ShaderResourceView*, 3>>> seen;
@@ -716,7 +718,7 @@ static bool LpGroups() {
         { static int n; if (n++ < 12) OverlayLog("looks: %s in the game: slot groups hold %d %d %d (0 normal, 1 diffuse, 2 specular)", g_lookNames[e.first].c_str(), got[0], got[1], got[2]); }
         int miss = -1, have = 0; bool used[3] = {}; for (int g = 0; g < 3; ++g) if (got[g] >= 0 && !used[got[g]]) { used[got[g]] = true; ++have; } else miss = g;
         if (have == 2) for (int i = 0; i < 3; ++i) if (!used[i]) got[miss] = i;   // two known: the third is what is left
-        if (have >= 2) { memcpy(g_lpGroup, got, sizeof got); return true; }
+        if (have >= 2) { memcpy(g_lpGroup, got, sizeof got); for (int g = 0; g < 3; ++g) g_lpSrgb[g] = SrgbView(e.second[g]); OverlayLog("looks: the game reads its slot groups with gamma %d %d %d", g_lpSrgb[0], g_lpSrgb[1], g_lpSrgb[2]); return true; }
     }
     return false;
 }
@@ -726,25 +728,28 @@ static bool LpLoadKind(int kind) {
         const uint32_t px[16] = {}; D3D11_TEXTURE2D_DESC td{}; td.Width = td.Height = 4; td.MipLevels = td.ArraySize = 1; td.Format = DXGI_FORMAT_R8G8B8A8_UNORM; td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_IMMUTABLE; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
         D3D11_SUBRESOURCE_DATA sd{ px, 16, 0 }; ID3D11Texture2D* t = nullptr; if (SUCCEEDED(g_dev->CreateTexture2D(&td, &sd, &t)) && t) { g_dev->CreateShaderResourceView(t, nullptr, &dull); t->Release(); } if (!dull) return false; }
     AcquireSRWLockExclusive(&g_lpKL);
-    for (int g = 0; g < 3; ++g) if (!g_lpKindSrv[g].count(kind)) { ID3D11ShaderResourceView* v = k->t[g_lpGroup[g]].srv; if (!v) v = dull; v->AddRef(); g_lpKindSrv[g][kind] = v; }
+    for (int g = 0; g < 3; ++g) if (!g_lpKindSrv[g].count(kind)) { Look& lk = k->t[g_lpGroup[g]]; ID3D11ShaderResourceView* v = !lk.srv ? dull : lk.fam > 3 ? lk.srv : g_lpSrgb[g] ? lk.gamma : lk.ui; if (!v) v = lk.srv; v->AddRef(); g_lpKindSrv[g][kind] = v; }
     ReleaseSRWLockExclusive(&g_lpKL); OverlayLog("live paint: %s from our own copies", g_lookNames[kind].c_str()); return true;
 }
+// A square shows four materials. The first four painted on it keep their place and a fifth is turned down (it used to turn
+// the least used one into itself, seen 2026-12-28: half a cliff became sand); one painted over almost wholly makes room.
+// paint.rs builds the map by the same rule, so what is seen here is what a save gives.
 static bool LpApply(LpSquare& q, int sx, int sy, const LpDab& d) {
     int layer = -1;
+    const float ox = (std::max)(sx * 64.0f, (std::min)(sx * 64.0f + 64, d.x)) - d.x, oy = (std::max)(sy * 64.0f, (std::min)(sy * 64.0f + 64, d.y)) - d.y;
+    if (hypotf(ox, oy) >= d.r * 0.95f) return true;   // only its faint rim reaches this square
+    if (d.s < 0) { for (int k = 0; k < 4; ++k) if ((q.over[k] >= 0 ? q.over[k] : q.kinds[k]) == d.kind) { q.painted[k] = true; break; } return true; }   // paint the saved map has already: only its place is kept
     for (int k = 0; k < 4; ++k) if ((q.over[k] >= 0 ? q.over[k] : q.kinds[k]) == d.kind) { layer = k; break; }
     if (layer < 0) {   // the square lacks it: the layer used least takes it, if the game has shown that material somewhere
         AcquireSRWLockShared(&g_lpKL); const bool seen = g_lpKindSrv[0].count(d.kind) && g_lpKindSrv[1].count(d.kind) && g_lpKindSrv[2].count(d.kind); ReleaseSRWLockShared(&g_lpKL);
         if (!seen && !LpLoadKind(d.kind)) { ++g_lpMissing; q.waiting.push_back(d); return false; }   // tried again once the game has drawn that material
         double tot[4] = {}; for (size_t i = 0; i < q.w.size(); i += 4) for (int k = 0; k < 4; ++k) tot[k] += q.w[i + k];
-        // the least used layer; one painted here already counts as much more used (its fresh patch would turn into this material),
-        // but never more than ground that covers much of the square (seen 2026-12-19: a whole grass mound turned to sand)
         double all = 0; for (double t : tot) all += t;
-        auto score = [&](int k) { return q.painted[k] ? tot[k] * 4 + all * 0.03 : tot[k]; };
-        layer = 0; for (int k = 1; k < 4; ++k) if (score(k) < score(layer)) layer = k;
+        for (int k = 0; k < 4; ++k) if (!q.painted[k] && (layer < 0 || tot[k] < tot[layer])) layer = k;   // the least used one nobody painted
+        if (layer < 0) { layer = 0; for (int k = 1; k < 4; ++k) if (tot[k] < tot[layer]) layer = k; if (tot[layer] >= all * 0.01) { if (g_lpCountGave) ++g_lpGaveWay; return false; } }
         int keep = layer == 0 ? 1 : 0; for (int k = 0; k < 4; ++k) if (k != layer && tot[k] > tot[keep]) keep = k;
         for (size_t i = 0; i < q.w.size(); i += 4) { q.w[i + layer] = 0;   // where only the old material was, the square's main one (not the new one)
             if (q.w[i] + q.w[i + 1] + q.w[i + 2] + q.w[i + 3] < 1) q.w[i + keep] = 255; }
-        if (g_lpCountGave && (q.painted[layer] || q.over[layer] >= 0)) ++g_lpGaveWay;   // an earlier painted material of this square changes
         q.over[layer] = d.kind;
         { static int n; if (n++ < 60) OverlayLog("live paint: square %d,%d layer %d now holds kind %d (used %.0f%%)", sx, sy, layer, d.kind, all > 0 ? tot[layer] * 100 / all : 0.0); }
     }
@@ -769,7 +774,7 @@ static void LpFrame() {   // on the presenting thread: the dabs since last frame
         (void)n; (void)in; } }
     std::vector<LpDab> ds; AcquireSRWLockExclusive(&g_lpL); const bool reset = InterlockedExchange(&g_lpReset, 0) != 0; ds.swap(g_lpDabs); ReleaseSRWLockExclusive(&g_lpL);
     static DWORD resetAt; if (reset) resetAt = GetTickCount(); g_lpReplaying = GetTickCount() - resetAt < 500;   // the dabs right after an undo are its replay
-    if (reset) { g_lpKeep.clear(); for (auto& q : g_lpSq) { q.pending.clear(); q.waiting.clear(); if (q.tex) InterlockedExchange(&q.needFill, 1); } }   // undo: the game's picture and the dabs left; a layer given another material keeps it, so the rest looks as before   // undo: back to the game's picture, then what is left is painted again
+    if (reset) { g_lpKeep.clear(); for (auto& q : g_lpSq) { q.pending.clear(); q.waiting.clear(); memset(q.painted, 0, sizeof q.painted); if (q.tex) InterlockedExchange(&q.needFill, 1); } }   // undo: the game's picture and the dabs left; a layer given another material keeps it, so the rest looks as before   // undo: back to the game's picture, then what is left is painted again
     for (auto& d : ds) g_lpSq[d.sq].pending.push_back((int)(&d - ds.data()));
     if (!ds.empty()) { static int n; if (n++ < 5) OverlayLog("live paint: %u dabs, first kind %d at %.1f %.1f r %.1f, square %d,%d (seen: %s)", (unsigned)ds.size(), ds[0].kind, ds[0].x, ds[0].y, ds[0].r, g_lpXY[ds[0].sq].first, g_lpXY[ds[0].sq].second, g_lpSq[ds[0].sq].orig ? "yes" : "no"); }
     for (size_t i = 0; i < g_lpSq.size(); ++i) {
@@ -780,6 +785,7 @@ static void LpFrame() {   // on the presenting thread: the dabs since last frame
             InterlockedExchange(&q.needFill, 0);
             q.dirty = true;
             { static int n; if (n++ < 60) OverlayLog("live paint: square %d,%d: own blend picture filled", g_lpXY[i].first, g_lpXY[i].second); }
+            memset(q.painted, 0, sizeof q.painted);
             for (auto& d : g_lpKeep) if (d.sq == (int)i) LpApply(q, g_lpXY[i].first, g_lpXY[i].second, d);
             q.pending.clear();
         }

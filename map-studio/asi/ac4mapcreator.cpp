@@ -269,6 +269,7 @@ static void* FindHomeEntry(bool sea = false) {   // sea: only the open sea, wher
     unsigned long long world = 0, ref = 0; char f[MAX_PATH]; sprintf_s(f, "%shome.txt", g_work); FILE* in = nullptr;
     if (!sea && !fopen_s(&in, f, "r") && in) { if (fscanf_s(in, "%llx %llx", &world, &ref) != 2) world = ref = 0; fclose(in); }
     void* e = world && ref ? FindEntry(world, ref) : nullptr;
+    if (!e && !sea && world && world != kSeaWorld && world != kOwnWorld) { e = FindEntry(world, 0); if (e) Log("home: the game has no way to point %llX now, another one of the same place taken", ref); }   // Havana stays Havana
     if (!e) e = FindEntry(0, 0xD01347272ull);
     if (!e && sea) return FindEntry(kSeaWorld, 0);
     if (!e) e = FindEntry(0, 0x99D8D83F6ull);   // MainFastTravel_Havana (entry 0xB1FC945E6)
@@ -1093,6 +1094,12 @@ static float BaseZ(int gx, int gy) {
 }
 // Drawing runs on the pad thread: it reads only heights found already (rays are cast on the camera thread).
 static float SeenZ(int gx, int gy) { auto it = g_gz.find({ gx, gy }); if (it != g_gz.end()) return it->second; auto jt = g_gbase.find({ gx, gy }); return jt != g_gbase.end() ? jt->second : NAN; }
+static float SmoothZ(float x, float y) {   // the height between the 2 m points; next to one that is not known, the nearest one's
+    const float fx = floorf(x / 2), fy = floorf(y / 2), u = x / 2 - fx, v = y / 2 - fy; const int i = (int)fx, j = (int)fy;
+    const float a = SeenZ(i, j), b = SeenZ(i + 1, j), c = SeenZ(i, j + 1), d = SeenZ(i + 1, j + 1);
+    if (isnan(a) || isnan(b) || isnan(c) || isnan(d)) return SeenZ((int)floorf(x / 2 + 0.5f), (int)floorf(y / 2 + 0.5f));
+    return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
+}
 static float CurZ(int gx, int gy) { auto it = g_gz.find({ gx, gy }); return it != g_gz.end() ? it->second : BaseZ(gx, gy); }
 static bool AtTheWheel(void* pl) {   // the player Human's vehicle or ship wheel handle resolves to an object
     __try {
@@ -1104,9 +1111,10 @@ static bool AtTheWheel(void* pl) {   // the player Human's vehicle or ship wheel
 static void LiveDirty(int gx, int gy);
 void OverlayPaintDab(int kind, float x, float y, float r, float s); void OverlayPaintReset();
 static void StepPaint(int kind, float x, float y, float r); static void StepReset();
+static int SurfaceOf(const std::string& kind) { for (int i = 0; i < (int)(sizeof kSurfaces / sizeof *kSurfaces); ++i) if (kind == kSurfaces[i].kind) return i; return 0; }
 static void ApplyGround(const GLine& k) {
     if (k.paint) {   // paint.rs: full strength inside half the radius, fading out to the rim
-        int kind = 0; for (int i = 0; i < (int)(sizeof kSurfaces / sizeof *kSurfaces); ++i) if (k.op == kSurfaces[i].kind) kind = i;
+        const int kind = SurfaceOf(k.op);
         const int r = (int)ceilf(k.r / 2), cx = (int)floorf(k.x / 2 + 0.5f), cy = (int)floorf(k.y / 2 + 0.5f);
         for (int x = cx - r; x <= cx + r; ++x) for (int y = cy - r; y <= cy + r; ++y) if (hypotf(x * 2.0f - k.x, y * 2.0f - k.y) < k.r * 0.6f) { g_gpaint[{ x, y }] = kind; BaseZ(x, y); }
         if (g_app == 1) { OverlayPaintDab(kind, k.x, k.y, k.r, k.s); StepPaint(kind, k.x, k.y, k.r); }   // and the ground's own look and sound, live
@@ -1162,7 +1170,20 @@ static void LoadGround() {
     if (ReadCount("ground_other.txt") > 0) g_baked = g_ground.size();   // a map file opened over another map: its ground shows once it is saved
     Log("ground: %u touches, %u of them in the installed map", (unsigned)g_ground.size(), (unsigned)g_baked);
 }
-static void ReplayGround() { g_gz.clear(); g_gpaint.clear(); OverlayPaintReset(); StepReset(); if (g_baked > g_ground.size()) g_baked = g_ground.size(); for (size_t i = g_baked; i < g_ground.size(); ++i) ApplyGround(g_ground[i]); }
+static void ReplayGround() {
+    g_gz.clear(); g_gpaint.clear(); OverlayPaintReset(); StepReset(); if (g_baked > g_ground.size()) g_baked = g_ground.size();
+    if (g_app == 1) for (size_t i = 0; i < g_baked; ++i) if (g_ground[i].paint) OverlayPaintDab(SurfaceOf(g_ground[i].op), g_ground[i].x, g_ground[i].y, g_ground[i].r, -1);   // materials painted in the saved map keep their place
+    for (size_t i = g_baked; i < g_ground.size(); ++i) ApplyGround(g_ground[i]);
+}
+// Edward's arrival stands on the ground: raised or dug there since the last save, it goes up or down with it (seen 2026-12-28:
+// ground raised at the start put him under the island, swimming). A start on a piece above the ground is left alone.
+static void StartOnGround() {
+    if (g_app != 1 || !g_startOk) return;
+    const int i = (int)floorf(g_start[0] / 2), j = (int)floorf(g_start[1] / 2); bool touched = false; float was = -1e9f, top = -1e9f;
+    for (int x = i; x < i + 2; ++x) for (int y = j; y < j + 2; ++y) { touched |= g_gz.count({ x, y }) != 0; const float z = SeenZ(x, y); if (isnan(z)) return; top = (std::max)(top, z); auto b = g_gbase.find({ x, y }); if (b != g_gbase.end() && !isnan(b->second)) was = (std::max)(was, b->second); }
+    if (!touched || !(top > g_start[2] - 0.3f || (g_start[2] - was < 1.5f && top < g_start[2] - 1.0f))) return;   // top: the highest corner, so a slope does not catch his feet
+    const float z = (std::max)(top, 0.0f) + 0.5f; Log("start: the ground there is now %.2f high, arrival %.2f -> %.2f", top, g_start[2], z); g_start[2] = z; KeepStart();
+}
 static bool GroundPoint(float p[3]);
 // Roads (Far Cry's road tool): A at each point; from the last point to this one the ground is levelled from one point's
 // height to the other's and painted, as ground touches every metre (the same "flatten" and paint lines a brush makes,
@@ -1192,7 +1213,14 @@ static void GroundTick() {
     if (InterlockedExchange(&g_gReplay, 0)) ReplayGround();
     { AcquireSRWLockExclusive(&g_roadLock); if (!g_roadQ.empty()) { for (auto& g : g_roadQ) LayRoad(g); g_roadQ.clear(); SaveGround(); } ReleaseSRWLockExclusive(&g_roadLock); }
     if (!g_cam.on || !g_gKind) { g_ringOk = false; return; }
-    float gp[3]; g_ringOk = GroundPoint(gp); if (g_ringOk) memcpy(g_ringC, gp, 12);
+    float gp[3];
+    // Held without moving the view: the brush stays on its spot. (Ground that rises under it meets the view's line nearer and
+    // nearer, so a hill crept towards the camera, seen 2026-12-28.)
+    static float eye[6], spot[2]; static bool fixed; const float now[6] = { g_cam.pos[0], g_cam.pos[1], g_cam.pos[2], g_camFwd[0], g_camFwd[1], g_camFwd[2] };
+    bool still = fixed && g_gHeld; for (int k = 0; k < 6 && still; ++k) still = fabsf(now[k] - eye[k]) < (k < 3 ? 0.03f : 0.0005f);
+    if (still) { gp[0] = spot[0]; gp[1] = spot[1]; gp[2] = SmoothZ(gp[0], gp[1]); if (isnan(gp[2]) || gp[2] < 0) gp[2] = 0; g_ringOk = true; }
+    else { g_ringOk = GroundPoint(gp); memcpy(eye, now, sizeof eye); spot[0] = gp[0]; spot[1] = gp[1]; fixed = g_ringOk; }
+    if (g_ringOk) memcpy(g_ringC, gp, 12);
     static float last[2]; static int frames;
     const bool pressed = InterlockedExchange(&g_gPressed, 0) != 0;
     if (!g_ringOk || !(g_gHeld || pressed)) return;
@@ -2690,6 +2718,7 @@ static void EditorFrame(const Pad* p) {
                 if (!g_tunnelHoles.count({ gx, gy })) g_tunnelMouths[{ gx, gy }] = e.p[2];
             }
         }
+        StartOnGround();
         g_snap.ground = g_ground; g_snap.changes = g_changes; g_snap.title = g_title; g_snap.startOk = g_startOk; memcpy(g_snap.start, g_start, 12); g_snap.startYaw = g_startYaw; g_snap.quest = g_qsteps; g_snap.reward = g_qReward; g_snap.uid = g_qUid < 0 ? 0 : g_qUid; g_snap.holes = g_tunnelHoles; g_snap.mouths = g_tunnelMouths;
         g_snap.dabs = g_mouthDabs; g_saveGen = g_editGen; g_saveWhy[0] = 0;
         FlushFiles(true); g_snap.lines = PlacedLines(); g_snap.edge.clear(); if (g_edgeClosed) g_snap.edge = g_edge; g_snap.set = g_set; g_snap.world = PlaceId(w);
@@ -2886,7 +2915,7 @@ static void EditorFrame(const Pad* p) {
             const float* rc = gb ? g_ringC : g_cursor.p;
             for (int k = 0; k < kRing; ++k) {
                 const float a = 6.2832f * k / (kRing - 1);
-                const float wx = rc[0] + g_brushR * cosf(a), wy = rc[1] + g_brushR * sinf(a), wz0 = gb ? SeenZ((int)floorf(wx / 2 + 0.5f), (int)floorf(wy / 2 + 0.5f)) : NAN;
+                const float wx = rc[0] + g_brushR * cosf(a), wy = rc[1] + g_brushR * sinf(a), wz0 = gb ? SmoothZ(wx, wy) : NAN;
                 const float wp[3] = { wx, wy, (isnan(wz0) ? rc[2] : wz0) + 0.2f };
                 const float d[3] = { wp[0] - g_cam.pos[0], wp[1] - g_cam.pos[1], wp[2] - g_cam.pos[2] };
                 const float z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2]; if (z < 0.5f) { g_view.nRing = 0; break; }
@@ -3332,7 +3361,7 @@ static void LiveTick() {
             const int sx = (int)floorf(t.p[0] / 64), sy = (int)floorf(t.p[1] / 64);
             for (size_t i = 0; i < g_lpSx.size(); ++i) if (g_lpSx[i] == sx && g_lpSy[i] == sy) { vb.push_back(b); sq.push_back((int)i); break; } }
         OverlayPaintTiles(vb.data(), sq.data(), (int)vb.size());
-        { static unsigned gw; const unsigned g = OverlayPaintGaveWay(); if (g != gw) { const bool more = g > gw; gw = g; if (more && !InterlockedCompareExchange(&g_gReplay, 0, 0)) Toast(false, "This 64 m piece of ground already had 4 materials: the least used one turned into the new one"); } }
+        { static unsigned gw; const unsigned g = OverlayPaintGaveWay(); if (g != gw) { const bool more = g > gw; gw = g; if (more && !InterlockedCompareExchange(&g_gReplay, 0, 0)) Toast(true, "Part of this ground already has four materials, the most the game can show there. Use one of those"); } }
         static unsigned miss; const unsigned mm = OverlayPaintMissing(); if (mm != miss) { miss = mm; Log("live paint: %u dabs of a material no ground on screen has shown yet (it shows after a save)", mm); if (mm && !InterlockedCompareExchange(&g_gReplay, 0, 0)) Toast(true, "This material shows after a save: this map has none of it yet"); } } }
     std::set<std::pair<int, int>> pts; AcquireSRWLockExclusive(&g_liveL); pts.swap(g_liveDirtyPts); ReleaseSRWLockExclusive(&g_liveL);
     { static DWORD at; static unsigned last; unsigned sw, up, fl; OverlayTileStats(&sw, &up, &fl);
