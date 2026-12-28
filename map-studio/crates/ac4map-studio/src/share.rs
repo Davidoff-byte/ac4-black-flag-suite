@@ -92,7 +92,7 @@ pub fn unpack(dir: &Path, bytes: &[u8]) -> Result<Vec<String>, String> {
     let mut keys = Vec::new();
     for p in &s.maps {
         let k = mod_name(&p.name)?;
-        std::fs::write(file(dir, &k), serde_json::to_vec_pretty(p).unwrap()).map_err(|e| e.to_string())?;
+        crate::put(&file(dir, &k), &serde_json::to_vec_pretty(p).unwrap())?;
         keys.push(k);
     }
     Ok(keys)

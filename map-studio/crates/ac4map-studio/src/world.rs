@@ -157,6 +157,8 @@ pub struct World {
     entries: Vec<EntryRecord>,
     install: &'static Install,
     lib: Library<'static>,
+    /// Maps opened only for the ground textures they lend.
+    lenders: HashMap<&'static str, Library<'static>>,
     cells: Vec<Cell>,
     props: Vec<Prop>,
     ships: Ships,
@@ -174,7 +176,7 @@ impl World {
         // Lives as long as the app: one per map, at most three.
         let install: &'static Install = Box::leak(Box::new(Install::open(game, &names)?));
         let entries = query::load_entries(&forge).map_err(|e| e.to_string())?.entries;
-        let mut w = World { forge, entries, install, lib: Library::new(install), cells: vec![], props: vec![], ships: Ships::default(), quests: Quests::default(), halves: Halves::default(), png: HashMap::new() };
+        let mut w = World { forge, entries, install, lib: Library::new(install), lenders: HashMap::new(), cells: vec![], props: vec![], ships: Ships::default(), quests: Quests::default(), halves: Halves::default(), png: HashMap::new() };
         // Shared textures and materials are not files of their own: they sit inside the startup file, the
         // map's "_Fakes" file and its root cell (the highest-numbered one, which covers the whole map).
         let root = MAPS.iter().find(|m| m.0 == map).map(|m| format!("Cell{:05}_DataBlock", (4 * m.2 * m.2 - 1) / 3 - 1)).unwrap_or_default();
@@ -501,7 +503,21 @@ impl World {
         }
         // A kind of ground is asked for by its texture.
         let tex = if paint::KINDS.iter().any(|k| k.2 == id) { id } else { self.lib.material_maps(id)?.diffuse.ok_or("no colour map")? };
-        let t = self.lib.texture(tex)?;
+        let t = match (self.lib.texture(tex), paint::lender(tex)) {
+            (Err(_), Some(m)) => {
+                // Lent by another map: its own files have it.
+                if !self.lenders.contains_key(m) {
+                    let mut names = vec![format!("DataPC_{m}")];
+                    names.extend(SHARED.iter().map(|s| s.to_string()));
+                    let names: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+                    let dir = self.forge.parent().ok_or("game folder")?;
+                    let install: &'static Install = Box::leak(Box::new(Install::open(dir, &names)?));
+                    self.lenders.insert(m, Library::new(install));
+                }
+                self.lenders.get_mut(m).unwrap().texture(tex)?
+            }
+            (t, _) => t?,
+        };
         let l = (0..t.mips.len()).find(|&l| t.mips[l].width.max(t.mips[l].height) <= 256).unwrap_or(t.mips.len().saturating_sub(1));
         let (w, h, mut rgba) = texture::decode_rgba8(&t, l).ok_or("texture format")?;
         // Byte 69 of a Material says whether alpha cuts holes: set on every `_AT_` one (fences, leaves), not on walls,

@@ -140,7 +140,8 @@ renderer.setAnimationLoop(() => {
 
 // ---------------------------------------------------------------- data
 const geos = new Map(), mats = new Map();
-function geometry(id, from = map.id) {
+const mapId = () => { if (!map) throw new Stale(); return map.id; }; // no map while another one opens
+function geometry(id, from = mapId()) {
   const k = `${from} ${id}`;
   if (!geos.has(k)) geos.set(k, api(`/api/mesh?map=${from}&id=${id}`).then((b) => {
     const d = new DataView(b), n = d.getUint32(0, true), out = []; let o = 4;
@@ -157,7 +158,7 @@ function geometry(id, from = map.id) {
 }
 const loader = new THREE.TextureLoader();
 // solid: ground, whose colour maps keep something else than see-through in their alpha.
-function material(id, solid, from = map.id) {
+function material(id, solid, from = mapId()) {
   const k = `${from} ${id}${solid ? ' solid' : ''}`;
   if (!mats.has(k)) {
     const m = new THREE.MeshLambertMaterial({ color: solid ? 0x8a8a58 : 0xa89f8c, side: THREE.DoubleSide, alphaTest: solid ? 0 : 0.4 });
@@ -230,7 +231,7 @@ function loadCell(name) {
       if (map !== forMap) return;
       g.userData.key = item.id; g.userData.cell = name;
       objects.set(item.id, g); root.add(g); applyDoc(g);
-    }))).catch((e) => { loaded.delete(name); say(`${name}: ${e.message}`, true); }).finally(() => busy(-1)));
+    }))).catch((e) => { if (map === forMap) loaded.delete(name); if (!(e instanceof Stale)) say(`${name}: ${e.message}`, true); }).finally(() => busy(-1)));
   }
   return loaded.get(name);
 }
@@ -514,7 +515,10 @@ function drawChanges() {
 
 // ---------------------------------------------------------------- the land
 const TOOLS = { raise: ['Raise', 'Hold to pull the ground up.'], lower: ['Lower', 'Hold to push the ground down. Below the sea it becomes water.'], smooth: ['Smooth', 'Hold to take the edges off.'], water: ['Lake or river', 'Click for a lake, drag for a river. It is dug to below the sea, so it fills by itself and you can swim in it. The ring shows the water; the banks need room around it.'], flatten: ['Flatten', 'Makes everything as high as where you start the drag.'], plant: ['Plants', 'Drag to plant. Strength is how close together. “Take away” removes what this brush put down.'], paint: ['Paint', 'Drag to paint. Each 64 m square of the map can show four kinds.'], fill: ['Add land', 'Fills holes, level with what is around them.'], cut: ['Cut', 'Takes the ground away. Below is only the sea.'] };
-const PAINTS = { dirt: 'Dirt', mud: 'Mud', moss: 'Grass', rock: 'Rocky', leaves: 'Leaves', sand: 'Sand', roughsand: 'Dry sand', wetsand: 'Wet sand' };
+const PAINTS = { dirt: 'Dirt', mud: 'Mud', moss: 'Grass', rock: 'Rocky', leaves: 'Leaves', sand: 'Sand', roughsand: 'Dry sand', wetsand: 'Wet sand',
+  eroded: 'Red soil', pleaves: 'Forest', psand: 'Fine sand', pwetsand: 'Wet fine sand', swampmoss: 'Swamp', moss2: 'Moss', lawn: 'Lawn', gravel: 'Gravel', jungleleaves: 'Jungle', cliff: 'Cliff', darkrock: 'Dark rock' };
+// What a kind of ground looks like where its picture can't be read.
+const PLAIN = { dirt: [190, 150, 100], mud: [130, 100, 70], moss: [120, 190, 90], rock: [185, 185, 180], leaves: [170, 120, 60], sand: [235, 215, 160], roughsand: [210, 190, 140], wetsand: [170, 150, 110], eroded: [185, 110, 70], pleaves: [200, 140, 70], psand: [225, 200, 150], pwetsand: [160, 140, 105], swampmoss: [95, 120, 60], moss2: [110, 150, 70], lawn: [100, 170, 70], gravel: [165, 155, 140], jungleleaves: [140, 105, 60], cliff: [150, 140, 125], darkrock: [90, 85, 80] };
 const brush = { tool: null, kind: 'moss', plant: 'palms', group: 0, on: false, at: null, level: 0, last: null };
 const ring = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(64 * 3), 3)), new THREE.LineBasicMaterial({ color: 0xffd23f, depthTest: false, transparent: true, fog: false }));
 ring.visible = false; ring.renderOrder = 10; ring.frustumCulled = false; root.add(ring);
@@ -592,10 +596,10 @@ for (const k of ['#bsize', '#bstr']) { const f = () => { $(`${k}v`).textContent 
 async function openLand() {
   const kinds = await api('/api/kinds'), picture = (k) => fetch(`/api/mat?v=2&map=${map.id}&id=${k.tex}`).then((r) => r.blob()).then((b) => createImageBitmap(b, { premultiplyAlpha: 'none' })).catch(() => null);
   const [b, ...p] = await Promise.all([api(`/api/ground?map=${map.id}`), ...kinds.map(picture)]);
-  land = new Land(b, kinds.map((k) => k.key), p);
+  land = new Land(b, kinds.map((k) => k.key), p, kinds.map((k) => PLAIN[k.key]));
   const g = new THREE.Group(); g.matrixAutoUpdate = false; g.userData = { key: 'ground', item: { id: 'ground', name: 'The ground', kind: 'prop', edit: false, copy: false, m: new THREE.Matrix4().elements, parts: [] } };
   land.mesh.userData.owner = g; g.add(land.mesh); objects.set('ground', g); root.add(g); moveWalk();
-  $('#paints').replaceChildren(...kinds.map((k) => { const q = document.createElement('button'); q.textContent = PAINTS[k.key]; q.style.backgroundImage = `url(/api/mat?v=2&map=${map.id}&id=${k.tex})`; q.setAttribute('aria-pressed', k.key === brush.kind); q.onclick = () => { brush.kind = k.key; for (const o of $('#paints').children) o.setAttribute('aria-pressed', o === q); q.blur(); }; return q; }));
+  $('#paints').replaceChildren(...kinds.map((k) => { const q = document.createElement('button'); q.textContent = q.title = PAINTS[k.key] || k.key; if (PLAIN[k.key]) q.style.backgroundColor = `rgb(${PLAIN[k.key]})`; q.style.backgroundImage = `url(/api/mat?v=2&map=${map.id}&id=${k.tex})`; q.setAttribute('aria-pressed', k.key === brush.kind); q.onclick = () => { brush.kind = k.key; for (const o of $('#paints').children) o.setAttribute('aria-pressed', o === q); q.blur(); }; return q; }));
 }
 
 // ---------------------------------------------------------------- mouse and keys
@@ -799,6 +803,22 @@ function project() {
 let saved = { s: JSON.stringify([[], [], EXTRA()]), t: EMPTY }, savedName = '';
 const unsaved = () => !same(snap(), saved) || $('#name').value.trim() !== savedName;
 setInterval(() => { $('#save').textContent = unsaved() ? 'Save •' : 'Save'; $('#save').title = unsaved() ? 'Changes not saved yet' : 'Saved'; }, 700);
+// Changes not saved yet are kept in this browser every 20 s, and offered when the page opens again (closed tab, crash, power cut).
+const DRAFT = 'ac4map-draft'; let drafted = false;
+function keepDraft() {
+  if (!map || !$('#build').hidden) return;
+  try {
+    if (unsaved()) { localStorage.setItem(DRAFT, JSON.stringify({ at: Date.now(), key: openedKey, p: project() })); drafted = true; }
+    else if (drafted) { localStorage.removeItem(DRAFT); drafted = false; }
+  } catch (e) { console.warn('draft not kept', e); } // too big for the browser's store
+}
+setInterval(keepDraft, 20000); addEventListener('pagehide', keepDraft);
+async function offerDraft() {
+  let d = null; try { d = JSON.parse(localStorage.getItem(DRAFT)); } catch { /* damaged */ }
+  if (!d || !d.p) return;
+  if (!confirm(`“${d.p.name || 'A map without a name'}” had changes that weren’t saved (${new Date(d.at).toLocaleString()}). Bring them back?`)) { localStorage.removeItem(DRAFT); return; }
+  await showProject(d.p, d.key); saved = { s: '', t: null }; savedName = ''; drafted = true; say('Your unsaved changes are back. Save to keep them.');
+}
 // The file a map is saved in, and the mod it goes into the game as: its name, letters A-Z and digits only.
 const keyOf = (n) => `Map${n.replace(/[^A-Za-z0-9]/g, '')}`;
 let installed = [], openedKey = '';
@@ -834,7 +854,18 @@ $('#file').onchange = guard(async () => {
   say(`Added ${$('#name').value}. Press “Put in game” to play it.${more.length ? ` A boat leads to ${more.join(' and ')}: open that one and put it in the game too.` : ''}`);
 });
 async function openProject(n) {
-  const p = await api(`/api/project?name=${n}`);
+  await showProject(await api(`/api/project?name=${n}`), n); saved = snap(); savedName = $('#name').value.trim(); say(`Opened ${savedName}.`);
+}
+// p: a saved map or a draft, n: its file. All of it or nothing: half a map under its name would be saved over the whole one.
+async function showProject(p, n) {
+  try { await fillProject(p); } catch (e) {
+    if (e instanceof Stale) throw e;
+    $('#name').value = ''; if (map) await openMap(map.which).catch(() => {});
+    throw new Error(`“${p.name}” could not be opened (${e.message}). Its saved file is unchanged.`);
+  }
+  openedKey = n; await refreshGame();
+}
+async function fillProject(p) {
   $('#name').value = p.name;
   await openMap(p.edits.own ? `${p.map}+${p.edits.own.land}` : p.map); $('#name').value = p.name;
   const at = (x) => x.matrix || [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x.x, x.y, x.z, 1], D = p.edits;
@@ -855,7 +886,7 @@ async function openProject(n) {
   }
   extra = { missions: D.missions || [], sky: (D.own && D.own.sky) || {} };
   const first = [...doc.values()].find((e) => e.m); if (first) go(first.m[12], first.m[13], first.m[14]);
-  restore(snap()); saved = snap(); savedName = p.name.trim(); openedKey = n; await refreshGame(); say(`Opened ${p.name}.`);
+  restore(snap());
 }
 $('#open').onchange = guard(async () => {
   const n = $('#open').value; $('#open').value = ''; if (!n) return;
@@ -868,8 +899,8 @@ $('#install').onclick = guard(async () => {
   await save();
   try { await api('/api/install', project()); }
   catch (e) {
-    const m = /^room:(.*)$/s.exec(e.message); if (!m) throw e;
-    if (!confirm(`The game has room for one map of your own, and “${m[1]}” is in it now. Take “${m[1]}” out of the game and put this one in? (“${m[1]}” stays saved here.)`)) return;
+    const m = /^room:(.*)$/s.exec(e.message); if (!m && e.message !== 'ingame:') throw e;
+    if (!confirm(!m ? 'The game has room for one map of your own, and the one you made with the in-game Map Creator is in it now. Put this one in instead? (The other one is set aside, and comes back when you take this one out.)' : `The game has room for one map of your own, and “${m[1]}” is in it now. Take “${m[1]}” out of the game and put this one in? (“${m[1]}” stays saved here.)`)) return;
     await api('/api/install?replace=1', project());
   }
   const t0 = Date.now(), panel = $('#build'); let b; lock(true); panel.hidden = false;
@@ -888,11 +919,11 @@ $('#remove').onclick = guard(async () => {
   if (!inGame()) return;
   const n = savedName || openedKey.replace(/^Map/, '');
   if (!confirm(`Take “${n}” out of the game? It stays saved here, and “Put in game” brings it back.`)) return;
-  await api('/api/uninstall', { name: openedKey.replace(/^Map/, '') }); await refreshGame(); say(`${n} is out of the game. It is still saved here.`);
+  const r = await api('/api/uninstall', { name: openedKey.replace(/^Map/, '') }); await refreshGame(); say(`${n} is out of the game. It is still saved here.${r.back ? ' The map you made in the game is back in.' : ''}`);
 });
 $('#quit').onclick = guard(async () => {
   if (unsaved() && !confirm('Close Map Studio? Changes you haven’t saved are lost.')) return;
-  await api('/api/quit', {}); removeEventListener('beforeunload', leave);
+  await api('/api/quit', {}); removeEventListener('beforeunload', leave); removeEventListener('pagehide', keepDraft); localStorage.removeItem(DRAFT);
   document.body.innerHTML = '<p style="margin:40px;font:16px Georgia,serif;color:#d8a94a">Map Studio is closed. You can close this tab.</p>';
 });
 function leave(e) { if (unsaved()) e.preventDefault(); }
@@ -954,5 +985,6 @@ guard(async () => {
   maps = await api('/api/maps'); $('#map').replaceChildren(...maps.map((m) => new Option(m.title, m.id)), ...Object.entries(NEW).map(([k, v]) => new Option(v[0], k)));
   await listProjects(); await openMap('Havana');
   const s = await refreshGame(); if (!s.ready) { say(`Community Patches isn’t installed in ${s.target}, so maps can’t be put in the game.`, true); cpReady = false; $('#install').disabled = true; $('#install').title = 'Community Patches is needed to put maps in the game'; }
+  await offerDraft();
 })();
 window.studio = { tale: () => tale, extra: () => extra, add, objects, land: () => land, terrain: () => terrain, brush, doc: () => doc, goals: () => goals, props: () => props, project, go, loaded, camera, orbit, select, openProject, standing, walk, ground, startPlacing, pending: () => pending }; // for tests

@@ -2,8 +2,8 @@
 // Same rules as the builder (ground.rs and paint.rs), so what you see here is what the game gets.
 import * as THREE from 'three';
 
-const STEP = 2, PER = 2, N = 8, RISING = 2, HOLE = 3, TILE = 4;
-const SCALE = [0.35, 0.35, 0.15, 0.15, 0.55, 0.3, 0.3, 0.3]; // repeats a metre of each kind, in the game's order
+const STEP = 2, PER = 2, RISING = 2, HOLE = 3, TILE = 4;
+const SCALE = [0.35, 0.35, 0.15, 0.15, 0.55, 0.3, 0.3, 0.3]; // repeats a metre of the island's own kinds, in the game's order; the kinds other maps lend: 0.3
 export const EMPTY = Object.freeze({ heights: [], holes: [], fills: [], paint: [] });
 export const LOW = -30, HIGH = 90;
 /// Lakes and rivers: how deep they get, in metres above the sea, and how steep their banks are. Edward can't get out
@@ -11,13 +11,14 @@ export const LOW = -30, HIGH = 90;
 const BED = -4, BANK = 0.55;
 
 export class Land {
-  constructor(buffer, kinds, pictures) {
+  constructor(buffer, kinds, pictures, plain = []) { // plain: a colour for a kind without a picture
+    this.N = kinds.length; // the server says how many kinds of ground there are
     const d = new DataView(buffer), w = d.getInt32(8, true), h = d.getInt32(12, true), n = w * h;
     Object.assign(this, { x0: d.getInt32(0, true), y0: d.getInt32(4, true), w, h, kinds });
     this.H0 = new Float32Array(buffer, 16, n); this.S0 = new Uint8Array(buffer, 16 + 4 * n, n);
     this.pw = (w - 1) * STEP * PER; this.ph = (h - 1) * STEP * PER; this.W0 = new Uint8Array(buffer, 16 + 5 * n);
     const tex = () => { const t = new THREE.DataTexture(new Uint8Array(this.pw * this.ph * 4), this.pw, this.ph); t.magFilter = t.minFilter = THREE.LinearFilter; return t; };
-    this.masks = [tex(), tex()]; this.tiles = this.picture(pictures);
+    this.masks = Array.from({ length: Math.ceil(this.N / 4) }, tex); this.tiles = this.picture(pictures, plain);
     this.geo = new THREE.BufferGeometry(); const p = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { p[3 * i] = (this.x0 + i % w) * STEP; p[3 * i + 1] = (this.y0 + Math.floor(i / w)) * STEP; }
     this.geo.setAttribute('position', new THREE.BufferAttribute(p, 3)); this.geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
@@ -26,9 +27,9 @@ export class Land {
     this.mesh = new THREE.Mesh(this.geo, this.material()); this.mesh.frustumCulled = false;
     this.load(EMPTY);
   }
-  picture(pictures) {
-    const S = 256, a = new Uint8Array(S * S * 4 * N), c = new OffscreenCanvas(S, S).getContext('2d', { willReadFrequently: true });
-    pictures.forEach((p, k) => { c.clearRect(0, 0, S, S); if (p) c.drawImage(p, 0, 0, S, S); const b = c.getImageData(0, 0, S, S).data; for (let i = 0; i < b.length; i += 4) { a.set([p ? b[i] : 128, p ? b[i + 1] : 120, p ? b[i + 2] : 90, 255], k * S * S * 4 + i); } });
+  picture(pictures, plain) {
+    const N = this.N, S = 256, a = new Uint8Array(S * S * 4 * N), c = new OffscreenCanvas(S, S).getContext('2d', { willReadFrequently: true });
+    pictures.forEach((p, k) => { c.clearRect(0, 0, S, S); if (p) c.drawImage(p, 0, 0, S, S); const b = c.getImageData(0, 0, S, S).data; for (let i = 0; i < b.length; i += 4) { a.set(p ? [b[i], b[i + 1], b[i + 2], 255] : [...(plain[k] || [128, 120, 90]), 255], k * S * S * 4 + i); } });
     const t = new THREE.DataArrayTexture(a, S, S, N);
     Object.assign(t, { wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, magFilter: THREE.LinearFilter, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, colorSpace: THREE.SRGBColorSpace, anisotropy: 4, needsUpdate: true });
     return t;
@@ -36,12 +37,12 @@ export class Land {
   material() {
     const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
     m.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, { mixA: { value: this.masks[0] }, mixB: { value: this.masks[1] }, kindsOf: { value: this.tiles }, lowAt: { value: new THREE.Vector2(this.x0 * STEP, this.y0 * STEP) }, wide: { value: new THREE.Vector2(this.pw / PER, this.ph / PER) } });
+      Object.assign(s.uniforms, { ...Object.fromEntries(this.masks.map((t, m) => [`mix${m}`, { value: t }])), kindsOf: { value: this.tiles }, lowAt: { value: new THREE.Vector2(this.x0 * STEP, this.y0 * STEP) }, wide: { value: new THREE.Vector2(this.pw / PER, this.ph / PER) } });
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = position.xy;');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vAt; uniform sampler2D mixA, mixB; uniform mediump sampler2DArray kindsOf; uniform vec2 lowAt, wide;')
-        .replace('#include <map_fragment>', `vec2 q = (vAt - lowAt) / wide; vec4 a = texture2D(mixA, q), b = texture2D(mixB, q); vec3 c = vec3(0.0);
-          ${SCALE.map((v, k) => `c += ${k < 4 ? 'a' : 'b'}.${'xyzw'[k % 4]} * texture(kindsOf, vec3(vAt * ${v}, ${k}.0)).rgb;`).join('\n')}
-          float all = dot(a, vec4(1.0)) + dot(b, vec4(1.0)); diffuseColor.rgb *= all > 0.02 ? c / all : vec3(0.35, 0.3, 0.2);`);
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec2 vAt; uniform sampler2D ${this.masks.map((t, m) => `mix${m}`).join(', ')}; uniform mediump sampler2DArray kindsOf; uniform vec2 lowAt, wide;`)
+        .replace('#include <map_fragment>', `vec2 q = (vAt - lowAt) / wide; vec4 ${this.masks.map((t, m) => `w${m} = texture2D(mix${m}, q)`).join(', ')}; vec3 c = vec3(0.0);
+          ${this.kinds.map((_, k) => `c += w${k >> 2}.${'xyzw'[k % 4]} * texture(kindsOf, vec3(vAt * ${SCALE[k] ?? 0.3}, ${k}.0)).rgb;`).join('\n')}
+          float all = ${this.masks.map((t, m) => `dot(w${m}, vec4(1.0))`).join(' + ')}; diffuseColor.rgb *= all > 0.02 ? c / all : vec3(0.35, 0.3, 0.2);`);
     };
     return m;
   }
@@ -105,7 +106,7 @@ export class Land {
     p.needsUpdate = n.needsUpdate = true; void S;
   }
   colours() {
-    this.masks.forEach((t, m) => { const a = t.image.data, W = this.W; for (let i = 0, o = 4 * m; i < a.length; i += 4, o += N) { a[i] = W[o]; a[i + 1] = W[o + 1]; a[i + 2] = W[o + 2]; a[i + 3] = W[o + 3]; } t.needsUpdate = true; });
+    this.masks.forEach((t, m) => { const a = t.image.data, { W, N } = this, q = Math.min(4, N - 4 * m); for (let i = 0, o = 4 * m; i < a.length; i += 4, o += N) for (let c = 0; c < q; c++) a[i + c] = W[o + c]; t.needsUpdate = true; });
   }
 
   // ---- the brushes. x, y: the middle in metres, r: how far it reaches, s: strength 0..1, dt: seconds held
@@ -157,7 +158,7 @@ export class Land {
     this.inside(x, y, r, (k) => { this.S[k] &= TILE; }); this.squares();
   }
   dab(d) {
-    this.dabs.push(d); const { W, pw, ph } = this, k = this.kinds.indexOf(d.kind), X = this.x0 * STEP, Y = this.y0 * STEP;
+    this.dabs.push(d); const { W, pw, ph, N } = this, k = this.kinds.indexOf(d.kind), X = this.x0 * STEP, Y = this.y0 * STEP;
     const lo = (c, l) => Math.max(0, Math.floor((c - d.radius - l) * PER)), hi = (c, l, m) => Math.min(m - 1, Math.ceil((c + d.radius - l) * PER));
     for (let j = lo(d.y, Y); j <= hi(d.y, Y, ph); j++) for (let i = lo(d.x, X); i <= hi(d.x, X, pw); i++) {
       const far = Math.hypot(X + (i + 0.5) / PER - d.x, Y + (j + 0.5) / PER - d.y) / d.radius, s = Math.min(1, Math.max(0, 2 * (1 - far))), by = s * s * (3 - 2 * s) * d.strength; if (!by) continue;

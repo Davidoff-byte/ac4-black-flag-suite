@@ -65,7 +65,65 @@ fn mod_name(s: &str) -> Result<String, String> {
     if n.is_empty() {
         return Err("Give your map a name first (letters and digits).".into());
     }
+    // The in-game Map Creator and Map Editor install under these names.
+    if [CREATOR, EDITOR].iter().any(|m| m[3..].eq_ignore_ascii_case(&n)) {
+        return Err(format!("“{}” is a name the in-game editor uses. Give this map another name.", s.trim()));
+    }
     Ok(format!("Map{n}"))
+}
+/// The mods of the in-game editor (`asi/`). `CREATOR` holds the map of its own, in the same place in the game as ours.
+const CREATOR: &str = "MapCreatorMap";
+const EDITOR: &str = "MapEditorWorld";
+
+/// Write beside the old file, then swap: a full disk or a crash never leaves half a file.
+fn put(file: &Path, bytes: &[u8]) -> Result<(), String> {
+    let new = file.with_extension("new");
+    std::fs::write(&new, bytes).and_then(|_| std::fs::rename(&new, file)).map_err(|e| {
+        let _ = std::fs::remove_file(&new);
+        format!("{}: {e}", file.display())
+    })
+}
+
+fn forge_of(mods: &Path, n: &str) -> PathBuf {
+    mods.join(n).join(format!("DataPC_{n}.forge"))
+}
+
+/// Put a finished build in the game. Only once it lies there whole do the maps in its place go: another map of ours is
+/// removed (it stays saved in the studio), the in-game editor's is set aside as `.forge.off`.
+fn swap_in(mods: &Path, n: &str, built: &Path, take_out: &[String]) -> Result<PathBuf, String> {
+    let (file, dst) = (forge_of(mods, n), mods.join(n));
+    let new = file.with_extension("forge.new");
+    let clean = |e: std::io::Error| {
+        let _ = std::fs::remove_file(&new);
+        let _ = std::fs::remove_dir(&dst); // only goes when empty
+        format!("{}: {e}", dst.display())
+    };
+    std::fs::create_dir_all(&dst).map_err(|e| e.to_string())?;
+    std::fs::copy(built, &new).map_err(clean)?;
+    for o in take_out {
+        let old = forge_of(mods, o);
+        if o == CREATOR {
+            std::fs::rename(&old, old.with_extension("forge.off")).map_err(clean)?;
+        } else {
+            std::fs::remove_file(&old).map_err(clean)?;
+            let _ = std::fs::remove_dir(mods.join(o));
+        }
+    }
+    std::fs::rename(&new, &file).map_err(clean)?;
+    Ok(dst)
+}
+
+/// Take a map out of the game. True: the in-game editor's map, set aside for it, is back.
+fn take_out(mods: &Path, n: &str, room: bool) -> Result<bool, String> {
+    let file = forge_of(mods, n);
+    if !file.exists() {
+        return Err("That map is not in the game.".into());
+    }
+    std::fs::remove_file(&file).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_dir(mods.join(n)); // only goes when empty
+    let mine = forge_of(mods, CREATOR);
+    let off = mine.with_extension("forge.off");
+    Ok(room && off.exists() && !mine.exists() && std::fs::rename(&off, &mine).is_ok())
 }
 
 fn closed_game(target: &std::path::Path) -> Result<(), String> {
@@ -196,7 +254,7 @@ impl App {
                         return Err(format!("conflict:{}", old.name));
                     }
                 }
-                std::fs::write(&f, serde_json::to_vec_pretty(&p).unwrap()).map_err(|e| e.to_string())?;
+                put(&f, &serde_json::to_vec_pretty(&p).unwrap())?;
                 js(json!({"saved": f.display().to_string()}))
             }
             "/api/share" => js(json!(share::pack(&self.out.join("maps"), q.get("name").ok_or("name?")?.trim_start_matches("Map"))?)),
@@ -239,17 +297,21 @@ impl App {
                 if self.build.lock().unwrap().running {
                     return Err("A map is being built already.".into());
                 }
-                let own = self.own_maps();
+                // The game has room for one own map. The page asks first ("replace=1": the one in the game makes way,
+                // once this one is built).
+                let mut out_of: Vec<String> = Vec::new();
                 if p.edits.own.is_some() {
-                    if let Some(o) = self.installed().into_iter().find(|i| *i != n && own.iter().any(|o| o.0 == *i)) {
-                        // The page asks first ("replace=1" then takes the other one out of the game here).
-                        if q.get("replace").is_none_or(|v| v != "1") {
-                            let shown = own.iter().find(|x| x.0 == o).map(|x| x.1.clone()).unwrap_or_else(|| o.trim_start_matches("Map").to_string());
-                            return Err(format!("room:{shown}"));
+                    let (own, asked) = (self.own_maps(), q.get("replace").is_some_and(|v| v == "1"));
+                    out_of = self.installed().into_iter().filter(|i| *i != n && own.iter().any(|o| o.0 == *i)).collect();
+                    if let (Some(o), false) = (out_of.first(), asked) {
+                        let shown = own.iter().find(|x| x.0 == *o).map(|x| x.1.clone()).unwrap_or_default();
+                        return Err(format!("room:{shown}"));
+                    }
+                    if forge_of(&self.target.join("Mods"), CREATOR).exists() {
+                        if !asked {
+                            return Err("ingame:".into());
                         }
-                        let dir = self.target.join("Mods").join(&o);
-                        std::fs::remove_file(dir.join(format!("DataPC_{o}.forge"))).map_err(|e| e.to_string())?;
-                        let _ = std::fs::remove_dir(&dir);
+                        out_of.push(CREATOR.into());
                     }
                 }
                 let away: Vec<String> = p.edits.adds.iter().filter_map(|a| a.travel.as_deref()?.strip_prefix("own:").map(String::from)).filter(|m| *m != n && !self.installed().contains(m)).collect();
@@ -262,10 +324,7 @@ impl App {
                         let log = modmap::build(&forge, &edits, &n, &out, &dict, modmap::Companions::Embed)?;
                         // Build first, then swap: a failed build leaves the installed map alone.
                         closed_game(&target)?;
-                        let dst = target.join("Mods").join(&n);
-                        std::fs::create_dir_all(&dst).map_err(|e| e.to_string())?;
-                        let file = format!("DataPC_{n}.forge");
-                        std::fs::copy(out.join("Mods").join(&n).join(&file), dst.join(&file)).map_err(|e| e.to_string())?;
+                        let dst = swap_in(&target.join("Mods"), &n, &forge_of(&out.join("Mods"), &n), &out_of)?;
                         Ok((log, dst.display().to_string()))
                     })).unwrap_or_else(|_| Err("the map builder stopped on an error of its own (a bug): nothing was put in the game".into()));
                     let mut b = state.lock().unwrap();
@@ -282,14 +341,10 @@ impl App {
                 let v: Value = serde_json::from_slice(body).map_err(|e| e.to_string())?;
                 let n = mod_name(v["name"].as_str().unwrap_or(""))?;
                 closed_game(&self.target)?;
-                let dst = self.target.join("Mods").join(&n);
-                let file = dst.join(format!("DataPC_{n}.forge"));
-                if !file.exists() {
-                    return Err("That map is not in the game.".into());
-                }
-                std::fs::remove_file(&file).map_err(|e| e.to_string())?;
-                let _ = std::fs::remove_dir(&dst); // only goes when empty
-                js(json!({"removed": n}))
+                let own = self.own_maps();
+                let room = own.iter().any(|o| o.0 == n) && !self.installed().iter().any(|i| *i != n && own.iter().any(|o| o.0 == *i));
+                let back = take_out(&self.target.join("Mods"), &n, room)?;
+                js(json!({"removed": n, "back": back}))
             }
             _ => Err(format!("404 {path}")),
         }
@@ -307,7 +362,8 @@ impl App {
     }
 
     fn installed(&self) -> Vec<String> {
-        std::fs::read_dir(self.target.join("Mods")).map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.starts_with("Map")).collect()).unwrap_or_default()
+        let mods = self.target.join("Mods");
+        std::fs::read_dir(&mods).map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.starts_with("Map") && n != CREATOR && n != EDITOR && forge_of(&mods, n).exists()).collect()).unwrap_or_default()
     }
 }
 
@@ -394,4 +450,56 @@ fn run() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mods(n: &str, has: &[&str]) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("ac4map-mods-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for m in has {
+            std::fs::create_dir_all(d.join(m)).unwrap();
+            std::fs::write(forge_of(&d, m), m).unwrap();
+        }
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("built"), "new").unwrap();
+        d
+    }
+
+    #[test]
+    fn the_editors_names_are_taken() {
+        assert!(mod_name("Creator Map").is_err() && mod_name("editorworld").is_err());
+        assert_eq!(mod_name("My Creator Map").unwrap(), "MapMyCreatorMap");
+    }
+
+    #[test]
+    fn the_new_map_takes_the_place_of_both_others() {
+        let d = mods("swap", &["MapOld", CREATOR]);
+        swap_in(&d, "MapNew", &d.join("built"), &["MapOld".into(), CREATOR.into()]).unwrap();
+        assert_eq!(std::fs::read(forge_of(&d, "MapNew")).unwrap(), b"new");
+        assert!(!d.join("MapOld").exists() && !forge_of(&d, CREATOR).exists());
+        assert!(take_out(&d, "MapNew", true).unwrap());
+        assert!(!d.join("MapNew").exists());
+        assert_eq!(std::fs::read(forge_of(&d, CREATOR)).unwrap(), CREATOR.as_bytes());
+    }
+
+    #[test]
+    fn a_build_that_is_not_there_changes_nothing() {
+        let d = mods("fail", &["MapOld", "MapNew"]);
+        assert!(swap_in(&d, "MapNew", &d.join("none"), &["MapOld".into()]).is_err());
+        assert!(forge_of(&d, "MapOld").exists());
+        assert_eq!(std::fs::read(forge_of(&d, "MapNew")).unwrap(), b"MapNew");
+    }
+
+    #[test]
+    fn saving_replaces_the_whole_file() {
+        let d = mods("put", &[]);
+        let f = d.join("MapA.ac4map.json");
+        put(&f, b"a longer first one").unwrap();
+        put(&f, b"two").unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"two");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+    }
 }
