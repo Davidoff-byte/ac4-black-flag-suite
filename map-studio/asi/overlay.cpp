@@ -724,8 +724,10 @@ static bool LpGroups() {
 }
 static bool LpLoadKind(int kind) {
     KindLook* k = LooksOf(kind); if (!k || !LpGroups()) return false;
-    static ID3D11ShaderResourceView* dull; if (!dull) {   // four materials have no specular texture: no shine
-        const uint32_t px[16] = {}; D3D11_TEXTURE2D_DESC td{}; td.Width = td.Height = 4; td.MipLevels = td.ArraySize = 1; td.Format = DXGI_FORMAT_R8G8B8A8_UNORM; td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_IMMUTABLE; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    static ID3D11ShaderResourceView* dull; if (!dull) {   // four materials (cliff, darkrock, eroded, wetsand) have no specular texture
+        // Mid grey, the ground shader's own default. Not black: the shader weighs each material by its specular green ^ 1.5, so with
+        // black a fully painted cliff was only a quarter cliff (seen 2026-12-28, read in the ground's pixel shaders).
+        uint32_t px[16]; for (auto& v : px) v = 0xFF808080; D3D11_TEXTURE2D_DESC td{}; td.Width = td.Height = 4; td.MipLevels = td.ArraySize = 1; td.Format = DXGI_FORMAT_R8G8B8A8_UNORM; td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_IMMUTABLE; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
         D3D11_SUBRESOURCE_DATA sd{ px, 16, 0 }; ID3D11Texture2D* t = nullptr; if (SUCCEEDED(g_dev->CreateTexture2D(&td, &sd, &t)) && t) { g_dev->CreateShaderResourceView(t, nullptr, &dull); t->Release(); } if (!dull) return false; }
     AcquireSRWLockExclusive(&g_lpKL);
     for (int g = 0; g < 3; ++g) if (!g_lpKindSrv[g].count(kind)) { Look& lk = k->t[g_lpGroup[g]]; ID3D11ShaderResourceView* v = !lk.srv ? dull : lk.fam > 3 ? lk.srv : g_lpSrgb[g] ? lk.gamma : lk.ui; if (!v) v = lk.srv; v->AddRef(); g_lpKindSrv[g][kind] = v; }

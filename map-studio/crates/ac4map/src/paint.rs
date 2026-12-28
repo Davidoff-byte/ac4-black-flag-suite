@@ -15,7 +15,8 @@ pub(crate) const MATERIAL: u32 = 0x85C8_17C3;
 /// The ground material's size, and where it names its textures: normal, diffuse and specular of each layer.
 const SIZE: usize = 1061;
 const LAYERS: [[usize; 3]; 4] = [[0xBD, 0x202, 0x419], [0xFE, 0x243, 0x3D8], [0x13F, 0x298, 0x397], [0x180, 0x2D9, 0x356]];
-/// Repeats per metre of each layer (0.35 for dirt, 0.15 for moss, whichever slot they are in).
+/// One number of each layer (0.35 for dirt, 0.15 for moss, whichever slot they are in). Most likely its gloss (TerrainSpecGloss0 to 3,
+/// matched by count and order in the ground's shaders, 2026-12-28), not a repeat: every layer uses the same texture coordinates there.
 const SCALES: [usize; 4] = [0x25F, 0x31D, 0x309, 0x2F5];
 const MASK: usize = 0x1C1;
 /// A named texture is the id of its set, two bytes and its own id.
