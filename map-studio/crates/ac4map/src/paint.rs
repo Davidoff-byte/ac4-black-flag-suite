@@ -94,6 +94,67 @@ pub static SETS: std::sync::Mutex<Vec<crate::datafile::Record>> = std::sync::Mut
 /// Their far-away pictures: (texture id, ProxyTextures entry of the other map).
 pub static PROXIES: std::sync::Mutex<Vec<(u64, Vec<u8>)>> = std::sync::Mutex::new(Vec::new());
 
+/// `ground-looks`: every kind's own textures as `<kind>_n.dds` (normal), `_d.dds` (diffuse) and `_s.dds` (specular, where
+/// there is one), blocks and mips exactly as the game stores them. Returns a line per file.
+pub fn looks(game: &std::path::Path, out: &std::path::Path) -> Result<Vec<String>, String> {
+    use bf_assets::{container::Resource, texture};
+    const TEXTURE: u32 = 0xA2B7_E917;
+    let io = |e: std::io::Error| format!("{}: {e}", out.display());
+    std::fs::create_dir_all(out).map_err(io)?;
+    let mut log = vec![];
+    let mut found: BTreeSet<&str> = BTreeSet::new();
+    let maps: BTreeSet<&str> = KINDS.iter().map(|k| lender(k.2).unwrap_or("Cozumel")).collect();
+    for m in maps {
+        let f = game.join(format!("DataPC_{m}.forge"));
+        let es = crate::query::load_entries(&f).map_err(|e| format!("{}: {e}", f.display()))?.entries;
+        let open = |e: &crate::layout::EntryRecord| crate::query::read_entry_bytes(&f, e.offset, e.size_on_disk as u32).ok().and_then(|b| Datafile::parse(&b).ok());
+        let mut want: BTreeMap<u64, &str> = KINDS.iter().filter(|k| lender(k.2).unwrap_or("Cozumel") == m).map(|k| (k.2, k.0)).collect();
+        // what each kind's three textures are: a made kind names them itself, any other is read from a ground material
+        let mut of: Vec<(&str, [u64; 3])> = vec![];
+        for (k, normal, _) in MADE {
+            let d = KINDS.iter().find(|x| x.0 == k).map(|x| x.2).unwrap_or(0);
+            if want.remove(&d).is_some() {
+                of.push((k, [normal, d, 0]));
+            }
+        }
+        let chunk = |e: &&crate::layout::EntryRecord| e.info.name.contains("_Terrain_") && e.info.name.contains("_Chunk_");
+        let cell = |e: &&crate::layout::EntryRecord| e.info.type_hash == crate::modmap::GRID_CELL_DATA_BLOCK;
+        for e in es.iter().filter(chunk).chain(es.iter().filter(cell)) {
+            if want.is_empty() {
+                break;
+            }
+            let Some(d) = open(e) else { continue };
+            for r in d.records.iter().filter(|r| r.class == MATERIAL && r.body.len() == SIZE) {
+                for l in &LAYERS {
+                    if let Some(k) = want.remove(&id(&r.body, l[1])) {
+                        of.push((k, l.map(|o| id(&r.body, o))));
+                    }
+                }
+            }
+        }
+        if let Some(k) = want.values().next() {
+            return Err(format!("{m} has no ground of {k}"));
+        }
+        // a texture is a file of its own, or one of the records of the island's shared file
+        let shared = if m == "Cozumel" { es.iter().find(|e| e.file_id == crate::newmap::COZUMEL.fakes).and_then(open) } else { None };
+        for (k, ids) in of {
+            for (what, t) in ["n", "d", "s"].iter().zip(ids).filter(|t| t.1 != 0) {
+                let file = es.iter().find(|e| e.file_id == t && e.info.type_hash == TEXTURE).and_then(open);
+                let r = file.iter().chain(shared.iter()).flat_map(|d| &d.records).find(|r| r.id == t && r.class == TEXTURE).ok_or_else(|| format!("{m}: no texture {t:#x} ({k})"))?;
+                let x = texture::decode_texture(&Resource { id: r.id, class: r.class, name: r.name.clone(), body: r.body.clone() }).map_err(|e| format!("{}: {e}", r.name))?;
+                std::fs::write(out.join(format!("{k}_{what}.dds")), texture::to_dds(&x)).map_err(io)?;
+                log.push(format!("{k}_{what}.dds {}x{} {:?}{} {} mips {}", x.width, x.height, x.format, if x.srgb() { " sRGB" } else { "" }, x.mips.len(), r.name));
+            }
+            found.insert(k);
+        }
+    }
+    if found.len() != KINDS.len() {
+        return Err(format!("{} of {} kinds found", found.len(), KINDS.len()));
+    }
+    log.sort();
+    Ok(log)
+}
+
 /// A foreign kind's layer (from a ground material of its map), how that map lists its textures, and the textures' files.
 fn foreign(asked_for: &BTreeSet<usize>) -> Result<(BTreeMap<usize, Layer>, BTreeMap<u64, u8>, BTreeMap<u64, crate::forgeout::OutEntry>), String> {
     let (mut layers, mut flags, mut files) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());

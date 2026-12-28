@@ -68,7 +68,7 @@ pub struct Base {
     pub forge: &'static str,
     world: u64,
     /// File of the far-away stand-ins for buildings.
-    fakes: u64,
+    pub(crate) fakes: u64,
     /// The start point: its entity, its portal, the retail fast travel entry that leads there.
     spawn: (u64, u64, u64),
 }

@@ -34,6 +34,8 @@ COMMANDS:
                            Apply an edit list from the editor and write a repacked forge
     build-mod <forge> <edits.json> <name> <out root>
                            Write moves and added copies as a Community Patches mod folder
+    ground-looks <game> <out>
+                           Write every ground material's own textures as <kind>_n/_d/_s.dds
     sibling-check <forge> <datafile>
                            Oracle for copies: same-size props placed twice must differ only in ids,
                            position and bounds
@@ -109,6 +111,13 @@ fn main() -> ExitCode {
                 Err(e) => { eprintln!("live-tiles: {e}"); ExitCode::FAILURE }
             },
             _ => { eprintln!("usage: ac4map live-tiles <forge> <out.txt>"); ExitCode::from(64) }
+        },
+        Some("ground-looks") => match (args.get(1), args.get(2)) {
+            (Some(g), Some(o)) => match ac4map::paint::looks(std::path::Path::new(g), std::path::Path::new(o)) {
+                Ok(log) => { log.iter().for_each(|l| println!("{l}")); ExitCode::SUCCESS }
+                Err(e) => { eprintln!("ground-looks: {e}"); ExitCode::FAILURE }
+            },
+            _ => { eprintln!("usage: ac4map ground-looks <game folder> <out folder>"); ExitCode::from(64) }
         },
         Some("sibling-check") => cmd_sibling_check(&args[1..]),
         Some("version") | Some("--version") | Some("-V") => {
