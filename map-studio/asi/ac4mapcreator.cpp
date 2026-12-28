@@ -956,10 +956,11 @@ static void LoadSizes() {
     fclose(in); Log("sizes: %u", (unsigned)g_sizes.size());
 }
 // How far a piece is raised so that it stands on the ground: one whose origin is in its middle (more than 40% of its height
-// hangs below, 209 of 761: arches, wall parts) would stand half sunk. Less than that is a foundation and stays in the ground.
+// hangs below, 209 of 761: arches, wall parts) would stand half sunk. Less than that, or
+// more than 3 m (quay walls), is a foundation and stays in the ground.
 static float StandUp(uint64_t id) {
     auto z = g_sizes.find(id); if (z == g_sizes.end()) return 0; const float h = z->second.zmax - z->second.zmin;
-    return z->second.zmin < 0 && h > 0.05f && -z->second.zmin > h * 0.4f ? -z->second.zmin : 0;
+    return z->second.zmin < 0 && h > 0.05f && -z->second.zmin > h * 0.4f && z->second.zmin > -3 ? -z->second.zmin : 0;
 }
 // Gray silhouettes (tools/thumbs.js sils(): MapCreator\sil\<HEXID>.bin, u32 n + n triangles of 9 f32, object frame).
 static std::unordered_map<uint64_t, std::vector<float>> g_sils;
@@ -2496,7 +2497,7 @@ static void EditorFrame(const Pad* p) {
     if (li && !sock && li->id && li->kind != "brush" && li->kind != "ground" && li->kind != "surface") {   // its middle on the cursor
         const auto md = Middle(li->id); const float c = cosf(g_ed.yaw), sn = sinf(g_ed.yaw);
         at[0] -= md.first * c - md.second * sn; at[1] -= md.first * sn + md.second * c;
-        at[2] += StandUp(li->id);
+        if (!g_wet && g_cursor.n[2] > 0.7f) at[2] += StandUp(li->id);   // on ground or a floor; not on a wall, under a roof or in the water
     }
     if (sock && g_chainOn && g_chain.ok) { float o[3], y; Chain nx; SocketPose(kSockets[sock - 1], g_chain, o, y, nx); memcpy(at, o, 12); g_ed.yaw = y; }
     if (g_ed.ghost && li && g_cursor.ok) {
