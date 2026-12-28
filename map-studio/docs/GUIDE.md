@@ -250,6 +250,7 @@ Needs `AC4MapCreator.asi` in the game folder and the `MapCreator` folder (names.
 - Test only: an empty file `MapCreator\livelife.txt` makes people, guards and animals come right after placing.
 - The Caribbean's own ground cannot be changed, so Ground is not in the Library there.
 - Sets: Adjust a piece, "Add to a new set", do the same on the others, then "Make the set" on the last. It is under "My sets" in the Library.
+- Whole buildings: "Buildings" in the Library starts with 304 finished ones (houses by size, churches, forts, mansions). One press places all parts at once, and each part can still be adjusted or taken away.
 
 Code: `asi/maps.h` (the maps on disk), `maps_game.inl` (My maps), `map_kinds.h` (how a new map starts), `editor_flow.h` (buttons), `editor_names.h` (names and kinds),
 `editor_game.inl` (between the pad and the tools), `editor_ui.inl` (screens).
