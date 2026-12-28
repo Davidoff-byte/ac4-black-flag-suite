@@ -3471,11 +3471,12 @@ static void ResumeTick(DWORD now) {
 // neither does the next start. The main menu and that screen look alike (a world without an id, a player), but Continue brings
 // another player (logs, 2026-12-28). Not in after 90 s of that: the map is marked, and the next start leaves it out (maps.h start).
 // A slow load that does end takes the mark away again.
+static void* PlayerOf(void* w) { void* pl = nullptr; __try { if (w) pl = ((void*(__thiscall*)(void*))0x70E810)(w); } __except (1) {} return pl; }
 static void StuckTick(DWORD now) {
     static DWORD at, said, since, stood; static void* menuPl; static bool in;
     if ((in && !g_onTheWay) || now - at < 1000) return; at = now;
     void* w = ((void*(__cdecl*)())0x54D4D0)(); void* pl = nullptr; float p[4] = {};
-    __try { if (w) pl = ((void*(__thiscall*)(void*))0x70E810)(w); } __except (1) {} PlayerPos(p);
+    pl = PlayerOf(w); PlayerPos(p);
     const uint64_t id = w ? WorldId(w) : 0; const bool there = w && id && pl && (p[0] != 0 || p[1] != 0 || p[2] != 0);
     if (now - said > 10000) { said = now; Log("in: world %p id %llX player %p at %.1f %.1f %.1f%s", w, (unsigned long long)id, pl, p[0], p[1], p[2], g_onTheWay ? ", on the way" : ""); }
     if (there && (!g_onTheWay || OwnWorld(w))) {
