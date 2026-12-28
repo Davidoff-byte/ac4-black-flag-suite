@@ -960,7 +960,7 @@ static void LoadSizes() {
 // more than 3 m (quay walls), is a foundation and stays in the ground.
 static float StandUp(uint64_t id) {
     auto z = g_sizes.find(id); if (z == g_sizes.end()) return 0; const float h = z->second.zmax - z->second.zmin;
-    return z->second.zmin < 0 && h > 0.05f && -z->second.zmin > h * 0.4f && z->second.zmin > -3 ? -z->second.zmin : 0;
+    return z->second.zmin < 0 && h > 0.05f && -z->second.zmin > h * 0.4f && z->second.zmin > -3.05f ? -z->second.zmin : 0;
 }
 // Gray silhouettes (tools/thumbs.js sils(): MapCreator\sil\<HEXID>.bin, u32 n + n triangles of 9 f32, object frame).
 static std::unordered_map<uint64_t, std::vector<float>> g_sils;
