@@ -17,4 +17,9 @@ Two test rounds in the test copy (30 fps cap), virtual pad and the plug-in's own
 | Piece C6C712226 (Kingston mast) | the map never finishes loading, 3 of 3: its collision shape 867BB7B51 is in none of the files that come along; read of an empty reference at 005C7ADF. Such pieces: `crates/ac4map/data/noshape_*.txt` |
 | Ship 45 m from the shore | written, never seen: its 48 m square of the sailing chart is not deep |
 
-Not proven in the game when this was written: the stuck-map mark (StuckTick, maps.h start), the big island, the sea without the old island's shallows, the ship rule.
+| A map that never finishes loading | marked after 91 s; the next start loads another map in its place, or a new small island if there is none (with no own map at all, a save game on an own map does not load) |
+| Main menu for over two minutes | nothing marked |
+| Big island, sea without the old shallows, frigate far out, warning near the shore | as meant (main game) |
+| Far ground tile mirrored in the air from 95 m | fixed in `ground.rs` (1e7590b), seen whole in the test copy, also after a save |
+
+Not tried: "Older versions" with the last build (worked with the one before), a friend's map file opened, a start of the main game after the last builder went in.
