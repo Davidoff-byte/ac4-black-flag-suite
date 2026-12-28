@@ -227,9 +227,9 @@ Needs `AC4MapCreator.asi` in the game folder and the `MapCreator` folder (names.
 **My maps** lists the Caribbean Sea and every map of your own.
 
 - A goes there. X goes there with the editor open. Y has rename, copy, a file for a friend, and delete.
-- "New map" offers a small island, open sea, or a bare island. It is built while you play on.
+- "New map" offers a small island, open sea, or a big island. It is built while you play on.
 - Deleted maps go to "Deleted maps" at the end of the list, and A brings them back.
-- "Older versions" (under Y) lists what each save kept. A opens one as a map of its own, so the map itself is never replaced. A map that did not open last time says so in the list.
+- "Older versions" (under Y) lists what each save kept. A opens one as a map of its own, so the map itself is never replaced. A map whose loading never ends is marked after 90 seconds: close the game, and the next start leaves that map out, so a save game on it opens too. It says so in the list.
 - One map of your own is loaded at a time. Between it and the Caribbean Edward travels without a restart. Opening another own map restarts the game (press A twice).
 
 **The editor.** The bottom line of the screen names the buttons that do something now; no two are pressed together.

@@ -947,6 +947,11 @@ static void AddTimeItems() {
 // Sizes for the picture preview (tools/thumbs.js radii(): "HEXID r zmin zmax", object frame, Z up). The picture was rendered
 // with the bounding sphere filling it (fov 30, distance r / sin 15), so on screen it is 2r wide at the sphere's centre.
 struct Size3 { float r, zmin, zmax; };
+// Pieces whose collision shape is in none of the files that come along with them (crates/ac4map/data/noshape_*.txt, scanned over
+// 71,777 bodies 2026-12-28): the game reads the empty reference and its loading thread dies, so a map with one never finishes
+// loading. And the cells that hold one: never loaded for a live look (their other pieces are fine in a saved map).
+static bool NoShape(uint64_t id) { if (id == 0xC6C712226) return true; if (g_app == 1) for (uint64_t b : { 0x97540D43Cull, 0x98D786C28ull, 0xC7A8B7A86ull }) if (id == b) return true; return false; }
+static bool NoShapeCell(uint64_t cell) { if (cell == 0x60B30A480) return true; if (g_app == 1) for (uint64_t b : { 0x373CA8E16ull, 0x373CA9E34ull, 0x6A8ED16DEull, 0x6A8ED2821ull, 0x6A8ED28A1ull }) if (cell == b) return true; return false; }
 static std::unordered_map<uint64_t, Size3> g_sizes;
 static void LoadSizes() {
     char f[MAX_PATH]; sprintf_s(f, "%sradii.txt", g_work); FILE* in = nullptr;
@@ -1182,6 +1187,14 @@ static void ReplayGround() {
     if (g_app == 1) for (size_t i = 0; i < g_baked; ++i) if (g_ground[i].paint) OverlayPaintDab(SurfaceOf(g_ground[i].op), g_ground[i].x, g_ground[i].y, g_ground[i].r, -1);   // materials painted in the saved map keep their place
     for (size_t i = g_baked; i < g_ground.size(); ++i) ApplyGround(g_ground[i]);
 }
+// Whether a ship comes to a place on an own map (chart.rs): its 48 m square of the sea and 30 m around it must be deep. Told from the
+// land that was made: any touch that raises ground reaching in there makes it shallow.
+static bool ShipWater(const float p[3]) {
+    const float x0 = floorf(p[0] / 48) * 48 - 30, y0 = floorf(p[1] / 48) * 48 - 30, w = 48 + 60;
+    for (auto& k : g_ground) { if (k.paint || k.op == "lower" || k.op == "smooth" || k.op == "erode") continue;
+        const float dx = (std::max)(x0, (std::min)(x0 + w, k.x)) - k.x, dy = (std::max)(y0, (std::min)(y0 + w, k.y)) - k.y; if (hypotf(dx, dy) < k.r * 1.1f) return false; }
+    return true;
+}
 // Edward's arrival stands on the ground: raised or dug there since the last save, it goes up or down with it (seen 2026-12-28:
 // ground raised at the start put him under the island, swimming). A start on a piece above the ground is left alone.
 static void StartOnGround() {
@@ -1416,6 +1429,7 @@ static void LoadCatalog() {
         if (k < 5) continue;
         char* nl = strpbrk(c[4], "\r\n"); if (nl) *nl = 0;
         LibItem li{}; li.kind = c[0]; li.from = c[1]; li.datafile = c[2]; li.id = _strtoui64(c[3], nullptr, 16);
+        if (NoShape(li.id)) { ++skipped; continue; }
         if (bad.count(li.id)) { if (g_app == 0 && li.kind == "prop") g_liveOnly.insert(li.id); else { ++skipped; continue; } }
         static const float I[12] = { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 }; memcpy(li.rows, I, sizeof I);
         int tab;
@@ -1570,6 +1584,7 @@ static DWORD WINAPI SaveThread(LPVOID) {
         for (char* q = line; *q && k < 12; ++q) if (*q == '|') { *q = 0; f[k++] = q + 1; }
         if (k < 5) continue;
         for (int j = 4; j < k; ++j) { char* nl = strpbrk(f[j], "\r\n"); if (nl) *nl = 0; }
+        if (NoShape(_strtoui64(f[1], nullptr, 16))) { Log("save: %s left out - the game never finishes loading a map with it", f[0]); continue; }
         if (g_snap.liveOnly.count(_strtoui64(f[1], nullptr, 16))) continue;   // kept live, not saved into the add-on
         const char* ship = k > 5 ? f[5] : "";
         unsigned quid = 0; char look[32] = ""; const char* from = ""; int detail = 0; const char* route = "";
@@ -2143,7 +2158,7 @@ static int LiveCell(uint64_t id, bool ask) {
     auto ct = g_catById.find(id); if (ct == g_catById.end() || !ct->second.prop) return 0;
     const std::string forge = ct->second.from.empty() ? "CaribbeanSea" : ct->second.from;
     auto ci = g_cellIds.find(forge + "|" + ct->second.cell); if (ci == g_cellIds.end()) return 0;
-    const uint64_t cell = ci->second; int& st = g_cellState[cell];
+    const uint64_t cell = ci->second; if (NoShapeCell(cell) && !ObjById(cell)) return 3; int& st = g_cellState[cell];
     if (st == 0 && ask) {
         if (ObjById(cell)) st = 2;
         else {
@@ -2654,6 +2669,7 @@ static void EditorFrame(const Pad* p) {
         else ln += "|" + li->ship + "|f:" + li->from + "|l:" + std::to_string(g_ed.detail);
         AppendPlaced(ln + "\n");
         Log("place: %s (marker) at %.2f %.2f %.2f (%d placed)", li->name.c_str(), at[0], at[1], at[2], g_ed.nPlaced);
+        if (li->kind == "ship" && g_app == 1 && !ShipWater(at)) { Toast(true, "Too close to land: ships need deep water. Move it further out"); Log("place: no water for a ship there"); }
         if ((li->kind == "guard" || li->kind == "people") && !OnNav(at)) { Toast(true, "Nobody walks here (no walking ground), so he will not come"); Log("place: off the walking ground"); }
         else if (li->kind == "people") {   // the game leaves some standing stiff, arms out, when many groups are close (20 groups: most; 6: 1 of 9 - test copy 2026-12-19)
             int n = 0; for (const LibItem& x : g_ed.lib[kTabPeople]) if (x.kind == "people") g_peopleIds.insert(x.id);   // n counts the one just placed too
@@ -3451,9 +3467,31 @@ static void ResumeTick(DWORD now) {
     if (app == 1 && !OwnWorld(w)) { g_wantApp = 1; g_wantAt = now - 2000; g_resumeCamOn = true; Log("reload: back to the own map"); return; }
     g_resumeCamOn = true; if (!g_cam.on) OpenEditor(); Log("reload: editor open again");
 }
+// Whether the game ever gets in. On a map that cannot be loaded the loading screen never ends, and with a save game on that map
+// neither does the next start. The main menu and that screen look alike (a world without an id, a player), but Continue brings
+// another player (logs, 2026-12-28). Not in after 90 s of that: the map is marked, and the next start leaves it out (maps.h start).
+// A slow load that does end takes the mark away again.
+static void StuckTick(DWORD now) {
+    static DWORD at, said, since, stood; static void* menuPl; static bool in;
+    if ((in && !g_onTheWay) || now - at < 1000) return; at = now;
+    void* w = ((void*(__cdecl*)())0x54D4D0)(); void* pl = nullptr; float p[4] = {};
+    __try { if (w) pl = ((void*(__thiscall*)(void*))0x70E810)(w); } __except (1) {} PlayerPos(p);
+    const uint64_t id = w ? WorldId(w) : 0; const bool there = w && id && pl && (p[0] != 0 || p[1] != 0 || p[2] != 0);
+    if (now - said > 10000) { said = now; Log("in: world %p id %llX player %p at %.1f %.1f %.1f%s", w, (unsigned long long)id, pl, p[0], p[1], p[2], g_onTheWay ? ", on the way" : ""); }
+    if (there && (!g_onTheWay || OwnWorld(w))) {
+        since = 0; if (!stood) { stood = now ? now : 1; return; } if (now - stood < 5000) return;
+        stood = 0; in = true; g_onTheWay = false; if (OwnWorld(w) || g_maps.isStuck(g_loaded)) g_maps.arrived(g_loaded); Log("in: Edward stands in the world%s", OwnWorld(w) ? " (own map)" : "");
+        if (!g_maps.aside.empty()) { Notice("YOUR LAST MAP DID NOT OPEN, SO THE GAME STARTED WITHOUT IT. SEE MY MAPS"); }
+        return;
+    }
+    stood = 0; if (!in && pl && !menuPl) menuPl = pl;
+    const bool loading = in ? g_onTheWay : pl && pl != menuPl && !id;
+    if (!loading) return; if (!since) since = now ? now : 1;   // (a moment without a player on the way does not start the count again)
+    if (now - since > (in ? 150000u : 90000u) && !g_maps.loaded().empty() && !g_maps.isStuck(g_loaded)) { g_maps.stuck(g_loaded); Log("in: still loading after %lu s - %s is marked as not opening", (now - since) / 1000, g_loaded.c_str()); }
+}
 static void AppTick() {
     const DWORD now = GetTickCount();
-    VtReport(); ResumeTick(now);
+    VtReport(); ResumeTick(now); StuckTick(now);
     if (g_makeState >= 2 && !g_mapsOn && !g_cam.on) { static LONG said; static std::string of; if (said != g_makeState || of != g_makeId) { said = g_makeState; of = g_makeId; Notice(said == 2 ? "YOUR MAP IS READY: OPEN MY MAPS IN THE PAUSE MENU" : "THE MAP COULD NOT BE BUILT: OPEN MY MAPS TO TRY AGAIN"); } }
     if (g_cam.on && !g_mapsOn && !g_openOnArrive) LiveTick();   // only with the editor open in a standing world. (The 0xA064A4 travel crash of 2026-12-18 was blamed on this first; it came from the test copy's co-op Mode=host instead - see docs/HANDOFF notes.)
     if (g_watchEnt) { static DWORD last; const DWORD age = now - g_watchAt; if (age < 60000 && now - last >= 500) { last = now; char t[32]; sprintf_s(t, "+%u ms", age); EntInfo(-1, t, g_watchEnt); for (auto& kv : g_refs) { int* hc = kv.second; __try { Log("   ref %llX hc %p [%08X %08X %08X]", kv.first, hc, hc[0], hc[1], hc[2]); } __except (1) {} } } else if (age >= 60000) g_watchEnt = nullptr; }
@@ -3488,8 +3526,6 @@ static void AppTick() {
         if (SafeTravel(e, w)) { g_openOnArrive = app == 1; g_arriveOwn = true; g_arriveSince = 0; g_arriveFrom = w; Log("menu: Edward travels to %s", g_loaded.c_str()); }
         else { g_maps.arrived(g_loaded); g_onTheWay = false; Notice("The way to your map did not work"); Log("menu: travel exception %08X at %08X", g_exCode, g_exAt); }
     }
-    {   static DWORD at, stood; if (g_onTheWay && now - at > 1000) { at = now; void* w = ((void*(__cdecl*)())0x54D4D0)();   // Edward has stood on the own map for 5 s: it opens
-        if (!w || !WorldId(w) || !OwnWorld(w) || !((void*(__thiscall*)(void*))0x70E810)(w)) stood = 0; else if (!stood) stood = now ? now : 1; else if (now - stood > 5000) { stood = 0; g_onTheWay = false; g_maps.arrived(g_loaded); Log("maps: arrived on %s", g_loaded.c_str()); } } }
     if (g_openOnArrive && now - g_wantAt > 5000) {
         void* w = ((void*(__cdecl*)())0x54D4D0)();
         const bool there = w && WorldId(w) && OwnWorld(w) == g_arriveOwn && (g_arriveOwn || w != g_arriveFrom) && ((void*(__thiscall*)(void*))0x70E810)(w);

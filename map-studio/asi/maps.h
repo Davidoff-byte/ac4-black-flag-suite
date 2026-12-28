@@ -9,7 +9,7 @@
 //   MapCreator\maps\deleted\     deleted maps (can be brought back; their built files are thrown away)
 //   MapCreator\templates\<kind>\ the built files of an untouched new map
 //   Mods\MapCreatorMap\          the loaded map's built files, and map.txt: whose they are
-// A save game can stand on the own map, and does not load without one: so a loaded map's file is only ever replaced, never removed.
+// A save game can stand on the own map: a loaded map's file is replaced, and only taken away when the game got stuck loading it.
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -35,6 +35,7 @@ class MapStore {
     using path = std::filesystem::path;
 public:
     static constexpr const char* kForge = "DataPC_MapCreatorMap.forge";
+    std::string aside;   // the map start() left out because it did not open
     path root, mod; std::function<void(const std::string&)> log = [](const std::string&) {};
 
     path dir(const std::string& id) const { return root / "maps" / id; }
@@ -42,7 +43,7 @@ public:
     std::string loaded() const { if (!is(mod / kForge)) return ""; const std::string t = word(mod / "map.txt"); return t.empty() ? "creator" : t; }
     // the map the next start loads
     std::string wanted() const { const std::string w = word(root / "maps" / "wanted.txt"); return exists(w) ? w : loaded(); }
-    bool want(const std::string& id) { return exists(id) && built(id) && put(root / "maps" / "wanted.txt", id); }
+    bool want(const std::string& id) { if (!exists(id) || !built(id) || !put(root / "maps" / "wanted.txt", id)) return false; arrived(id); return true; }   // (asked for again: a map that got stuck may try once more)
     bool built(const std::string& id) const { return good(id) && (loaded() == id || is(dir(id) / "ready" / kForge) || is(fresh(id) / kForge)); }
 
     std::vector<MapCard> list() const {
@@ -77,6 +78,8 @@ public:
     }
     // Sent to a map (a mark in its folder) and arrived (the mark goes). Still there at the next start: the map did not open.
     void leaving(const std::string& id) const { if (exists(id)) put(dir(id) / "arriving", "1\n"); }
+    void stuck(const std::string& id) const { if (exists(id)) put(dir(id) / "arriving", "stuck\n"); }   // the loading screen never ended: the next start leaves this map out (start)
+    bool isStuck(const std::string& id) const { return good(id) && word(dir(id) / "arriving") == "stuck"; }
     void arrived(const std::string& id) const { std::error_code e; if (good(id)) std::filesystem::remove(dir(id) / "arriving", e); }
     // Older versions: every save keeps backup\<id>\<date time>.ac4map (the map's own files in one) and the .json it was built from.
     std::vector<std::string> versions(const std::string& id) const {   // newest first
@@ -125,7 +128,14 @@ public:
     // Returns the map that is loaded then. If anything goes wrong the one that was loaded stays.
     std::string start() {
         const std::string mine = word(mod / "map.txt"), have = loaded(); std::string to = word(root / "maps" / "wanted.txt"); if (!exists(to)) to = have.empty() ? mine : have;
-        if (have.empty() && !built(to)) for (auto& c : list()) if (c.built) { to = c.id; break; }   // a swap that was cut off: any map rather than none
+        // A save game on a map that never finishes loading would lock the player out of the whole game: the map's file goes back
+        // beside its map, and the game loads that save elsewhere (tried 2026-12-28).
+        if (!have.empty() && to == have && isStuck(have)) {
+            if (!move(mod, dir(have) / "ready")) { log("maps: " + have + " did not open and could not be put away"); return have; }
+            std::error_code e; std::filesystem::remove(mod / "map.txt", e); aside = have; log("maps: " + have + " did not open last time, the game starts without it"); return "";
+        }
+        if (isStuck(to)) return have;
+        if (have.empty() && !built(to)) for (auto& c : list()) if (c.built && !isStuck(c.id)) { to = c.id; break; }   // a swap that was cut off: any map rather than none
         if (to == have || !exists(to)) return have;
         const path from = is(fresh(to) / kForge) ? fresh(to) : dir(to) / "ready"; if (!is(from / kForge)) { log("maps: " + to + " is not built, " + have + " stays"); return have; }
         std::error_code e; std::filesystem::create_directories(mod, e);
