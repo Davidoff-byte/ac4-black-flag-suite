@@ -41,6 +41,12 @@ struct Part {
     hi: glam::Vec3,
 }
 
+/// Every part with its box in the world, for tools/mkbuildings.py: (cell, id, name, matrix, low corner, high corner).
+#[allow(clippy::type_complexity)]
+pub fn all_parts(forge: &Path, entries: &[EntryRecord], halves: &Halves) -> Result<Vec<(String, String, String, [f32; 16], [f32; 3], [f32; 3])>, String> {
+    Ok(parts(forge, entries, halves)?.into_iter().map(|p| (p.cell, format!("{:X}", p.id), p.name, p.m.to_cols_array(), p.lo.to_array(), p.hi.to_array())).collect())
+}
+
 /// Names of what a house is built around.
 const HOUSES: &[&str] = &["House", "Shack", "Hut_", "_Hut", "Shed", "Cabin", "Church", "Bungalow", "Warehouse", "Barrack", "Tavern_0", "Windmill", "LightHouse"];
 /// Second word of the parts of one big building.

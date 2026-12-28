@@ -64,6 +64,9 @@ within 5 steps of it. METHOD pointer walk, 0x700 bytes each; the walk stops at 6
   freshly placed city part was only drawn until save and load. [V static, AC4BFSP.exe] AC4BFMP.exe not looked at.
 - Fix: `InstantiateSolid` clears the bit on the source while it is cloned. NOT yet run in the game.
 - Survey (`examples/bldsurvey.rs`): 308 buildings of Havana, Kingston, Nassau, 2,806 parts: 2,777 with a shape, 2,513 with a GuidanceSystem, 2,670 in a merged shape.
-- Library: `tools/mkbuildings.py` writes buildings.txt: 350 buildings, 3,100 parts, all from catalog pieces; places within 0.05 mm of the originals.
-- Build check (`examples/solidcheck.rs`): a town of 68 of them on an own map: 900 parts, 0 still merged, 896 with a shape (the 4 others are plants), 772 with holds;
-  built in 75 s, 1.2 GB forge. Not loaded in the game.
+- First list (350 buildings, grouped as stamps.rs does) was wrong for many: neighbours' roofs taken in, upper floors missing, hollow churches. Seen on pictures.
+- Library now: `examples/parts.rs` + `tools/mkbuildings.py`: a base block, the floors on it, the roofs over it, and what touches it. 762 of the game's
+  houses pass `whole()` (rays from above meet 90 %, from each side 80 %); at most five of one design are kept. 23 larger ones were picked by eye.
+  304 buildings, 2,226 parts, all catalog pieces. The rays do not prove a wall can be climbed.
+- Build check (`examples/solidcheck.rs`): a town of 73 of them on an own map: 649 bodies, 0 still merged, 649 with a shape, 575 with holds;
+  built in 66 s, 1.2 GB forge. Not loaded in the game.
