@@ -21,3 +21,30 @@ Status of everything here: built, unit tests pass, **nothing run in the game yet
 
 ## Levelled roads
 - Off by default. Touches of 8 m at 0.35: 4 cm left at 2.6 m from the middle on a 20 % cross slope, banks 39 % (computed, not measured in the game). Why the 3.5 m touches of 2026-12-18 drew as a ditch is still not known; `Ground::tile` writes the same corners and heights as the solid.
+
+## Game tests, 2026-12-28 (test copy, hidden and muted)
+
+Changing between own maps without a restart (`swap_game.inl`):
+
+| Run | What was done | Result |
+|---|---|---|
+| 1 | Pirate Cove to a new small island, editor not opened before | Works: files changed in 74 ms, 45 s from button to editor. Editor showed the OLD map's edits (its folder was not switched): fixed |
+| 2 | small island to Pirate Cove, from the editor | Crash on the loading thread at 0094810A (sub_9480E0, reached through a virtual call in sub_93A910 on the wrong kind of object) |
+| 3 | the same, now counting the old map's objects | 366 objects of the old map still in memory on arrival home, 65 half a second later, then no change: restart |
+| 4 | nothing of the own map held by the plug-in any more | 43 left, no change in 25 s: the plug-in restarts the game by itself. No crash |
+
+- Counting: object table 0x04DD5FA0, pages at +0x98 (12 bytes each: cells, count, first free), count u16 +0x9E, cells of 20 bytes
+  (+0 object, +8 flags, 0x4000000 = free, low 24 bits the count; +0xC id). [V static sub_A0BBF0 / sub_A08810, V live]
+- 20 objects in the mods' id range are there from the start of the game, before any visit: 12 with other mods' tags, 8 of the own
+  map's start-up entry (2C..0001, E001, E002, E012, E014; 2D..F003 to F005). [V live]
+- DEAD END: "the editor holds the 43". They are pictures (2B20B3....) used by materials that carry the game's own ids (7E0F08C92,
+  719430E87): the Caribbean asks for the same material ids, finds the own map's and goes on using them. Shown by a memory search for
+  the cells and the objects around them. Pirate Cove (built 2026-12-19) left none after a visit without the editor; both new maps from
+  the start templates left 43 to 45.
+- Fix (built, NOT YET run in the game): those pictures keep their object and get another id (sub_A1DC40 / sub_A097D0 on table +0xA4,
+  lock +0x7C), so the next map's files with the same ids load as new ones.
+- After the fix of run 4 the way back is always safe: if the old map does not leave memory, the game restarts, as before this work.
+
+Ships right after placing (static): the ship's navigation object GcLShipNavigation has SpawningSpecificationList at +0x180 and
+DelayVirtualPatrolActivation (bool, what the builder sets to 1 for own maps) at +0x644, from the property table at 0x02A22EA4 to 0x02A22FE4.
+Where the BuildTag sits in a live copy: not measured yet.
