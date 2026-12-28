@@ -22,6 +22,9 @@ pub const STEP: f32 = 2.0;
 const POSITION: usize = 14 + 48;
 const VERTEX: usize = 20;
 const VERTICES: usize = 0x8E;
+/// A corner's fourth number, -128 or 128 in the game's own tiles. Its sign is the sign of the other three, and ours are
+/// all written negative. (With 128 the tile hangs mirrored in the air.)
+const MINUS: [u8; 2] = (-128i16).to_le_bytes();
 /// Bytes after a tile's triangles, the lowest byte of its corner count among them (at 0x1C).
 const TILE_END: usize = 122;
 
@@ -544,9 +547,9 @@ impl Ground {
         // A byte of unknown meaning beside each normal stays with its point.
         let mut byte: BTreeMap<(i16, i16), u8> = BTreeMap::new();
         for v in old[VERTICES..VERTICES + bytes].chunks(VERTEX) {
-            byte.insert((i16::from_le_bytes([v[0], v[1]]), i16::from_le_bytes([v[2], v[3]])), v[11]);
+            let sign = if v[7] & 0x80 == 0 { -1 } else { 1 };
+            byte.insert((i16::from_le_bytes([v[0], v[1]]).saturating_mul(sign), i16::from_le_bytes([v[2], v[3]]).saturating_mul(sign)), v[11]);
         }
-        let (w, h) = (old[VERTICES + 6], old[VERTICES + 7]);
         let low = [(at[0] - size / 2.0) / STEP, (at[1] - size / 2.0) / STEP].map(|v| v.round() as i32);
         let wide = (size / STEP) as i32;
         let here: Vec<At> = self.squares.range((low[0], i32::MIN)..(low[0] + wide, i32::MIN)).map(|s| *s.0).filter(|s| (low[1]..low[1] + wide).contains(&s.1)).collect();
@@ -559,7 +562,7 @@ impl Ground {
                     let q = self.point(p) - glam::Vec3::from(at);
                     let i: [i16; 3] = q.to_array().map(|v| (v * -256.0).round().clamp(-32767.0, 32767.0) as i16);
                     i.iter().for_each(|v| verts.extend(v.to_le_bytes()));
-                    verts.extend([w, h]);
+                    verts.extend(MINUS);
                     let n = self.normal(p);
                     let t = glam::vec3(n.z, 0.0, -n.x).normalize_or(glam::Vec3::X);
                     let b = |v: f32| (127.0 + 126.0 * v).round() as u8;
@@ -577,7 +580,7 @@ impl Ground {
         if n == 0 {
             n = 3;
             for _ in 0..3 {
-                verts.extend([0, 0, 0, 0, 0, 0, w, h, 127, 127, 253, 0, 253, 127, 127, 0, 0, 0, 0, 0]);
+                verts.extend([0, 0, 0, 0, 0, 0, MINUS[0], MINUS[1], 127, 127, 253, 0, 253, 127, 127, 0, 0, 0, 0, 0]);
             }
             tris = vec![0, 0, 1, 0, 2, 0];
         }
@@ -821,6 +824,36 @@ fn walk(files: &mut [Datafile], g: &Ground, own: u64) -> Result<usize, String> {
 mod tests {
     use super::*;
     use crate::query;
+
+    /// The game's far tiles hold corners of both signs; ours are all of one, whatever the old tile began with.
+    #[test]
+    fn far_tiles_have_one_sign() {
+        let f = crate::paths::game_dir().join("DataPC_Cozumel.forge");
+        let Ok(entries) = query::load_entries(&f) else { return };
+        let files: Vec<Datafile> = entries.entries.iter().filter_map(|e| Datafile::parse(&query::read_entry_bytes(&f, e.offset, e.size_on_disk as u32).unwrap()).ok()).collect();
+        let records = || files.iter().flat_map(|d| &d.records);
+        let g = Ground::read(&records().find(|r| is_solid(r)).unwrap().body).unwrap();
+        let at: BTreeMap<String, [f32; 3]> = records().filter(|r| r.class == ENTITY_CLASS && tile_size(&r.name).is_some()).map(|r| (r.name.clone(), position(&r.body).unwrap())).collect();
+        let (mut plus, mut right, mut unsigned, mut first) = (0, 0, 0, 0);
+        for r in records().filter(|r| r.class == crate::terrain::TERRAIN_CHUNK_MESH) {
+            let (Some(size), Some(&p)) = (tile_size(&r.name), at.get(&r.name)) else { continue };
+            let corners = |b: &[u8]| -> Vec<[i16; 4]> {
+                let n = u32::from_le_bytes(b[0x52..0x56].try_into().unwrap()) as usize;
+                b[VERTICES..VERTICES + n * VERTEX].chunks(VERTEX).map(|v| [0, 2, 4, 6].map(|i| i16::from_le_bytes([v[i], v[i + 1]]))).collect()
+            };
+            let old = corners(&r.body);
+            first += (old[0][3] == 128) as u32;
+            for c in old.iter().filter(|c| c[3] == 128) {
+                plus += 1;
+                let near = |s: f32| g.height(p[0] + s * c[0] as f32 / 256.0, p[1] + s * c[1] as f32 / 256.0).is_some_and(|z| (z - p[2] - s * c[2] as f32 / 256.0).abs() < 1.0);
+                right += near(1.0) as u32;
+                unsigned += near(-1.0) as u32;
+            }
+            assert!(corners(&g.tile(&r.body, p, size).unwrap()).iter().all(|c| c[3] == -128), "{}", r.name);
+        }
+        println!("{plus} corners of the other sign, {right} on the ground with it, {unsigned} without; first corner in {first} tiles");
+        assert!(plus > 0 && first > 0 && right > unsigned * 4);
+    }
 
     /// Cozumel's own ground, written anew from its collision, is the ground the game has.
     #[test]
