@@ -6,11 +6,12 @@
 //   Library  RB: everything that can be put down or painted, one list of kinds.
 //   Adjust   RS: fine settings of what is in hand or under the cursor.
 //   Menu     START: save, time and weather, quest, older versions, leave.
+//   Maps     from the pause menu or the menu: every map, new ones, and the way back to the Caribbean (maps_game.inl).
 #include <stdint.h>
 
 enum : uint16_t { bUp = 1, bDown = 2, bLeft = 4, bRight = 8, bStart = 0x10, bBack = 0x20, bLS = 0x40, bRS = 0x80, bLB = 0x100, bRB = 0x200, bA = 0x1000, bB = 0x2000, bX = 0x4000, bY = 0x8000 };
 
-enum FlowMode { fBuild, fLibrary, fAdjust, fMenu };
+enum FlowMode { fBuild, fLibrary, fAdjust, fMenu, fMaps };
 enum FlowHand { hEmpty, hPiece, hCarry, hBrush, hPath };   // hPath: roads, the play area, a soldier's walk, the arrival point: A sets points
 
 enum FlowAct {
@@ -22,6 +23,7 @@ enum FlowAct {
     aLibOpen, aLibCat, aLibMove, aLibTake, aLibBack, aLibSearch, aLibClose,   // n: -1 / +1 for aLibCat, the new tile for aLibMove
     aAdjOpen, aAdjClose, aMenuOpen, aMenuBack, aMenuClose,
     aRow, aRowSet, aRowUse,                     // n: the new row / -1 or +1 on the row's value / A on the row
+    aMapEdit, aMapMore, aMapBack,               // X, Y and B on the maps
     aTypeEnd, aNothing                          // aNothing: a press that has no use here (say why)
 };
 
@@ -45,7 +47,7 @@ struct Flow {
         const uint16_t b = in.held & ~wait, d = b & ~prev; const uint16_t was = in.held; struct Keep { uint16_t& p; uint16_t v; ~Keep() { p = v; } } keep{ prev, was };
         if (!(b & bA)) stroke = false;
         if (in.typing) { if (d & (bA | bB | bStart)) { o.act = aTypeEnd; wait = in.held; } return o; }
-        const int nav = navigate(in, b, mode == fLibrary || mode == fMenu);   // a direction: pressed, or held and repeating
+        const int nav = navigate(in, b, mode == fLibrary || mode == fMenu || mode == fMaps);   // a direction: pressed, or held and repeating
         switch (mode) {
         case fBuild: build(in, b, d, o); break;
         case fLibrary:
@@ -59,6 +61,9 @@ struct Flow {
             break;
         case fAdjust:
             if (d & (bB | bRS | bStart)) o.act = aAdjClose; else rows(in, d, nav, o);
+            break;
+        case fMaps:
+            if (d & (bB | bStart)) o.act = aMapBack; else if (d & bX) o.act = aMapEdit; else if (d & bY) o.act = aMapMore; else rows(in, d, nav, o);
             break;
         case fMenu:
             if (d & bStart) o.act = aMenuClose; else if (d & bB) o.act = aMenuBack; else rows(in, d, nav, o);

@@ -1,0 +1,48 @@
+// The store of maps, on real files in a temporary folder.   g++ -std=c++17 maps_test.cpp -o maps_test && ./maps_test
+//   maps_test edits <kind>   writes the edits.json of an untouched map of that kind (for building templates)
+#include <math.h>
+#include <string.h>
+#include "../maps.h"
+namespace fs = std::filesystem;
+static int bad, n; static void ok(bool c, const char* w) { ++n; if (!c) { ++bad; printf("WRONG: %s\n", w); } }
+static void put(const fs::path& p, const std::string& s) { fs::create_directories(p.parent_path()); std::ofstream(p, std::ios::binary) << s; }
+static std::string get(const fs::path& p) { std::ifstream f(p, std::ios::binary); return { std::istreambuf_iterator<char>(f), {} }; }
+int main(int c, char** a) {
+    if (c == 3 && !strcmp(a[1], "edits")) { for (auto& k : kMapKinds) if (!strcmp(k.key, a[2])) { fputs(MapStore::edits(k).c_str(), stdout); return 0; } return 1; }
+    const fs::path t = fs::temp_directory_path() / "maps_test"; fs::remove_all(t); const char* F = MapStore::kForge;
+    MapStore s; s.root = t / "MapCreator"; s.mod = t / "Mods" / "MapCreatorMap"; s.log = [](const std::string&) {};
+    // as it is on the PC today: one map in maps\creator, installed, no map.txt
+    put(s.dir("creator") / "own.txt", "DataPC_Cozumel.forge\nCell00340\n{}\n\n"); put(s.dir("creator") / "title.txt", "Pirate Cove\n"); put(s.dir("creator") / "ground.txt", "S land 1 2 3 1 2 1\nP sand 1 2 3 1 0 1\n");
+    put(s.dir("creator") / "ground_saved.txt", "1\n"); put(s.dir("creator") / "placed.txt", "Barrel|A1|1 2 3 90|1 0 0 0 0 1 0 0 0 0 1 0 1 2 3 1|Cell1\n"); put(s.dir("creator") / "placed_saved.txt", "1\n");
+    fs::create_directories(s.dir("editor") / "CaribbeanSea"); put(s.mod / F, "OLD"); put(s.mod / "livetiles.txt", "oldtiles"); put(s.mod / "edge.txt", "oldedge");
+    ok(s.loaded() == "creator" && s.start() == "creator" && get(s.mod / F) == "OLD", "nothing asked: nothing moves");
+    { auto l = s.list(); ok(l.size() == 1 && l[0].title == "Pirate Cove" && l[0].loaded && l[0].built && l[0].changed && l[0].pieces == 1 && l[0].touches == 2, "the one map, with changes"); auto d = s.dots("creator", 100); ok(d.size() == 3 && d[0].land && !d[1].land && d[2].r == 0 && d[2].x == 1 && d[2].y == 2, "its picture"); }
+    // new maps
+    put(s.root / "templates" / "island" / F, "ISL"); put(s.root / "templates" / "island" / "livetiles.txt", "isltiles");
+    const std::string m = s.create(kMapKinds[0]), q = s.create(kMapKinds[0]), u = s.create(kMapKinds[1]);
+    ok(m == "m2" && q == "m3" && u == "m4" && s.built(m) && s.built(q) && !s.built(u), "made: with and without a template");
+    { auto l = s.list(); ok(l.size() == 4 && l[1].title == "Small island" && l[2].title == "Small island 2" && l[3].title == "Open sea" && !l[1].changed && !l[1].loaded, "their names"); }
+    ok(!s.want(u) && !s.want("nothing") && !s.want("..") && s.wanted() == "creator", "only a built map can be asked for");
+    { float a[3], d; ok(s.start(m, a, d) && a[0] == 40 && a[2] == 3 && d == 0 && !s.start("creator", a, d), "where Edward arrives"); }
+    // switching
+    ok(s.want(m) && s.wanted() == m && s.start() == m && s.loaded() == m && get(s.mod / F) == "ISL" && get(s.mod / "livetiles.txt") == "isltiles" && !fs::exists(s.mod / "edge.txt"), "the new map goes in, without the old one's edge");
+    ok(get(s.dir("creator") / "ready" / F) == "OLD" && get(s.dir("creator") / "ready" / "edge.txt") == "oldedge" && s.built("creator"), "the old one is kept beside its map");
+    ok(s.start() == m && get(s.root / "templates" / "island" / F) == "ISL" && get(s.dir(q) / "ready" / F) == "ISL", "again: nothing; the template and the other map keep theirs");
+    // a save of the loaded map, then away and back: the new build comes in
+    put(s.dir(m) / "build" / "Mods" / "MapCreatorMap" / F, "ISL-NEW"); ok(s.list()[0].id == m && s.list()[0].pending, "a save waits for the next start");
+    ok(s.want("creator") && s.start() == "creator" && get(s.mod / F) == "OLD" && get(s.mod / "edge.txt") == "oldedge", "back to the first");
+    ok(s.want(m) && s.start() == m && get(s.mod / F) == "ISL-NEW" && !fs::exists(s.dir(m) / "ready"), "the newest build is the one that loads");
+    // copy, rename
+    const std::string k = s.copy("creator"); ok(k == "m5" && s.built(k) && get(s.dir(k) / "ground.txt") == get(s.dir("creator") / "ground.txt") && s.list().back().title == "Pirate Cove 2", "copy"); ok(s.rename(k, "Cove two") && !s.rename(k, "") && s.list().back().title == "Cove two", "rename");
+    { put(s.dir(k) / "placed.txt", ""); ok(get(s.dir("creator") / "placed.txt").size() > 5, "a copy is its own"); }
+    // delete: the loaded map's file stays until another takes its place (a save may stand on it)
+    ok(s.remove(m) && !s.exists(m) && s.loaded() == m && s.start() == m && get(s.mod / F) == "ISL-NEW", "the loaded map deleted: its file stays in the game"); ok(s.deleted().size() == 1 && s.deleted()[0].title == "Small island", "it is among the deleted");
+    ok(s.want(q) && s.start() == q && get(s.mod / F) == "ISL" && !fs::exists(s.root / "maps" / "leaving" / F) && !fs::exists(s.dir(m)), "another takes its place"); ok(s.restore(m) && s.exists(m) && !s.built(m) && s.deleted().empty(), "brought back: to be built again");
+    ok(s.create(kMapKinds[1]) == "m6", "a number is never used twice"); ok(s.remove(u) && s.create(kMapKinds[1]) == "m7", "nor after deleting");
+    // trouble: the wanted files are gone; a swap cut off half way; no maps at all
+    ok(s.want("creator"), "ask"); fs::remove(s.dir("creator") / "ready" / F); ok(s.start() == q && get(s.mod / F) == "ISL", "not there: the loaded one stays");
+    fs::rename(s.mod / F, s.dir(q) / "ready.tmp"); fs::create_directories(s.dir(q) / "ready"); fs::rename(s.dir(q) / "ready.tmp", s.dir(q) / "ready" / F); ok(s.loaded().empty() && !s.start().empty() && fs::exists(s.mod / F), "cut off: a map is in the game again");
+    { MapStore e; e.root = t / "none"; e.mod = t / "none" / "Mods" / "MapCreatorMap"; ok(e.start().empty() && e.list().empty() && e.create(kMapKinds[1]) == "m2", "from nothing"); e.keepTemplate(kMapKinds[1], "m2"); put(e.dir("m2") / "build" / "Mods" / "MapCreatorMap" / F, "SEA"); e.keepTemplate(kMapKinds[1], "m2"); ok(e.built(e.create(kMapKinds[1])) && e.start() == "m2" && get(e.mod / F) == "SEA", "the first build is the next one's template"); }
+    for (auto& kd : kMapKinds) { const std::string j = MapStore::edits(kd); int d = 0; bool fine = true; for (char ch : j) { d += ch == '{' || ch == '['; d -= ch == '}' || ch == ']'; if (d < 0) fine = false; } const std::string g = kd.ground; size_t w = 0, at = 0; while ((at = j.find("\"radius\"", at)) != std::string::npos) ++w, ++at; ok(fine && !d && (size_t)std::count(g.begin(), g.end(), '\n') == w, kd.key); }
+    fs::remove_all(t); printf("maps: %d checks, %d wrong\n", n, bad); return bad != 0;
+}

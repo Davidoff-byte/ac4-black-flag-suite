@@ -24,8 +24,10 @@
 #include "editor_view.h"
 #include "editor_flow.h"
 #include "editor_names.h"
+#include "maps.h"
 EditorView g_view{};
 void OverlayStart();
+void OverlayLookNames(const char* const* names, int n);   // the materials, by our words for them (overlay.cpp Look)
 void OverlayShot(const char* path);
 void OverlayCleanShot(const char* path);
 static CRITICAL_SECTION g_viewCs;
@@ -50,6 +52,7 @@ static char g_work[MAX_PATH];
 // editor first opens in a session, by the world it opens in.
 static char g_proj[MAX_PATH], g_mod[64] = "MapCreatorMap"; static int g_app = -1;   // -1 not chosen, 0 editor, 1 creator
 static const uint64_t kOwnWorld = 0x2D20B3F001ull;
+static MapStore g_maps; static std::string g_loaded = "creator";   // maps.h; g_loaded: the own map this run of the game has
 static DWORD g_startTick = GetTickCount();   // <game>\MapCreator\ : the working files of the map being made
 
 // World::GetCurrentWorld 0x54D4D0 (cdecl, null while loading), World::GetPlayer 0x70E810 (thiscall world);
@@ -145,11 +148,19 @@ static bool WritePlaced() {
     if (!CloseNew(f, list)) return false;
     g_plDirty = false; return true;
 }
-static bool WriteGround(); static bool WriteChanges(); static bool g_imported;   // g_imported: another map was opened from a file: this session's map must not write over it (edits, save)
+static bool WriteGround(); static bool WriteChanges(); static bool g_imported, g_projGone;   // g_projGone: the loaded map was deleted, nothing of it is written any more. g_imported: another map was opened from a file: this session's map must not write over it (edits, save)
+// "changed" in the map's folder: it has edits the built map lacks (the counts below miss a moved piece or another weather).
+static void MarkUnsaved() {
+    static LONG seen = -1; static char of[MAX_PATH]; if (g_app < 0) return; if (strcmp(of, g_proj)) { strcpy_s(of, g_proj); seen = -1; }
+    const LONG un = g_editGen != g_savedGen; if (un == seen) return; seen = un;
+    char f[MAX_PATH]; sprintf_s(f, "%schanged", g_proj); if (!un) return;   // taken away by the save itself (SaveDone)
+    FILE* o = nullptr; if (!fopen_s(&o, f, "w") && o) fclose(o);
+}
 // Once a frame: what changed goes to disk, at most every 0.4 s (now: at once, before something reads the files).
 static bool FlushFiles(bool now) {
     static DWORD at, wait = 400; bool ok = true;
-    if (g_imported) return true;
+    if (g_imported || g_projGone) return true;
+    MarkUnsaved();
     if ((g_plDirty || g_grDirty || g_chDirty) && (now || GetTickCount() - at >= wait)) {
         at = GetTickCount(); ok = WritePlaced(); ok = WriteGround() && ok; ok = WriteChanges() && ok; wait = ok ? 400 : 5000;
     }
@@ -201,7 +212,9 @@ static uint64_t WorldId(void* w);
 static volatile LONG g_wantSave;   // 1 save, 2 save and restart: from the menu, or watch.txt "save" / "savereload"
 static bool g_importLoad;   // a map file was opened: the next editor frame loads it, saves it (the builder makes it from the untouched land) and restarts the game
 static bool g_reloadAfter;   // RB + hold LS: reload the game once the save is done
-static volatile LONG g_wantApp = -1; static DWORD g_wantAt; static bool g_openOnArrive; static DWORD g_arriveSince;
+static bool g_mapsOn, g_mapsOver;   // "My maps" is on the screen (maps_game.inl); g_mapsOver: over the editor, which waits under it
+// g_wantApp: 0 the editor here, 1 the own map with the editor, 2 the game's own map, 3 the own map to play, 4 the game's own map with the editor, 5 "My maps"
+static volatile LONG g_wantApp = -1; static bool g_arriveOwn; static void* g_arriveFrom; static DWORD g_wantAt; static bool g_openOnArrive; static DWORD g_arriveSince;
 static uint64_t HandleId(uint32_t h) { if (!h || h == 0x04DD5F8C) return 0; __try { return ((uint64_t)*(uint32_t*)(h + 0x10) << 32) | *(uint32_t*)(h + 0xC); } __except (1) { return 0; } }
 static void* HObj(uint32_t h) { if (!h || h == 0x04DD5F8C) return nullptr; __try { const int* hc = (const int*)(uintptr_t)h; return (void*)(uintptr_t)(hc[0] & (hc[2] >> 31)); } __except (1) { return nullptr; } }
 static void* FindOwnMapEntry() {
@@ -252,11 +265,12 @@ static void KeepHome(void* w) {
     char f[MAX_PATH]; sprintf_s(f, "%shome.txt", g_work); FILE* o = nullptr; if (fopen_s(&o, f, "w") || !o) return;
     fprintf(o, "%llX %llX\n", (unsigned long long)world, (unsigned long long)ref); fclose(o); Log("home: left from world %llX, point %llX", world, ref);
 }
-static void* FindHomeEntry() {
+static void* FindHomeEntry(bool sea = false) {   // sea: only the open sea, where the editor works
     unsigned long long world = 0, ref = 0; char f[MAX_PATH]; sprintf_s(f, "%shome.txt", g_work); FILE* in = nullptr;
-    if (!fopen_s(&in, f, "r") && in) { if (fscanf_s(in, "%llx %llx", &world, &ref) != 2) world = ref = 0; fclose(in); }
+    if (!sea && !fopen_s(&in, f, "r") && in) { if (fscanf_s(in, "%llx %llx", &world, &ref) != 2) world = ref = 0; fclose(in); }
     void* e = world && ref ? FindEntry(world, ref) : nullptr;
     if (!e) e = FindEntry(0, 0xD01347272ull);
+    if (!e && sea) return FindEntry(kSeaWorld, 0);
     if (!e) e = FindEntry(0, 0x99D8D83F6ull);   // MainFastTravel_Havana (entry 0xB1FC945E6)
     if (!e) e = FindEntry(kSeaWorld, 0);
     return e;
@@ -276,7 +290,9 @@ static void Command(const wchar_t* id) {
     } else if (!strcmp(a, "ac4map_undo")) {
         TrimPlaced(g_undoN); g_undoN = 1; Log("undo: from the menu");
     } else if (!strcmp(a, "ac4map_editor") || !strcmp(a, "ac4map_creator")) {
-        g_wantAt = GetTickCount(); InterlockedExchange(&g_wantApp, a[7] == 'c' ? 1 : 0); Log("menu: %s chosen", a[7] == 'c' ? "Map Creator" : "Map Editor");
+        g_wantAt = GetTickCount(); InterlockedExchange(&g_wantApp, a[7] == 'c' ? 1 : 4); Log("menu: %s chosen", a[7] == 'c' ? "Map Creator" : "Map Editor");
+    } else if (!strcmp(a, "ac4map_maps")) {
+        g_wantAt = GetTickCount(); InterlockedExchange(&g_wantApp, 5); Log("menu: my maps chosen");
     } else if (!strcmp(a, "ac4map_home")) {
         g_wantAt = GetTickCount(); InterlockedExchange(&g_wantApp, 2); Log("menu: back to the game's map chosen");
     } else if (!strcmp(a, "ac4map_freecam") || !strcmp(a, "ac4map_open")) {
@@ -817,23 +833,23 @@ static void KeepQuest() {
 // A twice replaces this map with it (the old files go to MapCreator\backup\<time>\ first) and asks for a restart.
 static const char* const kShareFiles[] = { "own.txt", "placed.txt", "ground.txt", "settings.txt", "title.txt", "quest.txt", "start.txt", "edge.txt", "changes.txt" };
 static std::string ReadAll(const char* f) { std::string r; FILE* in = nullptr; if (fopen_s(&in, f, "rb") || !in) return r; char b[65536]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) r.append(b, n); fclose(in); return r; }
-static std::string PackMap(int& n) {
+static std::string PackMap(int& n, const char* proj = g_proj) {
     std::string pack = "AC4MAP 1\n"; n = 0;
-    for (auto fn : kShareFiles) { char src[MAX_PATH]; sprintf_s(src, "%s%s", g_proj, fn); if (GetFileAttributesA(src) == INVALID_FILE_ATTRIBUTES) continue; std::string b = ReadAll(src); char h[96]; sprintf_s(h, "@@ %s %u\n", fn, (unsigned)b.size()); pack += h; pack += b; pack += "\n"; ++n; }
+    for (auto fn : kShareFiles) { char src[MAX_PATH]; sprintf_s(src, "%s%s", proj, fn); if (GetFileAttributesA(src) == INVALID_FILE_ATTRIBUTES) continue; std::string b = ReadAll(src); char h[96]; sprintf_s(h, "@@ %s %u\n", fn, (unsigned)b.size()); pack += h; pack += b; pack += "\n"; ++n; }
     return pack;
 }
 static bool WriteAll(const char* f, const std::string& b) { FILE* o = OpenNew(f, "wb"); if (!o) return false; fwrite(b.data(), 1, b.size(), o); return CloseNew(o, f); }
-static bool ShareExport(std::string& out) {
+static bool ShareExport(std::string& out, const char* proj = g_proj, const std::string& title = g_title) {
     FlushFiles(true); char d[MAX_PATH]; sprintf_s(d, "%sshared", g_work); CreateDirectoryA(d, nullptr);
-    std::string nm = g_title.empty() ? std::string("My map") : g_title; for (auto& c : nm) if (strchr("\\/:*?\"<>|", c)) c = '_';
+    std::string nm = title.empty() ? std::string("My map") : title; for (auto& c : nm) if (strchr("\\/:*?\"<>|", c)) c = '_';
     SYSTEMTIME t; GetLocalTime(&t); char f[MAX_PATH]; sprintf_s(f, "%s\\%s %04d-%02d-%02d %02d%02d.ac4map", d, nm.c_str(), t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute);
-    int n; const std::string pack = PackMap(n); if (!WriteAll(f, pack)) return false;
+    int n; const std::string pack = PackMap(n, proj); if (!WriteAll(f, pack)) return false;
     out = f + strlen(g_work); Log("share: wrote %s, %d files, %u bytes", f, n, (unsigned)pack.size()); return true;
 }
-// Every save keeps a copy of the map as it was then: MapCreator\backup\<creator or editor>\<date time>.ac4map, the newest 12.
+// Every save keeps a copy of the map as it was then: MapCreator\backup\<the map, or editor>\<date time>.ac4map, the newest 12.
 // The Weather tab offers the newest of them as "Go back to: ...", opened the way a shared map is.
 enum { kBackups = 12, kBackupsShown = 6 };
-static const char* BackupDir() { return g_app == 0 ? "backup\\editor" : "backup\\creator"; }
+static const char* BackupDir() { static char d[64]; if (g_app == 0) return "backup\\editor"; sprintf_s(d, "backup\\%s", g_loaded.c_str()); return d; }
 static std::vector<std::string> Backups() {   // newest first
     std::vector<std::string> v; char m[MAX_PATH]; sprintf_s(m, "%s%s\\*.ac4map", g_work, BackupDir()); WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA(m, &fd);
     if (h != INVALID_HANDLE_VALUE) { do v.push_back(fd.cFileName); while (FindNextFileA(h, &fd)); FindClose(h); }
@@ -1231,8 +1247,8 @@ static unsigned g_maxQuid;
 static bool g_cutOff[2];   // by app (1 the Map Creator): the last run of the game ended in the middle of a save
 static void CheckUnsaved() {
     // work from an earlier session that was never saved still counts as unsaved
-        const bool gone = ReadCount("removed.txt") > 0;
-        if (gone || g_grSaved < (LONG)g_ground.size() || g_plSaved < g_ed.nPlaced) { Edited(); Log("unsaved: %u ground touches and %d pieces are not in the saved map yet%s", (unsigned)(g_ground.size() - g_grSaved), g_ed.nPlaced - (int)g_plSaved, gone ? ", and it holds some that were taken away" : ""); }
+        const bool gone = ReadCount("removed.txt") > 0; char cf[MAX_PATH]; sprintf_s(cf, "%schanged", g_proj);
+        if (gone || GetFileAttributesA(cf) != INVALID_FILE_ATTRIBUTES || g_grSaved < (LONG)g_ground.size() || g_plSaved < g_ed.nPlaced) { Edited(); Log("unsaved: %u ground touches and %d pieces are not in the saved map yet%s", (unsigned)(g_ground.size() - g_grSaved), g_ed.nPlaced - (int)g_plSaved, gone ? ", and it holds some that were taken away" : ""); }
         bool& cut = g_cutOff[g_app == 1];
         if (cut) { cut = false; Edited(); Toast(true, "The last save was cut off, so the map is as it was before it - save again"); }
         else if (ReadCount("ground_other.txt") > 0) Toast(true, "This map's ground shows after a save (Menu: Save and restart the game)");
@@ -1243,6 +1259,7 @@ static void LoadPlaced() {
     // pieces already in the world from BootLive: the same lines load again below, and take their objects back
     std::vector<PlacedRec> boot(g_ed.placed, g_ed.placed + g_ed.nPlaced); g_ed.nPlaced = 0;
     char line[4096]; int n = 0; auto& lines = PlacedLines();
+    if (g_app == 1) g_maxQuid = (std::max)(g_maxQuid, (unsigned)(MapStore::order(g_loaded) % 30) * 256);   // each map its own numbers: a save remembers a quest item by them
     // placed_saved.txt: how many of them the saved map has. Without it (an older save, or none yet): all when a saved map is installed, else none
     LONG saved = ReadCount("placed_saved.txt");
     if (saved < 0) { char mf[MAX_PATH]; strcpy_s(mf, g_work); mf[strlen(mf) - strlen("MapCreator\\")] = 0; const size_t at = strlen(mf); sprintf_s(mf + at, sizeof mf - at, "Mods\\%s\\DataPC_%s.forge", g_mod, g_mod);
@@ -1475,6 +1492,24 @@ static HANDLE BuilderJob() {   // what runs in it ends with the game: a builder 
     static HANDLE j; if (!j && (j = CreateJobObjectA(nullptr, nullptr)) != nullptr) { JOBOBJECT_EXTENDED_LIMIT_INFORMATION l{}; l.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; SetInformationJobObject(j, JobObjectExtendedLimitInformation, &l, sizeof l); }
     return j;
 }
+// Runs the builder to its end (its words go to logf); its exit code, 1 when it did not start.
+static DWORD RunBuilder(char* cmd, const char* logf, DWORD ms) {
+    SECURITY_ATTRIBUTES sa{ sizeof sa, nullptr, TRUE }; HANDLE lh = logf ? CreateFileA(logf, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, 0, nullptr) : INVALID_HANDLE_VALUE;
+    STARTUPINFOA si{ sizeof si }; si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE; if (lh != INVALID_HANDLE_VALUE) si.hStdOutput = si.hStdError = lh;
+    PROCESS_INFORMATION pi{}; DWORD code = 1;
+    if (!CreateProcessA(nullptr, cmd, nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS, nullptr, g_work, &si, &pi)) Log("builder: does not start (%lu)", GetLastError());
+    else {
+        if (!AssignProcessToJobObject(BuilderJob(), pi.hProcess)) Log("builder: not tied to the game (%lu)", GetLastError());
+        ResumeThread(pi.hThread); if (WaitForSingleObject(pi.hProcess, ms) == WAIT_TIMEOUT) { TerminateProcess(pi.hProcess, 2); WaitForSingleObject(pi.hProcess, 5000); Log("builder: took too long - stopped"); }
+        GetExitCodeProcess(pi.hProcess, &code); CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
+    }
+    if (lh != INVALID_HANDLE_VALUE) CloseHandle(lh); return code;
+}
+// The live ground's index of a build (ac4map live-tiles): which objects hold the solid and the tiles.
+static void LiveTilesOf(const char* made, const char* mod) {
+    char forge[MAX_PATH], cmd[2048]; sprintf_s(forge, "%s\\DataPC_%s.forge", made, mod); if (GetFileAttributesA(forge) == INVALID_FILE_ATTRIBUTES) return;
+    sprintf_s(cmd, "\"%sac4map.exe\" live-tiles \"%s\" \"%s\\livetiles.txt\"", g_work, forge, made); Log("live tiles: exit %lu", RunBuilder(cmd, nullptr, 120000));
+}
 static DWORD WINAPI SaveThread(LPVOID) {
     char js[MAX_PATH]; sprintf_s(js, "%sedits.json", g_proj); FILE* out = nullptr; int n = 0, nq = 0;
     KeepBackup();
@@ -1625,14 +1660,7 @@ static DWORD WINAPI SaveThread(LPVOID) {
         if (none) { char d[MAX_PATH]; CreateDirectoryA(made, nullptr); sprintf_s(d, "%s\\EMPTY", made);
             FILE* e = nullptr; if (!fopen_s(&e, d, "w") && e) fclose(e); code = 0; Log("save: nothing for the add-on - the pieces kept live are saved"); }
     }
-    if (code == 0) {   // the live ground's index of the new build (ac4map live-tiles): which objects hold the solid and the tiles
-        char forge[MAX_PATH], outf[MAX_PATH], c2[2048]; sprintf_s(forge, "%s\\DataPC_%s.forge", made, g_mod); sprintf_s(outf, "%s\\livetiles.txt", made);
-        if (GetFileAttributesA(forge) != INVALID_FILE_ATTRIBUTES) {
-            sprintf_s(c2, "\"%sac4map.exe\" live-tiles \"%s\" \"%s\"", g_work, forge, outf);
-            STARTUPINFOA s2{ sizeof s2 }; PROCESS_INFORMATION p2{};
-            if (CreateProcessA(nullptr, c2, nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, g_work, &s2, &p2)) { AssignProcessToJobObject(BuilderJob(), p2.hProcess); ResumeThread(p2.hThread); WaitForSingleObject(p2.hProcess, 120000); DWORD c3 = 1; GetExitCodeProcess(p2.hProcess, &c3); CloseHandle(p2.hProcess); CloseHandle(p2.hThread); Log("save: live tiles exit %lu", c3); }
-        }
-    }
+    if (code == 0) LiveTilesOf(made, g_mod);
     if (code == 0 && g_snap.edge.size() >= 3 && g_snap.world) {
         char f[MAX_PATH]; sprintf_s(f, "%s\\edge.txt", made); FILE* o = nullptr;
         if (!fopen_s(&o, f, "w") && o) { fprintf(o, "world %llX\n", (unsigned long long)g_snap.world); for (auto& c : g_snap.edge) fprintf(o, "%.2f %.2f\n", c[0], c[1]); fclose(o); Log("save: play area, %u corners", (unsigned)g_snap.edge.size()); }
@@ -1657,7 +1685,7 @@ static DWORD WINAPI SaveThread(LPVOID) {
 // Game thread, once a frame: a save that has just ended. What it holds counts as saved, less what was undone meanwhile.
 static void SaveDone() {
     if (g_plSaving < 0 || g_saveState == 1) return;
-    if (g_saveState == 2) { g_plSaved = g_plSaving; KeepCount("placed_saved.txt", g_plSaved); if (g_grSaving >= 0) { g_grSaved = g_grSaving; KeepCount("ground_saved.txt", g_grSaved); } g_savedGen = g_saveGen; ++g_saves; if (!g_goneSaving) { char f[MAX_PATH]; sprintf_s(f, "%sremoved.txt", g_proj); DeleteFileA(f); } { char f[MAX_PATH]; sprintf_s(f, "%sground_other.txt", g_proj); DeleteFileA(f); } }
+    if (g_saveState == 2) { g_plSaved = g_plSaving; KeepCount("placed_saved.txt", g_plSaved); if (g_grSaving >= 0) { g_grSaved = g_grSaving; KeepCount("ground_saved.txt", g_grSaved); } g_savedGen = g_saveGen; ++g_saves; if (g_editGen == g_savedGen) { char f[MAX_PATH]; sprintf_s(f, "%schanged", g_proj); DeleteFileA(f); } if (!g_goneSaving) { char f[MAX_PATH]; sprintf_s(f, "%sremoved.txt", g_proj); DeleteFileA(f); } { char f[MAX_PATH]; sprintf_s(f, "%sground_other.txt", g_proj); DeleteFileA(f); } }
     g_plSaving = g_grSaving = -1; if (g_ed.libBuilt) AddShareItems();
 }
 // In play: Edward outside the play area of this world -> banner and a 10 s count, then back to where he last was inside.
@@ -1709,8 +1737,9 @@ static void MigrateProjects() {
 static void UseApp(int app) {
     if (g_app >= 0) FlushFiles(true);   // still the other one's
     g_app = app;
-    if (app == 1) { sprintf_s(g_proj, "%smaps\\creator\\", g_work); strcpy_s(g_mod, "MapCreatorMap"); }
+    if (app == 1) { sprintf_s(g_proj, "%smaps\\%s\\", g_work, g_loaded.c_str()); strcpy_s(g_mod, "MapCreatorMap"); }
     else { sprintf_s(g_proj, "%smaps\\editor\\CaribbeanSea\\", g_work); strcpy_s(g_mod, "MapEditorWorld"); }
+    g_projGone = app == 1 && !g_maps.exists(g_loaded) && g_loaded != "creator";
     Log("app: %s (%s)", app == 1 ? "Map Creator" : "Map Editor", g_proj);
 }
 // The installed maps' own time, weather, fog, air and play area: the Map Creator's for the own map, the Map Editor's for the world
@@ -2386,6 +2415,7 @@ static void EditorFrame(const Pad* p) {
     if (!g_ed.libBuilt) {   // once per session
         const int app = OwnWorld(w) ? 1 : 0;
         if (app == 0 && !SeaWorld(w)) { Notice("THE MAP EDITOR WORKS ON THE OPEN SEA MAP ONLY FOR NOW"); g_swallow = 0x3030; InterlockedExchange(&g_cam.on, 0); Log("editor: world %llX is not the sea map - closed", (unsigned long long)wid); return; }
+        if (app == 1 && g_projGone) { Notice("THIS MAP WAS DELETED. PICK ANOTHER IN MY MAPS"); g_swallow = 0x3030; InterlockedExchange(&g_cam.on, 0); return; }
         if (app != g_app) UseApp(app);
         g_sessW = w; g_sessId = wid;
         char f[MAX_PATH]; g_set = MapSettings{}; sprintf_s(f, "%ssettings.txt", g_proj); ReadSettings(f, g_set); g_edge.clear(); g_edgeClosed = false; LoadEdge();
@@ -2999,8 +3029,14 @@ static void EditorClose() {
 bool EditorViewOpen() { return g_view.open || g_view.banner[0]; }
 void EditorViewCopy(EditorView& out) { EnterCriticalSection(&g_viewCs); out = g_view; LeaveCriticalSection(&g_viewCs); }
 
+static void MapsFrame(const Pad* p, float dt);   // maps_game.inl
 static void CamUpdate(float* pos, float* quat) {
     LARGE_INTEGER now, fq; QueryPerformanceCounter(&now); QueryPerformanceFrequency(&fq);
+    if (g_mapsOn) {   // the view stays where it is: Edward's, or the editor's
+        const float dt = (std::min)(0.1f, (float)(now.QuadPart - g_cam.last.QuadPart) / (float)fq.QuadPart); g_cam.last = now;
+        if (g_mapsOver && g_cam.init) { memcpy(pos, g_cam.pos, 12); memcpy(quat, &g_camQ, 16); }
+        Pad p{}; const bool have = ReadPad(p); MapsFrame(have ? &p : nullptr, dt); return;
+    }
     if (!g_cam.init) {
         // The render camera's frame (live 2026-12-17/18): local +Y forward, +Z up, +X right. The editor builds its own
         // turn from yaw (about world Z) and pitch (about local X) only, so the view never rolls. (It used to start from
@@ -3330,9 +3366,9 @@ static void LiveTick() {
 // and one start of two ended before any plug-in loaded: it tries up to 4 times, 30 s each. On the next start, once a world has stood 12 s with Edward in it, the editor opens again
 // (the Map Creator travels to the own map first) and the camera goes back where it was.
 static int g_resumeApp = -1; static float g_resumeCam[5]; static bool g_resumeCamOn; static DWORD g_resumeSince;
-static void ReloadNow() {
+static void ReloadNow(int app = -1) {   // app: what the next start does (g_wantApp's numbers); -1: this editor again, the camera where it is
     char f[MAX_PATH]; sprintf_s(f, "%sresume.txt", g_work); FILE* o = nullptr;
-    if (!fopen_s(&o, f, "w") && o) { fprintf(o, "%d %.3f %.3f %.3f %.5f %.5f\n", g_app, g_cam.pos[0], g_cam.pos[1], g_cam.pos[2], g_cam.yaw, g_cam.pitch); fclose(o); }
+    if (!fopen_s(&o, f, "w") && o) { fprintf(o, "%d %.3f %.3f %.3f %.5f %.5f\n", app < 0 ? g_app : app, g_cam.pos[0], g_cam.pos[1], g_cam.pos[2], g_cam.yaw, g_cam.pitch); fclose(o); }
     char exe[MAX_PATH]; GetModuleFileNameA(nullptr, exe, MAX_PATH); char dir[MAX_PATH]; strcpy_s(dir, exe); if (char* sl = strrchr(dir, '\\')) *sl = 0;
     char cmd[2048]; sprintf_s(cmd, "powershell.exe -NoProfile -WindowStyle Hidden -Command \"$l = '%sreload.log'; 'helper up' | Out-File $l; Wait-Process -Id %lu -EA SilentlyContinue; 'game ended' | Out-File $l -Append; Start-Sleep -Seconds 2; "
         "for ($i = 1; $i -le 4; $i++) { try { $s = New-Object Diagnostics.ProcessStartInfo '%s'; $s.WorkingDirectory = '%s'; $s.UseShellExecute = $false; $p = [Diagnostics.Process]::Start($s); ('start ' + $i + ': ' + $p.Id) | Out-File $l -Append; "
@@ -3347,9 +3383,10 @@ static void ReloadNow() {
 }
 static void LoadResume() {
     char f[MAX_PATH]; sprintf_s(f, "%sresume.txt", g_work); FILE* in = nullptr; if (fopen_s(&in, f, "r") || !in) return;
-    int app = -1; float c[5]; if (fscanf_s(in, "%d %f %f %f %f %f", &app, &c[0], &c[1], &c[2], &c[3], &c[4]) == 6 && (app == 0 || app == 1)) { g_resumeApp = app; memcpy(g_resumeCam, c, sizeof c); }
+    int app = -1; float c[5]; if (fscanf_s(in, "%d %f %f %f %f %f", &app, &c[0], &c[1], &c[2], &c[3], &c[4]) == 6 && (app == 0 || app == 1 || app == 3 || app == 4)) { g_resumeApp = app; memcpy(g_resumeCam, c, sizeof c); }
     fclose(in); DeleteFileA(f); Log("reload: resume %d at %.1f %.1f %.1f", g_resumeApp, g_resumeCam[0], g_resumeCam[1], g_resumeCam[2]);
 }
+#include "maps_game.inl"
 static void ResumeTick(DWORD now) {
     if (g_reloadAfter && g_saveState == 2 && g_plSaving < 0) { g_reloadAfter = false; ReloadNow(); return; }
     if (g_reloadAfter && g_saveState == 3) { g_reloadAfter = false; Toast(true, "The save failed, so no reload"); }
@@ -3360,13 +3397,18 @@ static void ResumeTick(DWORD now) {
     if (!g_resumeSince) { g_resumeSince = now ? now : 1; return; }
     if (now - g_resumeSince < 12000) return;
     const int app = g_resumeApp; g_resumeApp = -1;
+    if (app >= 3) {   // another map was chosen in My maps: 3 to play, 4 to build
+        if (g_projGone) return; if (!OwnWorld(w)) { g_wantApp = app == 4 ? 1 : 3; g_wantAt = now - 2000; Log("maps: on to %s", g_loaded.c_str()); return; }
+        __try { PutAtStart(w); } __except (1) { Log("maps: the start could not be used"); } if (app == 4 && !g_cam.on) OpenEditor(); return;
+    }
     if (app == 1 && !OwnWorld(w)) { g_wantApp = 1; g_wantAt = now - 2000; g_resumeCamOn = true; Log("reload: back to the own map"); return; }
     g_resumeCamOn = true; if (!g_cam.on) OpenEditor(); Log("reload: editor open again");
 }
 static void AppTick() {
     const DWORD now = GetTickCount();
     VtReport(); ResumeTick(now);
-    if (g_cam.on && !g_openOnArrive) LiveTick();   // only with the editor open in a standing world. (The 0xA064A4 travel crash of 2026-12-18 was blamed on this first; it came from the test copy's co-op Mode=host instead - see docs/HANDOFF notes.)
+    if (g_makeState >= 2 && !g_mapsOn && !g_cam.on) { static LONG said; static std::string of; if (said != g_makeState || of != g_makeId) { said = g_makeState; of = g_makeId; Notice(said == 2 ? "YOUR MAP IS READY: OPEN MY MAPS IN THE PAUSE MENU" : "THE MAP COULD NOT BE BUILT: OPEN MY MAPS TO TRY AGAIN"); } }
+    if (g_cam.on && !g_mapsOn && !g_openOnArrive) LiveTick();   // only with the editor open in a standing world. (The 0xA064A4 travel crash of 2026-12-18 was blamed on this first; it came from the test copy's co-op Mode=host instead - see docs/HANDOFF notes.)
     if (g_watchEnt) { static DWORD last; const DWORD age = now - g_watchAt; if (age < 60000 && now - last >= 500) { last = now; char t[32]; sprintf_s(t, "+%u ms", age); EntInfo(-1, t, g_watchEnt); for (auto& kv : g_refs) { int* hc = kv.second; __try { Log("   ref %llX hc %p [%08X %08X %08X]", kv.first, hc, hc[0], hc[1], hc[2]); } __except (1) {} } } else if (age >= 60000) g_watchEnt = nullptr; }
     if (g_noticeAt && now - g_noticeAt > 6000) { g_noticeAt = 0; EnterCriticalSection(&g_viewCs); g_view.banner[0] = 0; LeaveCriticalSection(&g_viewCs); }
     {   static DWORD since;
@@ -3379,28 +3421,32 @@ static void AppTick() {
         const int app = InterlockedExchange(&g_wantApp, -1);
         void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!w) return;
         const bool own = OwnWorld(w);
-        if (app == 2) {
-            if (!own) { Notice("You are already on the game's own map"); return; }
-            void* e = FindHomeEntry(); if (!e) { Notice("The game has no way back from here just now"); Log("home: no fast-travel point found"); return; }
+        if (app == 5) { if (!g_cam.on) OpenMaps(false); return; }
+        if (app == 2 || app == 4) {   // the game's own map; 4: with the editor, which works on the open sea
+            if (!own && app == 2) { Notice("You are already on the game's own map"); return; }
+            if (!own && SeaWorld(w)) { if (!g_cam.on) OpenEditor(); return; }
+            void* e = FindHomeEntry(app == 4); if (!e) { Notice("The game has no way back from here just now"); Log("home: no fast-travel point found"); return; }
             const uint64_t ref = HandleId(*(uint32_t*)((uintptr_t)e + 0x10));
             g_openOnArrive = false; if (g_cam.on) InterlockedExchange(&g_cam.on, 0);
-            if (SafeTravel(e, w)) Log("home: Edward travels to point %llX", ref); else { Notice("The way back did not work"); Log("home: travel exception %08X at %08X", g_exCode, g_exAt); }
+            if (SafeTravel(e, w)) { Log("home: Edward travels to point %llX", ref); g_openOnArrive = app == 4; g_arriveOwn = false; g_arriveSince = 0; g_arriveFrom = w; } else { Notice("The way back did not work"); Log("home: travel exception %08X at %08X", g_exCode, g_exAt); }
             return;
         }
-        if (app == 0 || own) { if (!g_cam.on) OpenEditor(); Log("menu: %s opens here", app ? "Map Creator" : "Map Editor"); return; }
+        if (app == 1 && own && g_projGone) { Notice("THIS MAP WAS DELETED. PICK ANOTHER IN MY MAPS"); return; }
+        if (app == 0 || (own && app == 1)) { if (!g_cam.on) OpenEditor(); Log("menu: the editor opens here"); return; }
+        if (own) return;   // to play, and he is there
         void* e = FindOwnMapEntry();
-        if (!e) { Log("menu: Map Creator - no fast-travel point to the own map (is MapCreatorMap installed?)"); return; }
+        if (!e) { Notice("The game has no way to your map: is it installed?"); Log("menu: no fast-travel point to the own map (is MapCreatorMap installed?)"); return; }
         if (g_cam.on) InterlockedExchange(&g_cam.on, 0);
         KeepHome(w);
-        if (SafeTravel(e, w)) { g_openOnArrive = true; g_arriveSince = 0; Log("menu: Map Creator - Edward travels to the blank map"); }
-        else Log("menu: Map Creator - travel exception %08X at %08X", g_exCode, g_exAt);
+        if (SafeTravel(e, w)) { g_openOnArrive = app == 1; g_arriveOwn = true; g_arriveSince = 0; g_arriveFrom = w; Log("menu: Edward travels to %s", g_loaded.c_str()); }
+        else { Notice("The way to your map did not work"); Log("menu: travel exception %08X at %08X", g_exCode, g_exAt); }
     }
     if (g_openOnArrive && now - g_wantAt > 5000) {
         void* w = ((void*(__cdecl*)())0x54D4D0)();
-        const bool there = w && WorldId(w) && OwnWorld(w) && ((void*(__thiscall*)(void*))0x70E810)(w);
+        const bool there = w && WorldId(w) && OwnWorld(w) == g_arriveOwn && (g_arriveOwn || w != g_arriveFrom) && ((void*(__thiscall*)(void*))0x70E810)(w);
         if (!there) { g_arriveSince = 0; return; }
         if (!g_arriveSince) g_arriveSince = now ? now : 1;
-        else if (now - g_arriveSince > 15000) { g_openOnArrive = false; OpenEditor(); Log("menu: arrived on the own map - Map Creator open"); }
+        else if (now - g_arriveSince > 15000) { g_openOnArrive = false; OpenEditor(); Log("menu: arrived - the editor opens"); }
     }
 }
 // debug: who takes a live copy out of the world (sub_5A8AC0 cdecl(world, entity), the only way to sub_5A8080).
@@ -3496,6 +3542,7 @@ static DWORD WINAPI WatchThread(LPVOID) {
         if (!strcmp(word, "save")) g_wantSave = 1;
         if (!strcmp(word, "savereload")) g_wantSave = 2;
         if (!strcmp(word, "creator")) Command(L"ac4map_creator");
+        if (!strcmp(word, "maps")) Command(L"ac4map_maps");
         if (!strcmp(word, "editor")) Command(L"ac4map_editor");
         if (!strcmp(word, "lib")) InterlockedExchange(&g_fakeDown, g_flow.mode == fLibrary ? bStart : bRB);
         if (!strcmp(word, "perf")) { int sec = 20; fscanf_s(w, "%d", &sec); char m[16] = ""; fscanf_s(w, "%15s", m, (unsigned)sizeof m);
@@ -3565,9 +3612,14 @@ BOOL APIENTRY DllMain(HMODULE h, DWORD r, LPVOID) {
     FindXInput();
     InitializeCriticalSection(&g_viewCs);
     MigrateProjects();
-    { char c[MAX_PATH], e[MAX_PATH]; sprintf_s(c, "%smaps\\creator\\", g_work); sprintf_s(e, "%smaps\\editor\\CaribbeanSea\\", g_work); InstallSavedMap(c, "MapCreatorMap"); InstallSavedMap(e, "MapEditorWorld"); }
+    try {   // which own map this run has: the one asked for in My maps takes its place before the game reads the Mods folder
+        g_maps.root = std::filesystem::path(g_work).parent_path(); g_maps.mod = std::filesystem::path(game) / "Mods" / "MapCreatorMap"; g_maps.log = [](const std::string& t) { Log("%s", t.c_str()); };
+        const std::string in = g_maps.start(); if (!in.empty()) g_loaded = in; Log("maps: %s is in the game", in.empty() ? "none" : in.c_str());
+    } catch (...) { Log("maps: the folder could not be read"); }
+    { char c[MAX_PATH], e[MAX_PATH]; sprintf_s(c, "%smaps\\%s\\", g_work, g_loaded.c_str()); sprintf_s(e, "%smaps\\editor\\CaribbeanSea\\", g_work); InstallSavedMap(c, "MapCreatorMap"); InstallSavedMap(e, "MapEditorWorld"); }
     UseApp(1); LoadMapSettings(); LoadResume();
     { char pd[MAX_PATH]; sprintf_s(pd, "%spics\\", g_work); OverlayPicDir(pd); }
+    { static const char* n[sizeof kSurfaces / sizeof *kSurfaces]; int k = 0; for (auto& sf : kSurfaces) n[k++] = sf.kind; OverlayLookNames(n, k); }
     OverlayStart();
     CreateThread(nullptr, 0, Watch, nullptr, 0, nullptr);
     CreateThread(nullptr, 0, WatchThread, nullptr, 0, nullptr);

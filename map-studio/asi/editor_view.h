@@ -17,7 +17,8 @@ struct EditorView {
     // in hand
     char handName[64], handSub[96]; int handKey, handTab; unsigned long long handId; unsigned handCol; int previewKey, stable;
     // the Adjust and Menu lists
-    char title[48], note[200]; int nRows, rowAt; RowView rows[kRows];
+    char title[48], note[200]; int mapsPic; int nRows, rowAt;   // mapsPic: beside the maps, 0 nothing, 1 a map from above (mini), 2 the Caribbean
+    RowView rows[kRows];
     int nHints; Hint hints[kHints];
     // the world: cursor, what it is on, silhouettes, lines, marks
     bool cursorOk; float cam[3];

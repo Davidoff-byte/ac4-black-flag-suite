@@ -1,3 +1,4 @@
+#include <array>
 #include <vector>
 #include <algorithm>
 // Map creator overlay: the editor's on-screen panel, drawn over the game's frame while the editor camera is on.
@@ -62,6 +63,34 @@ ID3D11ShaderResourceView* LoadPng(const wchar_t* path, UINT* pw, UINT* ph) {
     if (cv) cv->Release(); if (fr) fr->Release(); if (dec) dec->Release();
     return srv;
 }
+// The ground materials' own textures, out of the game's files (MapCreator\looks\<kind>_n.dds, _d.dds, _s.dds: normal, diffuse,
+// specular; written by "ac4map ground-looks"). A block-compressed DDS with its mips, as a texture and two views of it.
+struct Look { ID3D11Texture2D* tex = nullptr; ID3D11ShaderResourceView *srv = nullptr, *ui = nullptr; std::vector<uint8_t> tail; UINT tailW = 0; int fam = 0; };   // srv: as the game reads it, ui: for our own panel (no gamma); tail: its 8 x 8 mip's bytes; fam: 1 BC1, 2 BC2, 3 BC3 ...
+struct KindLook { bool asked = false, ok = false; Look t[3]; };
+std::vector<std::string> g_lookNames; std::unordered_map<int, KindLook> g_looks;
+bool LoadDds(const char* path, Look& o) {
+    FILE* f = nullptr; if (fopen_s(&f, path, "rb") || !f) return false;
+    std::vector<uint8_t> b; fseek(f, 0, SEEK_END); const long n = ftell(f); fseek(f, 0, SEEK_SET); if (n > 128 && n < 64 << 20) { b.resize(n); if (fread(b.data(), 1, n, f) != (size_t)n) b.clear(); } fclose(f);
+    auto U = [&](size_t at) { uint32_t v; memcpy(&v, &b[at], 4); return v; }; if (b.size() < 148 || U(0) != 0x20534444) return false;
+    const UINT h = U(12), w = U(16); UINT mips = U(28); if (!mips) mips = 1; const uint32_t cc = U(84); size_t at = 128; int fam = 0; bool srgb = false;
+    if (cc == 0x30315844) { const UINT q = U(128); at = 148; fam = q >= 70 && q <= 84 ? (q - 70) / 3 + 1 : 0; srgb = fam >= 1 && fam <= 3 && (q - 70) % 3 == 2; }   // "DX10": DXGI BC1..BC5, each typeless, plain, sRGB (or signed)
+    else fam = cc == 0x31545844 ? 1 : cc == 0x33545844 ? 2 : cc == 0x35545844 ? 3 : cc == 0x31495441 ? 4 : cc == 0x32495441 ? 5 : 0;
+    if (!fam || !w || !h || w > 4096 || h > 4096 || mips > 13) return false; const UINT blk = fam == 1 || fam == 4 ? 8 : 16;
+    std::vector<D3D11_SUBRESOURCE_DATA> sd; for (UINT m = 0; m < mips; ++m) { const UINT mw = (std::max)(1u, w >> m), mh = (std::max)(1u, h >> m), pitch = (mw + 3) / 4 * blk; const size_t sz = (size_t)pitch * ((mh + 3) / 4);
+        if (at + sz > b.size()) return false; sd.push_back({ &b[at], pitch, 0 }); if (mw == 8 && mh == 8) { o.tail.assign(&b[at], &b[at] + sz); o.tailW = 8; } at += sz; }
+    const int base = 70 + (fam - 1) * 3; D3D11_TEXTURE2D_DESC td{}; td.Width = w; td.Height = h; td.MipLevels = mips; td.ArraySize = 1; td.Format = (DXGI_FORMAT)base; td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_IMMUTABLE; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(g_dev->CreateTexture2D(&td, sd.data(), &o.tex)) || !o.tex) return false;
+    D3D11_SHADER_RESOURCE_VIEW_DESC vd{}; vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; vd.Texture2D.MipLevels = mips; vd.Format = (DXGI_FORMAT)(base + 1); g_dev->CreateShaderResourceView(o.tex, &vd, &o.ui);
+    vd.Format = (DXGI_FORMAT)(base + (srgb ? 2 : 1)); g_dev->CreateShaderResourceView(o.tex, &vd, &o.srv); o.fam = fam; return o.srv && o.ui;
+}
+KindLook* LooksOf(int kind) {   // null: not known. On the presenting thread.
+    if (kind < 0 || kind >= (int)g_lookNames.size() || !g_picDir[0] || !g_dev) return nullptr;
+    KindLook& k = g_looks[kind]; if (k.asked) return k.ok ? &k : nullptr; k.asked = true;
+    char d[MAX_PATH]; strcpy_s(d, g_picDir); const size_t n = strlen(d); if (n > 5) d[n - 5] = 0;   // pics folder -> looks folder
+    for (int i = 0; i < 3; ++i) { char p[MAX_PATH]; sprintf_s(p, "%slooks\\%s_%c.dds", d, g_lookNames[kind].c_str(), "nds"[i]); LoadDds(p, k.t[i]); }
+    k.ok = k.t[0].srv && k.t[1].srv; OverlayLog("looks: %s normal %d diffuse %d specular %d", g_lookNames[kind].c_str(), k.t[0].fam, k.t[1].fam, k.t[2].fam); return k.ok ? &k : nullptr;
+}
+void* LookPic(int kind) { KindLook* k = LooksOf(kind); return k ? k->t[1].ui : nullptr; }
 // The game's own menu pieces, taken out of its UI files (MapCreator\ui\, made by tools/ui_assets.py): textures and the
 // pad's button pictures.
 struct UiTex { ID3D11ShaderResourceView* srv; float w, h; };
@@ -532,6 +561,7 @@ void OverlayPaintDab(int kind, float x, float y, float r, float s) {
     ReleaseSRWLockExclusive(&g_lpL);
 }
 void OverlayPaintReset() { AcquireSRWLockExclusive(&g_lpL); g_lpDabs.clear(); g_lpEarly.clear(); InterlockedExchange(&g_lpReset, 1); ReleaseSRWLockExclusive(&g_lpL); }   // undo: back to the game's own pictures (the game thread sends the remaining dabs again)
+void OverlayLookNames(const char* const* names, int n) { g_lookNames.assign(names, names + n); }
 unsigned OverlayPaintMissing() { return g_lpMissing; }
 unsigned OverlayPaintGaveWay() { return g_lpGaveWay; }
 // Called for every draw while live paint is on: a tile of a known square gets its square's pictures.
@@ -663,12 +693,48 @@ static void LpUpload(LpSquare& q) {   // every mip, averaged down as paint.rs do
         lv.swap(nx); wide = half;
     }
 }
+// A material no ground on screen has shown yet: its textures from our own copies. Which of a tile's three groups of slots takes
+// the normal, the diffuse and the specular one is read off a material the game does show: the same small mip, byte for byte.
+static int g_lpGroup[3] = { -1, -1, -1 };   // slot group -> 0 normal, 1 diffuse, 2 specular
+static bool LpGroups() {
+    if (g_lpGroup[0] >= 0) return true; static DWORD at; if (GetTickCount() - at < 500) return false; at = GetTickCount();
+    std::vector<std::pair<int, std::array<ID3D11ShaderResourceView*, 3>>> seen;
+    AcquireSRWLockShared(&g_lpKL); for (auto& e : g_lpKindSrv[0]) if (g_lpKindSrv[1].count(e.first) && g_lpKindSrv[2].count(e.first)) seen.push_back({ e.first, { e.second, g_lpKindSrv[1][e.first], g_lpKindSrv[2][e.first] } }); ReleaseSRWLockShared(&g_lpKL);
+    for (auto& e : seen) {
+        KindLook* k = LooksOf(e.first); if (!k) continue; int got[3] = { -1, -1, -1 };
+        for (int g = 0; g < 3; ++g) {
+            ID3D11Resource* r = nullptr; e.second[g]->GetResource(&r); ID3D11Texture2D* t = nullptr; if (r) { r->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&t); r->Release(); } if (!t) continue;
+            D3D11_TEXTURE2D_DESC d{}; t->GetDesc(&d); UINT mip = 0; while (mip < d.MipLevels && (d.Width >> mip) > 8) ++mip;
+            if (mip < d.MipLevels && (d.Width >> mip) == 8 && (d.Height >> mip) == 8) {
+                D3D11_TEXTURE2D_DESC sd = d; sd.Width = sd.Height = 8; sd.MipLevels = sd.ArraySize = 1; sd.Usage = D3D11_USAGE_STAGING; sd.BindFlags = sd.MiscFlags = 0; sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ; ID3D11Texture2D* st = nullptr;
+                if (SUCCEEDED(g_dev->CreateTexture2D(&sd, nullptr, &st)) && st) { g_ctx->CopySubresourceRegion(st, 0, 0, 0, 0, t, mip, nullptr); D3D11_MAPPED_SUBRESOURCE m{};
+                    if (SUCCEEDED(g_ctx->Map(st, 0, D3D11_MAP_READ, 0, &m))) {
+                        for (int i = 0; i < 3; ++i) { const auto& tl = k->t[i].tail; if (tl.empty()) continue; const size_t row = tl.size() / 2; if (!memcmp(m.pData, tl.data(), row) && !memcmp((const uint8_t*)m.pData + m.RowPitch, tl.data() + row, row)) got[g] = i; }
+                        g_ctx->Unmap(st, 0); } st->Release(); } }
+            t->Release();
+        }
+        { static int n; if (n++ < 12) OverlayLog("looks: %s in the game: slot groups hold %d %d %d (0 normal, 1 diffuse, 2 specular)", g_lookNames[e.first].c_str(), got[0], got[1], got[2]); }
+        int miss = -1, have = 0; bool used[3] = {}; for (int g = 0; g < 3; ++g) if (got[g] >= 0 && !used[got[g]]) { used[got[g]] = true; ++have; } else miss = g;
+        if (have == 2) for (int i = 0; i < 3; ++i) if (!used[i]) got[miss] = i;   // two known: the third is what is left
+        if (have >= 2) { memcpy(g_lpGroup, got, sizeof got); return true; }
+    }
+    return false;
+}
+static bool LpLoadKind(int kind) {
+    KindLook* k = LooksOf(kind); if (!k || !LpGroups()) return false;
+    static ID3D11ShaderResourceView* dull; if (!dull) {   // four materials have no specular texture: no shine
+        const uint32_t px[16] = {}; D3D11_TEXTURE2D_DESC td{}; td.Width = td.Height = 4; td.MipLevels = td.ArraySize = 1; td.Format = DXGI_FORMAT_R8G8B8A8_UNORM; td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_IMMUTABLE; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA sd{ px, 16, 0 }; ID3D11Texture2D* t = nullptr; if (SUCCEEDED(g_dev->CreateTexture2D(&td, &sd, &t)) && t) { g_dev->CreateShaderResourceView(t, nullptr, &dull); t->Release(); } if (!dull) return false; }
+    AcquireSRWLockExclusive(&g_lpKL);
+    for (int g = 0; g < 3; ++g) if (!g_lpKindSrv[g].count(kind)) { ID3D11ShaderResourceView* v = k->t[g_lpGroup[g]].srv; if (!v) v = dull; v->AddRef(); g_lpKindSrv[g][kind] = v; }
+    ReleaseSRWLockExclusive(&g_lpKL); OverlayLog("live paint: %s from our own copies", g_lookNames[kind].c_str()); return true;
+}
 static bool LpApply(LpSquare& q, int sx, int sy, const LpDab& d) {
     int layer = -1;
     for (int k = 0; k < 4; ++k) if ((q.over[k] >= 0 ? q.over[k] : q.kinds[k]) == d.kind) { layer = k; break; }
     if (layer < 0) {   // the square lacks it: the layer used least takes it, if the game has shown that material somewhere
         AcquireSRWLockShared(&g_lpKL); const bool seen = g_lpKindSrv[0].count(d.kind) && g_lpKindSrv[1].count(d.kind) && g_lpKindSrv[2].count(d.kind); ReleaseSRWLockShared(&g_lpKL);
-        if (!seen) { ++g_lpMissing; q.waiting.push_back(d); return false; }   // tried again once the game has drawn that material
+        if (!seen && !LpLoadKind(d.kind)) { ++g_lpMissing; q.waiting.push_back(d); return false; }   // tried again once the game has drawn that material
         double tot[4] = {}; for (size_t i = 0; i < q.w.size(); i += 4) for (int k = 0; k < 4; ++k) tot[k] += q.w[i + k];
         // the least used layer; one painted here already counts as much more used (its fresh patch would turn into this material),
         // but never more than ground that covers much of the square (seen 2026-12-19: a whole grass mound turned to sand)
