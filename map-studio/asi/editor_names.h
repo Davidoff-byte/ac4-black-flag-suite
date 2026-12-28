@@ -7,8 +7,8 @@
 #include <string>
 #include <vector>
 
-enum LibCat { cRecent, cLand, cPaint, cBuildings, cHarbour, cProps, cNature, cRocks, cPeople, cShips, cSounds, cSets, cQuest, cCats };
-static const char* const kCatNames[cCats] = { "Recent", "Land", "Paint and roads", "Buildings", "Harbour", "Things", "Plants", "Rocks and caves", "People and animals", "Ships", "Sounds", "My sets", "Quest items" };
+enum LibCat { cRecent, cGround, cNature, cBuildings, cHarbour, cProps, cPeople, cShips, cSets, cQuest, cCats };
+static const char* const kCatNames[cCats] = { "Recent", "Ground", "Nature", "Buildings", "Harbour", "Things", "People and animals", "Ships", "My sets", "Quest items" };
 
 inline std::vector<std::string> NameWords(const std::string& n) {   // "WoodenFence 01A (Havana)" -> wooden, fence, 01A
     std::string s = n; const size_t p = s.rfind(" ("); if (p != std::string::npos && s.back() == ')') s.resize(p);
@@ -46,11 +46,11 @@ inline bool HiddenPiece(const std::string& n) {
 }
 inline LibCat PieceKind(const std::string& n) {   // for the Objects tab, which held all of these in one list
     auto any = [&](std::initializer_list<const char*> k) { for (auto& raw : NameWords(n)) { const std::string w = LowerWord(raw); for (auto q : k) if (w.compare(0, strlen(q), q) == 0) return true; } return false; };
-    if (n.compare(0, 8, "Sound - ") == 0) return cSounds;
+    if (n.compare(0, 8, "Sound - ") == 0) return cProps;
     if (any({ "dock", "boat", "rowboat", "pier", "harbo", "mast", "net", "anchor", "buoy", "shipyard", "naval", "wreck", "rampart", "crane" })) return cHarbour;
     if (any({ "crate", "barrel", "sack", "table", "chair", "bench", "chest", "lantern", "bed", "pot", "cart", "cage", "bundle", "rope", "bottle", "mug", "candle", "chandelier", "statue", "rug", "cloth", "basket", "cannon", "gun", "rack", "sign", "flag", "debris", "rubble", "skeleton", "body", "manuscript", "bell", "treasure", "cargo" })) return cProps;
     if (any({ "house", "roof", "wall", "mansion", "door", "stair", "tower", "church", "temple", "pillar", "awning", "balcony", "extension", "floor", "tavern", "ware", "gate", "arch", "window", "facade", "chimney", "beam", "platform", "bridge", "barrack", "fence", "ruin", "building", "room", "tent", "ceiling", "terrace", "plank", "ladder", "scaf", "hall", "corridor", "tomb", "altar", "column", "store", "storage", "prison", "pub", "rail", "support", "base", "stand", "entrance", "campanario", "firstfloor", "shed", "hut", "wooden", "elevator", "court", "plantation", "brick", "foundation", "corner" })) return cBuildings;
-    if (any({ "rock", "stone", "cave", "cenote", "seabed", "cliff" })) return cRocks;
+    if (any({ "rock", "stone", "cave", "cenote", "seabed", "cliff" })) return cNature;
     if (any({ "shrub", "stalking", "trunk", "log", "leaf", "leaves", "jungle", "branch", "log", "hide", "coral", "seaweed", "root" })) return cNature;
     return cProps;
 }

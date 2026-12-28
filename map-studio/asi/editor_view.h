@@ -12,10 +12,10 @@ struct EditorView {
     char mapName[48]; int placed; int saveState; bool unsaved; char saveWhy[160];
     // the Library: kinds, and a window of the open kind's tiles
     int nCats, cat; int cats[kViewCats], catCount[kViewCats]; char crumb[64];   // cats: LibCat; crumb: the piece whose looks are shown
-    int item, nItems, winFirst; char items[kWin][64]; int looks[kWin]; int keys[kWin]; unsigned long long ids[kWin]; int tabs[kWin]; unsigned tileCol[kWin];   // tileCol: a colour swatch for the tile (surfaces), 0 = none
+    int item, nItems, winFirst; char items[kWin][64]; int looks[kWin]; int keys[kWin]; unsigned long long ids[kWin]; int tabs[kWin]; unsigned tileCol[kWin]; int tileMat[kWin];   // tileCol: a colour swatch for the tile (surfaces), 0 = none; tileMat: the ground material + 1, 0 = none
     bool searching; char query[48];
     // in hand
-    char handName[64], handSub[96]; int handKey, handTab; unsigned long long handId; unsigned handCol; int previewKey, stable;
+    char handName[64], handSub[96]; int handKey, handTab; unsigned long long handId; unsigned handCol; int handMat; int previewKey, stable;
     // the Adjust and Menu lists
     char title[48], note[200]; int mapsPic; int nRows, rowAt;   // mapsPic: beside the maps, 0 nothing, 1 a map from above (mini), 2 the Caribbean
     RowView rows[kRows];

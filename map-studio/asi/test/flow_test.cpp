@@ -17,7 +17,9 @@ int main() {
     // B never undoes, however often it is pressed
     for (int h = 0; h < 5; ++h) { Rig r; r.in.hand = (FlowHand)h; r.in.hover = true; for (int i = 0; i < 40; ++i) { const FlowAct a = r.press(bB).act; CHECK(a != aUndo && a != aDelete); } }
     { Rig r; CHECK(r.press(bLeft).act == aUndo); CHECK(r.press(bRight).act == aRedo); CHECK(r.count(bLeft, aUndo, 200) == 1); }   // held: one step only
-    { Rig r; r.in.hand = hBrush; CHECK(r.hold(bA).act == aUse); CHECK(r.hold(bA).useHeld); CHECK(r.hold(bA | bY).size == 1); CHECK(!r.hold(0).useHeld); CHECK(r.hold(bX).size == -1); }
+    { Rig r; r.in.hand = hBrush; CHECK(r.hold(bA).act == aUse); CHECK(r.hold(bA).useHeld); CHECK(r.hold(bA | bUp).size == 1); CHECK(!r.hold(0).useHeld); CHECK(r.hold(bDown).size == -1); CHECK(r.press(bX).act == aNone); }
+    { Rig r; r.in.hand = hBrush; r.in.ground = true; CHECK(r.hold(bX).act == aUse); CHECK(r.hold(bX).useHeld); CHECK(r.hold(bX | bA).act == aNone); CHECK(r.hold(bA).act == aNone); CHECK(!r.hold(bA).useHeld); r.hold(0); FlowOut o = r.hold(bY); CHECK(o.act == aUse && o.n == 2); r.hold(0); o = r.hold(bA); CHECK(o.act == aUse && o.n == 0); r.hold(0); CHECK(r.hold(bX).n == 1); }   // dig, smooth, add
+    { Rig r; r.f.go(fMaps); r.in.rows = 3; CHECK(!r.f.camera()); CHECK(r.press(bDown).n == 1); CHECK(r.press(bA).act == aRowUse); CHECK(r.press(bX).act == aMapEdit); CHECK(r.press(bY).act == aMapMore); CHECK(r.press(bB).act == aMapBack); CHECK(r.press(bStart).act == aMapBack); r.in.typing = true; CHECK(r.press(bX).act == aNone); CHECK(r.press(bA).act == aTypeEnd); }
     { Rig r; r.in.hand = hBrush; r.in.tiles = 20; r.in.cols = 6; CHECK(r.press(bRB).act == aLibOpen); r.f.go(fLibrary); CHECK(!r.f.camera());
       CHECK(r.press(bRight).n == 1); r.in.tile = 5; CHECK(r.press(bDown).n == 11); r.in.tile = 17; CHECK(r.press(bDown).n == 19); r.in.tile = 19; CHECK(r.press(bDown).act == aNone); CHECK(r.press(bUp).n == 13);
       r.hold(0); CHECK(r.hold(bA).act == aLibTake); r.f.go(fBuild); CHECK(r.hold(bA).act == aNone); CHECK(!r.hold(bA).useHeld); r.hold(0); CHECK(r.hold(bA).useHeld); }   // the A that took the tile paints nothing

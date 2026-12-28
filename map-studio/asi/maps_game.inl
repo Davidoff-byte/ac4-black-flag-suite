@@ -126,8 +126,9 @@ static void MapsTypingEnd() {
 static void MapsPanel() {
     EnterCriticalSection(&g_viewCs); EditorView& v = g_view; v.open = true; v.mode = fMaps; v.hand = hEmpty; v.app = 1; v.nHints = v.nSil = v.nLines = v.nRing = v.nMarks = v.nMini = v.nEdge = 0; v.hoverOk = v.pv = false; v.saveState = g_saveState; v.unsaved = false; v.previewKey = -1; v.searching = false; v.query[0] = v.crumb[0] = v.saveWhy[0] = 0;
     v.toastAge = g_toastAt ? (int)(GetTickCount() - g_toastAt) : 1 << 30; v.toastBad = g_toastBad; strcpy_s(v.toast, g_toast);
-    v.nRows = 0; for (auto& r : g_mpRows) if (v.nRows < kRows) v.rows[v.nRows++] = r.v; v.rowAt = v.nRows ? (std::min)(g_mpAt[g_mpPage], v.nRows - 1) : 0;
-    const MapsRowRec* r = v.nRows ? &g_mpRows[v.rowAt] : nullptr; const MapCard* c = g_mpPage == mpMore ? CardOf(g_mpId) : r && r->what == mrMap ? CardOf(r->id) : nullptr;
+    const int at = g_mpRows.empty() ? 0 : (std::min)(g_mpAt[g_mpPage], (int)g_mpRows.size() - 1), first = (std::max)(0, at - kRows + 1);   // a long list moves along with the marked row
+    v.nRows = 0; for (size_t i = first; i < g_mpRows.size() && v.nRows < kRows; i++) v.rows[v.nRows++] = g_mpRows[i].v; v.rowAt = at - first;
+    const MapsRowRec* r = v.nRows ? &g_mpRows[at] : nullptr; const MapCard* c = g_mpPage == mpMore ? CardOf(g_mpId) : r && r->what == mrMap ? CardOf(r->id) : nullptr;
     strncpy_s(v.title, g_mpPage == mpNew ? "New map" : g_mpPage == mpBin ? "Deleted maps" : g_mpPage == mpMore && c ? c->title.c_str() : "My maps", _TRUNCATE);
     // the picture: a map from above, or what a new one looks like
     const std::string want = c ? c->id : r && r->what == mrKind ? std::string("kind ") + kMapKinds[r->n].key : r && r->what == mrMain ? "main" : "";

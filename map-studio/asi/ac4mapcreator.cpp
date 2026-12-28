@@ -1207,6 +1207,7 @@ static void GroundTick() {
         static DWORD lastAt; const DWORD nowT = GetTickCount(); float sv = shape ? (i == 0 ? 1.0f : 0.5f) : 1.0f;
         if (shape && (kGroundOps[i] == std::string("raise") || kGroundOps[i] == std::string("lower") || kGroundOps[i] == std::string("rough") || kGroundOps[i] == std::string("hills") || kGroundOps[i] == std::string("crags")))
             sv = pressed ? 0.25f : (std::min)(0.5f, (std::max)(0.03f, (nowT - lastAt) * 0.0015f));
+        if (make && !pressed && hypotf(gp[0] - last[0], gp[1] - last[1]) < g_brushR * 0.3f) g_strokeLevel += (std::min)(0.5f, (nowT - lastAt) * 0.0012f);   // held in one place: it goes on rising
         lastAt = nowT;
         if (make) { GLine m{ "land", gp[0], gp[1], g_brushR, 1.0f, g_strokeLevel, g_stroke, false }; g_ground.push_back(m); ApplyGround(m); }
         GLine k{ shape ? kGroundOps[i] : kSurfaces[i].kind, gp[0], gp[1], make ? g_brushR * 0.9f : g_brushR, sv, g_strokeLevel, g_stroke, !shape };
@@ -2634,6 +2635,7 @@ static void EditorFrame(const Pad* p) {
     const bool freeA = (down & 0x1000) != 0;
     static bool gStroke, pStroke; if (!(b & 0x1000)) gStroke = pStroke = false;
     g_gKind = li && li->kind == "ground" ? 1 : li && li->kind == "surface" ? (li->src[1] > 0 ? 3 : 2) : 0; g_gIndex = li ? (int)li->src[0] : 0;
+    if (g_gKind == 3) { if (g_groundAlt) { g_gKind = 1; g_gIndex = g_groundAlt == 1 ? 2 : 4; } else if (kGroundDo[g_groundDo].kind != 3) { g_gKind = kGroundDo[g_groundDo].kind; if (g_gKind == 1) g_gIndex = kGroundDo[g_groundDo].op; } }   // one ground tool: X digs, Y smooths, A does what Adjust says
     if (g_gKind && freeA) { gStroke = true; InterlockedExchange(&g_gPressed, 1); }
     g_gHeld = gStroke && g_gKind;
     if (li && li->kind == "brush" && freeA && g_cursor.ok) { pStroke = true; ++g_stroke; Log("paint: %s stroke %d", li->name.c_str(), g_stroke); }

@@ -7,6 +7,10 @@ static int g_tab = kTabObjects, g_item; static bool g_hand;   // the library ite
 static bool g_walk;                                          // a soldier's walk is being laid (he is g_sel)
 static int g_fireTab = -1, g_fireItem;                       // a menu row that is a library item: used once, on this frame
 static bool g_nameEnd; static uint64_t g_lookFailed;   // g_lookFailed: the piece whose own look could not be loaded here
+static int g_groundDo, g_groundAlt;   // what A does with a ground material (kGroundDo); which button is held: 0 A, 1 X dig, 2 Y smooth
+static const struct { const char* name; const char* hint; int kind, op; } kGroundDo[] = {   // kind, op: GroundTick's
+    { "Adds ground", "Hold to add ground", 3, 0 }, { "Only paints", "Hold to paint", 2, 0 }, { "Flattens", "Hold to flatten", 1, 3 }, { "Rolling hills", "Hold for hills", 1, 6 }, { "Rocky crags", "Hold for crags", 1, 7 }, { "Roughens", "Hold to roughen", 1, 5 }, { "Wears down", "Hold to wear down", 1, 8 } };
+enum { kGroundDoN = sizeof kGroundDo / sizeof *kGroundDo };
 static const int kSnaps[] = { 0, 1, 2, 5 }; static int g_snapAt;
 
 static const LibItem* InHand() { return g_hand && g_item >= 0 && g_item < (int)g_ed.lib[g_tab].size() ? &g_ed.lib[g_tab][g_item] : nullptr; }
@@ -23,19 +27,20 @@ static std::vector<std::string> g_recent;   // names, the newest first
 static std::string Capital(std::string s) { if (!s.empty()) s[0] = (char)toupper((unsigned char)s[0]); return s; }
 static std::string NoSource(const std::string& n) { const size_t p = n.rfind(" ("); return p != std::string::npos && p && n.back() == ')' ? n.substr(0, p) : n; }
 static int ShelfOf(const LibItem& l, int tab, std::string& name) {   // its kind, -1: not in the Library (menu entries, makers' markers)
+    if (g_app == 0 && (l.kind == "surface" || l.kind == "road")) return -1;   // the Caribbean's own ground cannot be changed: ground is for own maps
     if (l.kind == "set") { name = l.name.compare(0, 5, "Set: ") ? l.name : l.name.substr(5); return cSets; }
-    if (l.kind == "surface") { if (l.src[1] > 0) { name = "Make land"; return cLand; } name = Capital(strchr(kSurfaces[(int)l.src[0]].name, ' ') + 1); return cPaint; }
-    if (l.kind == "ground") { static const char* const n[kGroundN] = { nullptr, "Raise", "Lower", "Flatten", "Smooth", "Roughen", "Rolling hills", "Rocky crags", "Wear down" }; if (!n[(int)l.src[0]]) return -1; name = n[(int)l.src[0]]; return cLand; }
-    if (l.kind == "road") { name = l.src[0] == 1 ? "Dirt road" : l.src[0] == 2 ? "Stone road" : "Sand road"; return cPaint; }
+    if (l.kind == "surface") { if (!(l.src[1] > 0)) return -1; name = Capital(strchr(kSurfaces[(int)l.src[0]].name, ' ') + 1); return cGround; }
+    if (l.kind == "ground") return -1;   // the shaping is on the ground brush itself (kGroundDo)
+    if (l.kind == "road") { name = l.src[0] == 1 ? "Dirt road" : l.src[0] == 2 ? "Stone road" : "Sand road"; return cGround; }
     if (l.kind == "brush") { name = Capital(l.name.substr(l.name.find(": ") + 2)) + " brush"; return cNature; }
     if (l.kind == "quest") { name = l.name.compare(0, 13, "Quest item - ") ? l.name : Capital(l.name.substr(13)); return cQuest; }
     if (tab == kTabWeather || tab == kTabQuests || l.kind == "erase" || l.kind == "edge") return -1;
     if (tab == kTabShips) { name = l.name; return cShips; }
     if (tab == kTabPeople) { name = NoSource(l.name); if (!name.compare(0, 11, "Wildlife - ")) name = Capital(name.substr(11)); return cPeople; }
     if (HiddenPiece(l.name)) return -1;
-    if (!l.name.compare(0, 8, "Sound - ")) { name = Capital(NoSource(l.name).substr(8)); return cSounds; }
+    if (!l.name.compare(0, 8, "Sound - ")) { name = "Sound: " + NoSource(l.name).substr(8); return cProps; }
     name = FriendlyName(l.name);
-    return tab == kTabPlants ? cNature : tab == kTabObjects ? PieceKind(l.name) : cRocks;
+    return tab == kTabPlants ? cNature : tab == kTabObjects ? PieceKind(l.name) : cNature;
 }
 static void FillRecent() {
     g_shelf[cRecent].clear();
@@ -51,9 +56,8 @@ static void BuildShelves() {
         auto in = at[c].emplace(n, g_shelf[c].size()); if (in.second) g_shelf[c].push_back({ n, {} });
         g_shelf[c][in.first->second].of.push_back({ t, i });
     }
-    for (int c = 0; c < cCats; ++c) if (c != cLand && c != cPaint && c != cSets) std::stable_sort(g_shelf[c].begin(), g_shelf[c].end(), [](const Tile& a, const Tile& b) { return _stricmp(a.name.c_str(), b.name.c_str()) < 0; });
-    std::stable_partition(g_shelf[cLand].begin(), g_shelf[cLand].end(), [](const Tile& t) { return t.name == "Make land"; });
-    static int app = -1; if (app != g_app) { app = g_app; g_catAt = app == 1 ? cLand : cBuildings; }   // an own map starts with land
+    for (int c = 0; c < cCats; ++c) if (c != cGround && c != cSets) std::stable_sort(g_shelf[c].begin(), g_shelf[c].end(), [](const Tile& a, const Tile& b) { return _stricmp(a.name.c_str(), b.name.c_str()) < 0; });
+    static int app = -1; if (app != g_app) { app = g_app; g_catAt = app == 1 ? cGround : cBuildings; }   // an own map starts with its ground
     unsigned n = 0; for (auto& c : g_shelf) n += (unsigned)c.size(); Log("library: %u tiles on the shelves", n); FillRecent();
 }
 static std::string LookName(const Tile& t, size_t k) {   // one look of a tile: its material, or a number
@@ -70,7 +74,7 @@ static bool Finding() { return g_searching || !g_query.empty(); }
 static std::vector<Tile>& Tiles() { return Finding() ? g_found : !g_crumb.empty() ? g_looks : g_shelf[g_catAt]; }
 static void Find() {
     g_found.clear(); g_tileAt = 0; const std::string q = LowerWord(g_query); if (q.empty()) return;
-    for (int c = cLand; c < cCats; ++c) for (auto& t : g_shelf[c]) if (LowerWord(t.name).find(q) != std::string::npos) g_found.push_back(t);
+    for (int c = cGround; c < cCats; ++c) for (auto& t : g_shelf[c]) if (LowerWord(t.name).find(q) != std::string::npos) g_found.push_back(t);
     Log("search: '%s' %u found", g_query.c_str(), (unsigned)g_found.size());
 }
 static std::vector<int> ShownCats() {
@@ -228,11 +232,12 @@ static FlowHand HandNow() {
     if (g_carry.on) return hCarry; if (g_walk) return hPath;
     const LibItem* l = InHand(); return !l ? hEmpty : IsBrush(*l) ? hBrush : IsPath(*l) ? hPath : hPiece;
 }
+static void OpenMaps(bool over);   // maps_game.inl
 static bool GroundHere();   // ground that is shown live lies under the cursor
 
 // ---- Adjust and Menu: lists of rows
-enum RowId { rNone, rTurn, rHeight, rLeanF, rLeanS, rGrid, rDetail, rStraight, rChain, rSize, rMaterial, rThrowSet, rEdgeClear, rWalk, rOwnWalk, rGather, rMakeSet,
-    rSave, rSaveReload, rPlay, rPage, rExit, rHome, rTime, rClock, rWeather, rFog, rAir, rName, rStart, rEdge, rGoal, rReward, rQuestItem, rFire };
+enum RowId { rNone, rTurn, rHeight, rLeanF, rLeanS, rGrid, rDetail, rStraight, rChain, rSize, rMaterial, rGroundDo, rThrowSet, rEdgeClear, rWalk, rOwnWalk, rGather, rMakeSet,
+    rSave, rSaveReload, rPlay, rPage, rExit, rHome, rMaps, rTime, rClock, rWeather, rFog, rAir, rName, rStart, rEdge, rGoal, rReward, rQuestItem, rFire };
 struct Row { RowView v{}; int id = rNone, n = 0; };
 enum MenuPage { mRoot, mWeather, mSetup, mQuest, mVersions, mPages };
 static std::vector<Row> g_rows; static int g_page, g_rowAt[mPages], g_adjAt; static bool g_adjSel;   // g_adjSel: Adjust is on a piece under the cursor, not in hand
@@ -272,7 +277,8 @@ static void AdjustRows() {
     if (l->kind == "road" || l->kind == "goal") return;
     if (IsBrush(*l)) {
         SetRow(rSize, "Size", "%.0f m", g_brushR * 2);
-        if (l->kind == "surface") SetRow(rMaterial, l->src[1] > 0 ? "Made of" : "Material", "%s", Capital(strchr(kSurfaces[(int)l->src[0]].name, ' ') + 1).c_str());
+        if (l->kind == "surface") SetRow(rGroundDo, "A button", "%s", kGroundDo[g_groundDo].name);
+        if (l->kind == "surface") SetRow(rMaterial, "Material", "%s", Capital(strchr(kSurfaces[(int)l->src[0]].name, ' ') + 1).c_str());
         return;
     }
     SetRow(rTurn, "Fine turn", "%.0f\xC2\xB0", Deg(g_ed.yaw)); if (l->kind == "start") return;
@@ -289,11 +295,11 @@ static void MenuRows() {
     switch (g_page) {
     case mRoot: {
         strncpy_s(g_title2, g_title.empty() ? (g_app == 1 ? "Your map" : "Caribbean Sea") : g_title.c_str(), _TRUNCATE);
-        AddRow(rSave, "Save the map").v.off = g_saveState == 1; AddRow(rSaveReload, "Save and restart the game").v.off = g_saveState == 1; AddRow(rPlay, "Try it here");
+        AddRow(rPlay, "Try it here"); AddRow(rSaveReload, "Save and restart the game").v.off = g_saveState == 1; AddRow(rSave, "Save and go on building").v.off = g_saveState == 1;
         page("Time and weather", mWeather); page("Map setup", mSetup);
         if (g_qsteps.empty()) t[0] = 0; else sprintf_s(t, "%u step%s", (unsigned)g_qsteps.size(), g_qsteps.size() == 1 ? "" : "s"); page("Quest", mQuest, t);
-        page("Older versions and sharing", mVersions); AddRow(rExit, "Leave the editor"); if (OwnMap()) AddRow(rHome, "Go back to the Caribbean");
-        strcpy_s(g_note, g_saveState == 1 ? "Saving now. You can close this and go on building." : g_editGen != g_savedGen ? "A save takes two to three minutes, and you can go on building meanwhile. It is in the game after a restart." : "Everything is saved."); break; }
+        AddRow(rMaps, "My maps").v.more = true; if (OwnMap()) AddRow(rHome, "Go back to the Caribbean"); AddRow(rExit, "Leave the editor");
+        strcpy_s(g_note, g_saveState == 1 ? "Saving now. You can close this and go on building." : g_editGen != g_savedGen ? "Everything you do is kept by itself. A save builds it into the game (two to three minutes, and you can go on): people, animals and ships come to life after the restart." : "Everything is saved."); break; }
     case mWeather: {
         strcpy_s(g_title2, "Time and weather"); const int mins = (int)(*kGameHour * 60 + 0.5f);
         SetRow(rTime, "Time", "%02d:%02d", mins / 60 % 24, mins % 60); SetRow(rClock, "Clock", g_holdHour >= 0 ? "Stands still" : "Runs");
@@ -303,7 +309,7 @@ static void MenuRows() {
         strcpy_s(g_title2, "Map setup"); AddRow(rName, "Name", g_naming ? (g_title + "_").c_str() : g_title.empty() ? "Not set" : g_title.c_str());
         if (OwnMap()) AddRow(rStart, "Where Edward arrives", g_startOk ? "Set" : "The game's choice");
         AddRow(rEdge, "Draw the play area", g_edgeClosed ? "Set" : g_edge.empty() ? "" : "Not closed yet"); if (!g_edge.empty()) AddRow(rEdgeClear, "Remove the play area");
-        strcpy_s(g_note, g_naming ? "Type the name on the keyboard, then press A." : "Edward gets ten seconds to turn back when he leaves the play area."); break;
+        page("Older versions and sharing", mVersions); strcpy_s(g_note, g_naming ? "Type the name on the keyboard, then press A." : "Edward gets ten seconds to turn back when he leaves the play area."); break;
     case mQuest: {
         strcpy_s(g_title2, "Quest"); int n = 0;
         for (auto& q : g_qsteps) { sprintf_s(t, "%d.  %s", ++n, kQText[q.kind]); AddRow(rNone, t).v.off = true; }
@@ -358,7 +364,9 @@ static uint16_t UseRow(const Row& r, int d) {
     case rMakeSet: if (!d) { edit(0x0200, 0x8000); AdjustDone(); g_flow.go(fBuild); } break;
     case rSave: case rSaveReload: if (!d) { if (g_saveState == 1) Toast(true, "Still saving the last time"); else { g_wantSave = r.id == rSave ? 1 : 2; g_flow.go(fBuild); Toast(false, r.id == rSave ? "Saving. You can go on building" : "Saving. The game restarts when it is done"); } } break;
     case rPlay: if (!d) { g_flow.go(fBuild); return 0x0020; } break;
-    case rHome: if (!d) { if (g_saveState == 1) { Toast(true, "Still saving. Go back when it is done"); break; } if (g_editGen != g_savedGen && !Sure(r.id)) break; g_flow.go(fBuild); g_wantAt = GetTickCount(); InterlockedExchange(&g_wantApp, 2); return 0x0010; } break;
+    case rMaps: if (!d) OpenMaps(true); break;
+    case rGroundDo: g_groundDo = (g_groundDo + s + kGroundDoN) % kGroundDoN; break;
+    case rHome: if (!d) { if (g_saveState == 1) { Toast(true, "Still saving. Go back when it is done"); break; } g_flow.go(fBuild); g_wantAt = GetTickCount(); InterlockedExchange(&g_wantApp, 2); return 0x0010; } break;
     case rExit: if (!d) { g_flow.go(fBuild); return 0x0010; } break;
     case rPage: if (d >= 0) { g_page = r.n; MenuRows(); NextRow(g_rowAt[g_page] < (int)g_rows.size() ? g_rowAt[g_page] : 0, 1); } break;
     case rTime: { int best = -1; float bd = 1e9f; for (int k = 0, i; (i = KindAt("time", k)) >= 0; ++k) { const float h = g_ed.lib[kTabWeather][i].src[0]; if (h < 0) continue; float q = fmodf((h - *kGameHour) * s + 48, 24.0f); if (q < 0.02f || q > 23.98f) q = 24; if (q < bd) { bd = q; best = i; } } if (best >= 0) { g_fireTab = kTabWeather; g_fireItem = best; } break; }
@@ -394,7 +402,7 @@ static uint16_t PadFrame(void* w, const Pad* p, uint16_t held, uint16_t& b) {
         bool ch = false; for (char* c = t; *c; ++c) { if (*c == '\n') { g_searching = false; break; } if (*c == '\b') { if (!g_query.empty()) { g_query.pop_back(); ch = true; } } else if (g_query.size() < 40) { g_query += *c; ch = true; } }
         if (ch) Find();
     }
-    FlowIn in; in.held = held; in.sx = p ? Axis(p->lx) : 0; in.sy = p ? Axis(p->ly) : 0; in.dt = g_dt; in.hand = HandNow(); in.hover = g_hover.ent || g_hover.pi >= 0; in.typing = g_naming || g_searching;
+    FlowIn in; in.held = held; in.sx = p ? Axis(p->lx) : 0; in.sy = p ? Axis(p->ly) : 0; in.dt = g_dt; in.hand = HandNow(); in.hover = g_hover.ent || g_hover.pi >= 0; { const LibItem* l = InHand(); in.ground = l && l->kind == "surface" && !Selected(); } in.typing = g_naming || g_searching;
     if (g_flow.mode == fLibrary) { in.tiles = (int)Tiles().size(); if (g_tileAt >= in.tiles) g_tileAt = 0; in.tile = g_tileAt; in.cols = kLibCols; }
     in.rows = (int)g_rows.size(); in.row = RowAt();
     const FlowOut o = g_flow.step(in); const LibItem* li = InHand();
@@ -405,7 +413,7 @@ static uint16_t PadFrame(void* w, const Pad* p, uint16_t held, uint16_t& b) {
     case aPick: PickUp(); break;
     case aDelete: g_sel = g_hover; g_hover = {}; EditSel(0x0200, 0x2000); g_sel = {}; break;
     case aCopy: if (g_hover.pi >= 0) { const PlacedRec& r = g_ed.placed[g_hover.pi]; CopyToHand(r.label, r.id, r.yaw); } else { const float* m = (const float*)((uintptr_t)g_hover.ent + 0x10); std::string lb; const std::string& raw = g_names[g_hover.id].name; const uint64_t id = CatalogIdFor(raw, lb); CopyToHand(id ? lb : Pretty(raw), id ? id : g_hover.id, atan2f(m[1], m[0])); } break;
-    case aUse: if (g_carry.on) CarryDrop(); else if (g_walk) EditSel(0x0200, 0x4000); else { down |= 0x1000; if (li) Used(*li); } break;
+    case aUse: if (g_carry.on) CarryDrop(); else if (g_walk) EditSel(0x0200, 0x4000); else { down |= 0x1000; g_groundAlt = o.n; if (li) Used(*li); } break;
     case aPutAway: if (g_carry.on) CarryBack(w); else if (g_walk) { g_walk = false; g_sel = {}; Toast(false, "The walk is set"); } else if (g_roadOk) { g_roadOk = false; Toast(false, "Road ended"); } else g_hand = false; break;
     case aTurnLeft: case aTurnRight: { const bool l = o.act == aTurnLeft; if (g_carry.on) CarryEdit(0, l ? 0x4000 : 0x8000); else g_ed.yaw += l ? -0.2618f : 0.2618f; break; }
     case aUndo: if (g_carry.on) CarryBack(w); else down |= 0x2000; break;
@@ -422,7 +430,7 @@ static uint16_t PadFrame(void* w, const Pad* p, uint16_t held, uint16_t& b) {
         if (g_rows.empty()) { Toast(false, "Nothing to adjust here"); if (g_adjSel) g_sel = {}; } else g_flow.go(fAdjust); break;
     case aAdjClose: AdjustDone(); g_flow.go(fBuild); break;
     case aMenuOpen: LetGo(w); g_page = mRoot; g_rowAt[mRoot] = 0; MenuRows(); g_flow.go(fMenu); break;
-    case aMenuBack: if (g_page != mRoot) { g_page = mRoot; MenuRows(); } else g_flow.go(fBuild); break;
+    case aMenuBack: if (g_page != mRoot) { g_page = g_page == mVersions ? mSetup : mRoot; MenuRows(); } else g_flow.go(fBuild); break;
     case aMenuClose: g_flow.go(fBuild); break;
     case aRow: { const int n = (int)g_rows.size(); NextRow(o.n, o.n == (RowAt() + n - 1) % n ? -1 : 1); break; }
     case aRowSet: case aRowUse: { const Row r = g_rows[RowAt()]; if (o.act == aRowSet && !r.v.set) break; down |= UseRow(r, o.act == aRowSet ? o.n : 0); break; }
@@ -443,6 +451,7 @@ static void FillPanel(const LibItem* li, bool shown) {
     v.searching = g_searching; strncpy_s(v.query, g_query.c_str(), _TRUNCATE); strncpy_s(v.hoverName, g_hoverName.c_str(), _TRUNCATE); v.hoverOk = !g_hoverName.empty();
     v.cursorOk = g_cursor.ok; memcpy(v.cam, g_cam.pos, 12);
     auto id = [](const LibItem& l) { return l.kind == "quest" && !l.look.empty() ? _strtoui64(l.look.c_str(), nullptr, 16) : l.id; };
+    auto mat = [](const LibItem& l) { return l.kind == "surface" ? (int)l.src[0] + 1 : l.kind == "road" ? (int)l.src[0] + 1 : 0; };
     auto colour = [](const LibItem& l) { return l.kind == "surface" ? kSurfaces[(int)l.src[0]].rgb | 0xFF000000u : 0u; };
     auto iconTab = [](const LibItem& l, int tab) { return l.kind == "ground" || l.kind == "road" ? (int)kTabTerrain : tab; };
     // the Library
@@ -452,21 +461,21 @@ static void FillPanel(const LibItem* li, bool shown) {
         strncpy_s(v.crumb, Finding() ? "" : g_crumb.c_str(), _TRUNCATE);
         const auto& T = Tiles(); v.nItems = (int)T.size(); v.item = g_tileAt < v.nItems ? g_tileAt : 0; v.winFirst = (std::max)(0, (v.item / kLibCols - 7) * kLibCols);
         for (int i = v.winFirst; i < v.nItems && i < v.winFirst + kWin; ++i) { const int j = i - v.winFirst; const LibItem& l = g_ed.lib[T[i].of[0].first][T[i].of[0].second];
-            strncpy_s(v.items[j], T[i].name.c_str(), _TRUNCATE); v.looks[j] = (int)T[i].of.size(); v.keys[j] = PicKey(l); v.ids[j] = id(l); v.tabs[j] = iconTab(l, T[i].of[0].first); v.tileCol[j] = colour(l); }
+            strncpy_s(v.items[j], T[i].name.c_str(), _TRUNCATE); v.looks[j] = (int)T[i].of.size(); v.keys[j] = PicKey(l); v.ids[j] = id(l); v.tabs[j] = iconTab(l, T[i].of[0].first); v.tileCol[j] = colour(l); v.tileMat[j] = mat(l); }
     }
     // in hand
     char t[96] = ""; const FlowHand h = (FlowHand)v.hand;
-    v.handName[0] = 0; v.handKey = -1; v.handId = 0; v.handCol = 0; v.handTab = kTabObjects;
+    v.handName[0] = 0; v.handKey = -1; v.handId = 0; v.handCol = 0; v.handMat = 0; v.handTab = kTabObjects;
     const LibItem* l = InHand();
     if (g_carry.on || g_walk) {
         strncpy_s(v.handName, SelName().c_str(), _TRUNCATE); if (g_sel.pi >= 0) { v.handId = g_ed.placed[g_sel.pi].id; if (!g_ed.placed[g_sel.pi].id) v.handId = 0; } else { std::string lb; v.handId = CatalogIdFor(g_names[g_sel.id].name, lb); }
         strcpy_s(t, g_walk ? "Aim where he walks next" : g_carry.lift > 0.05f || g_carry.lift < -0.05f ? "" : "On the ground"); if (!t[0]) sprintf_s(t, "%.1f m %s the ground", fabsf(g_carry.lift), g_carry.lift > 0 ? "over" : "under");
     } else if (l) {
         std::string n; if (ShelfOf(*l, g_tab, n) < 0) n = l->kind == "edge" ? "Play area" : l->kind == "start" ? "Edward's arrival" : l->kind == "goal" ? "Quest place" : FriendlyName(l->name);
-        strncpy_s(v.handName, n.c_str(), _TRUNCATE); v.handKey = PicKey(*l); v.handId = id(*l); v.handTab = iconTab(*l, g_tab); v.handCol = colour(*l);
+        strncpy_s(v.handName, n.c_str(), _TRUNCATE); v.handKey = PicKey(*l); v.handId = id(*l); v.handTab = iconTab(*l, g_tab); v.handCol = colour(*l); v.handMat = mat(*l);
         if (IsBrush(*l)) {
             if (l->kind != "brush" && g_app == 1 && g_cursor.ok && !GroundHere()) strcpy_s(t, "Shows after a save here");
-            else if (l->kind == "surface" && l->src[1] > 0) sprintf_s(t, "%s, %.0f m wide", Capital(strchr(kSurfaces[(int)l->src[0]].name, ' ') + 1).c_str(), g_brushR * 2); else sprintf_s(t, "%.0f m wide", g_brushR * 2);
+            else if (l->kind == "surface" && g_groundDo) sprintf_s(t, "%s, %.0f m wide", kGroundDo[g_groundDo].name, g_brushR * 2); else sprintf_s(t, "%.0f m wide", g_brushR * 2);
         }
         else if (l->kind == "edge") sprintf_s(t, g_edgeClosed ? "Closed, %u corners" : "%u corners so far", (unsigned)g_edge.size());
         else if (l->kind == "road") strcpy_s(t, g_roadOk ? "Aim where it goes next" : "Aim where it starts");
@@ -487,7 +496,7 @@ static void FillPanel(const LibItem* li, bool shown) {
         case hEmpty: if (v.hoverOk) { H("A", "Pick up"); H("X", "Delete"); H("Y", "Copy"); H("RS", "Adjust"); } H("LEFT", "Undo"); H("RIGHT", "Redo"); break;
         case hPiece: H("A", "Put down"); H("X Y", "Turn"); H("UP DOWN", "Height"); H("RS", "Adjust"); H("LEFT", "Undo"); H("B", "Put away"); break;
         case hCarry: H("A", "Put down"); H("X Y", "Turn"); H("UP DOWN", "Height"); H("RS", "Adjust"); H("B", "Put back"); break;
-        case hBrush: H("A", li && li->kind == "ground" ? "Hold to shape" : li && li->kind == "surface" && li->src[1] > 0 ? "Hold to make land" : "Hold to paint"); H("X Y", "Size"); H("RS", "Adjust"); H("LEFT", "Undo"); H("B", "Put away"); break;
+        case hBrush: if (l && l->kind == "surface") { H("A", kGroundDo[g_groundDo].hint); H("X", "Dig"); H("Y", "Smooth"); } else H("A", "Hold to paint"); H("UP DOWN", "Size"); H("RS", "More"); H("B", "Put away"); break;
         case hPath: H("A", g_walk ? "Walk to here" : l && l->kind == "road" ? (g_roadOk ? "Road to here" : "Start here") : l && l->kind == "edge" ? (g_edge.size() >= 3 ? "Corner, or first one to close" : "Corner here") : "Here");
             if (l && l->kind == "start") H("X Y", "Turn"); H("LEFT", "Undo"); H("B", g_walk ? "Done" : g_roadOk ? "End the road" : "Put away"); break;
     }

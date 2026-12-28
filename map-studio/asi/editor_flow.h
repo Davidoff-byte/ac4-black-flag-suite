@@ -7,6 +7,7 @@
 //   Adjust   RS: fine settings of what is in hand or under the cursor.
 //   Menu     START: save, time and weather, quest, older versions, leave.
 //   Maps     from the pause menu or the menu: every map, new ones, and the way back to the Caribbean (maps_game.inl).
+#include <initializer_list>
 #include <stdint.h>
 
 enum : uint16_t { bUp = 1, bDown = 2, bLeft = 4, bRight = 8, bStart = 0x10, bBack = 0x20, bLS = 0x40, bRS = 0x80, bLB = 0x100, bRB = 0x200, bA = 0x1000, bB = 0x2000, bX = 0x4000, bY = 0x8000 };
@@ -29,11 +30,11 @@ enum FlowAct {
 
 struct FlowIn {
     uint16_t held = 0; float sx = 0, sy = 0; float dt = 0;   // buttons; the left stick (-1..1, up = +1)
-    FlowHand hand = hEmpty; bool hover = false;   // hover: an empty hand is over something it can take
+    FlowHand hand = hEmpty; bool hover = false, ground = false;   // ground: the brush in hand works on the ground. hover: an empty hand is over something it can take
     bool typing = false;                          // the keyboard is typing a name or a search
     int tiles = 0, tile = 0, cols = 1, rows = 0, row = 0;
 };
-struct FlowOut { FlowAct act = aNone; int n = 0; bool useHeld = false; float lift = 0, size = 0; };   // lift, size: -1..1 while held
+struct FlowOut { FlowAct act = aNone; int n = 0; bool useHeld = false; float lift = 0, size = 0; };   // lift, size: -1..1 while held; aUse with a ground brush, n: 0 A (what the brush does), 1 X dig, 2 Y smooth
 
 struct Flow {
     FlowMode mode = fBuild;
@@ -45,7 +46,7 @@ struct Flow {
     FlowOut step(const FlowIn& in) {
         FlowOut o; wait &= in.held;
         const uint16_t b = in.held & ~wait, d = b & ~prev; const uint16_t was = in.held; struct Keep { uint16_t& p; uint16_t v; ~Keep() { p = v; } } keep{ prev, was };
-        if (!(b & bA)) stroke = false;
+        if (!(b & strokeB)) stroke = false;
         if (in.typing) { if (d & (bA | bB | bStart)) { o.act = aTypeEnd; wait = in.held; } return o; }
         const int nav = navigate(in, b, mode == fLibrary || mode == fMenu || mode == fMaps);   // a direction: pressed, or held and repeating
         switch (mode) {
@@ -73,7 +74,7 @@ struct Flow {
     }
 
 private:
-    uint16_t prev = 0xFFFF, wait = 0xFFFF; float t = 0; int dir = 0; bool stroke = false;
+    uint16_t prev = 0xFFFF, wait = 0xFFFF; float t = 0; int dir = 0; bool stroke = false; uint16_t strokeB = bA;
 
     // Held: again after 0.35 s, then 9 times a second.
     bool repeat(float dt) { t += dt; if (t < 0.35f) return false; t -= 0.11f; return true; }
@@ -112,9 +113,11 @@ private:
             return;
         }
         if (d & bB) { o.act = aPutAway; return; }
-        if (d & bA) { o.act = aUse; stroke = in.hand == hBrush; }
-        o.useHeld = stroke;
-        if (in.hand == hBrush) { o.size = (b & bY ? 1.0f : 0.0f) - (b & bX ? 1.0f : 0.0f); return; }
+        if (in.hand == hBrush) {   // one stroke at a time: another button does nothing until this one is let go
+            if (!stroke) for (uint16_t k : { bA, bX, bY }) if ((d & k) && (k == bA || in.ground)) { o.act = aUse; o.n = k == bA ? 0 : k == bX ? 1 : 2; stroke = true; strokeB = k; break; }
+            o.useHeld = stroke; o.size = (b & bUp ? 1.0f : 0.0f) - (b & bDown ? 1.0f : 0.0f); return;
+        }
+        if (d & bA) o.act = aUse;
         o.lift = (b & bUp ? 1.0f : 0.0f) - (b & bDown ? 1.0f : 0.0f);
         if (o.act) return;
         const int turn = (b & bX) ? 5 : (b & bY) ? 6 : 0;

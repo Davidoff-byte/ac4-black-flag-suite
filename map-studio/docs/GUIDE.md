@@ -220,33 +220,41 @@ Never send the built forge from `Mods`: it holds Ubisoft's files. Check 2026-12-
 "game folder.txt"; writes next to itself; installs into the game it found). Checked 2026-12-16 from an empty folder without any of this PC's settings: found the
 game, built the two shared maps, 0 files different. Not tried on another PC, nor with the Ubisoft version.
 
-## Map creator inside the game (reworked 2026-12-22)
+## Map editor inside the game (rebuilt 2026-12-28)
 
-Needs `AC4MapCreator.asi` in `plugins` and the `MapCreator` folder (names.txt, life.txt, ac4map.exe) in the game folder. Open it from the pause
-menu ("map creator" for your own map, "map editor" for the open sea map). It takes a pad. The bottom line of the screen always names the buttons that do
-something now; no two buttons are pressed together.
+Needs `AC4MapCreator.asi` in the game folder and the `MapCreator` folder (names.txt, life.txt, ac4map.exe, `looks`, `templates`). Open "my maps" in the pause menu.
+
+**My maps** lists the Caribbean Sea and every map of your own.
+
+- A goes there. X goes there with the editor open. Y has rename, copy, a file for a friend, and delete.
+- "New map" offers a small island, open sea, or a bare island. It is built while you play on.
+- Deleted maps go to "Deleted maps" at the end of the list, and A brings them back.
+- One map of your own is loaded at a time. Between it and the Caribbean Edward travels without a restart. Opening another own map restarts the game (press A twice).
+
+**The editor.** The bottom line of the screen names the buttons that do something now; no two are pressed together.
 
 - Flying: left stick moves, right stick looks, triggers go down and up, LB is fast.
 - Empty hand: what you point at lights up in gold with its name. A picks it up, X deletes it, Y copies it, right stick click adjusts it.
 - RB opens the Library: LB and RB change the kind, Y searches (type on the keyboard), A takes the piece. "x5" on a tile: it has five looks, A shows them.
-- A piece in hand: A puts it down, X and Y turn it, d-pad up and down raise and lower it, right stick click opens Adjust (fine turn, lean, grid), B puts it away.
-- A brush in hand (land, shaping, paint, plants): hold A, X and Y change the size. A road, a play area or a soldier's walk: A sets each point, B ends it.
-- D-pad left is undo, right is redo, at any time. B never undoes. Undo stops at the work of this session.
-- START opens the menu: save, save and restart, try it here, time and weather, map setup (name, arrival, play area), quest, older versions, leave.
-- "Go back to the Caribbean" in that menu (own map only), or "back to the caribbean" in the pause menu, takes Edward back to where he left the game's own map.
-  BACK is a short way to "try it here".
-- A save takes about two minutes; you can go on building. People, animals, ships and quest items come to life after a save and a restart.
-- Ground shows as you shape it wherever the map has land or sea floor of its own near you. Elsewhere the line under the brush says "Shows after a save here".
+- A piece in hand: A puts it down, X and Y turn it, d-pad up and down raise and lower it, right stick click opens Adjust, B puts it away.
+- Ground in hand (own maps only): pick a material, hold A to add ground of it, X digs, Y smooths, d-pad up and down change the size.
+  Right stick click changes what A does: add ground, only paint, flatten, rolling hills and so on.
+- A road, a play area or a soldier's walk: A sets each point, B ends it.
+- D-pad left is undo and right is redo with an empty hand. B never undoes. Undo stops at the work of this session.
+- START opens the menu: try it here, save, time and weather, map setup (name, arrival, play area, older versions), quest, my maps, back to the Caribbean, leave.
+- A save takes two to three minutes; you can go on building. People, animals, ships and quest items come to life after a save and a restart.
+- The Caribbean's own ground cannot be changed, so Ground is not in the Library there.
 - Sets: Adjust a piece, "Add to a new set", do the same on the others, then "Make the set" on the last. It is under "My sets" in the Library.
 
-Code: `asi/editor_flow.h` (buttons), `editor_names.h` (names and kinds), `editor_game.inl` (between the pad and the tools), `editor_ui.inl` (screens).
-Checked without the game: `asi/test/flow_test.cpp`, `names_test.cpp`, `ui_shots.cpp`. The rework has not been run in the game yet (2026-12-22).
-The build before it: `docs/evidence/in-game-editor-2026-12-17.md`.
+Code: `asi/maps.h` (the maps on disk), `maps_game.inl` (My maps), `map_kinds.h` (how a new map starts), `editor_flow.h` (buttons), `editor_names.h` (names and kinds),
+`editor_game.inl` (between the pad and the tools), `editor_ui.inl` (screens).
+Checked without the game: `asi/test/maps_test.cpp`, `flow_test.cpp`, `names_test.cpp`, `ui_shots.cpp`. The rebuild has not been run in the game yet (2026-12-28).
+The builds before it: `docs/evidence/in-game-editor-2026-12-17.md`.
 
 ## Keeping your work safe (2026-12-22)
 
 In the game:
-- Every save keeps a copy of the map: `MapCreator\backup\creator` or `\editor`, the newest 12. "Older versions and sharing" in the menu offers the newest six as "Go back to: <date>".
+- Every save keeps a copy of the map in `MapCreator\backup\<map>`, the newest 12. "Map setup" in the menu offers the newest six as "Go back to: <date>".
   Press A twice: it is loaded, saved (a few minutes) and the game restarts with it. The map you had is kept in `MapCreator\backup\<date>` first.
 - A map file opens only in the app it was made in: a Map Creator map in the Map Creator, a Map Editor one in the Map Editor.
 - If the game closes in the middle of a save, the installed map stays as it was. Save again.

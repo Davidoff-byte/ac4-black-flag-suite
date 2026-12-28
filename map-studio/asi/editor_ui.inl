@@ -39,13 +39,29 @@ void Draw(const EditorView& v) {
         Box(x - 20 * s, yc - 28 * s, x + w + 20 * s, yc + 28 * s, 28 * s);
         for (int i = 0; i < n; ++i) x += HintAt(h[i], x, yc, true) + gap;
     };
-    auto Picture = [&](ImVec2 a, ImVec2 b, const char* name, int key, unsigned long long id, int tab, unsigned swatch, int& budget) {   // a piece's picture, else its colour, figure or word
+    auto Picture = [&](ImVec2 a, ImVec2 b, const char* name, int key, unsigned long long id, int tab, unsigned swatch, int mat, int& budget) {   // a piece's picture, else its colour, figure or word
         auto th = g_thumbs.find(key); auto* pic = th != g_thumbs.end() ? th->second : Pic(id, budget);
         const float w = b.x - a.x, h = b.y - a.y, side = (w < h ? w : h) * 0.94f, mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-        if (swatch) dl->AddRectFilled(a, b, swatch | 0xFF000000u, 8 * s);
+        if (void* look = mat > 0 && budget > 0 ? LookPic(mat - 1) : nullptr) { const float k = w > h ? h / w : 1, u = 0.5f * k; dl->AddImageRounded((ImTextureID)look, a, b, ImVec2(0, 0), ImVec2(0.5f, u), IM_COL32_WHITE, 8 * s); }   // the ground's own texture
+        else if (swatch) dl->AddRectFilled(a, b, swatch | 0xFF000000u, 8 * s);
         else if (pic) dl->AddImage((ImTextureID)pic, ImVec2(mx - side / 2, my - side / 2), ImVec2(mx + side / 2, my + side / 2));
         else if (tab == kTabTerrain && LandIcon(dl, ImVec2(mx, my), h * 0.3f, name, text, Col(227, 194, 122, 90))) {}
         else if (!LifeIcon(dl, ImVec2(mx, my), h * 0.3f, name, tab, soft)) { char bw[64]; BigWord(name, bw, sizeof bw); ImFont* f = TW(g_fCinM, bw) < w - 12 * s ? g_fCinM : g_fUiB; char sh[64]; Fit(f, bw, w - 12 * s, sh, sizeof sh); T(f, mx - TW(f, sh) / 2, my, soft, sh); }
+    };
+    auto MapPic = [&](ImVec2 a, float mw, bool cam) {   // an own map from above: land, materials, pieces, and in the editor the play area and the camera
+        const ImVec2 b(a.x + mw, a.y + mw); dl->AddRectFilled(a, b, Col(23, 64, 88, 235), 14 * s); if (!v.nMini && !v.nEdge) { T(g_fUi, a.x + 20 * s, (a.y + b.y) / 2, soft, "The island as nature left it"); return; }
+        float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f; auto grow = [&](float x, float y, float r) { x0 = (std::min)(x0, x - r); x1 = (std::max)(x1, x + r); y0 = (std::min)(y0, y - r); y1 = (std::max)(y1, y + r); };
+        if (cam) grow(v.camXY[0], v.camXY[1], 0);
+        for (int i = 0; i < v.nMini; ++i) grow(v.mini[i].x, v.mini[i].y, v.mini[i].r > 0 ? v.mini[i].r : 2);
+        for (int i = 0; i < v.nEdge; ++i) grow(v.edge[i][0], v.edge[i][1], 0);
+        const float span = (std::max)((std::max)(x1 - x0, y1 - y0) * 1.12f, 60.0f), k = mw / span; auto P = [&](float x, float y) { return ImVec2((a.x + b.x) / 2 + (x - (x0 + x1) / 2) * k, (a.y + b.y) / 2 - (y - (y0 + y1) / 2) * k); };
+        dl->PushClipRect(a, b, true);
+        for (int i = 0; i < v.nMini; ++i) if (v.mini[i].r > 0) dl->AddCircleFilled(P(v.mini[i].x, v.mini[i].y), (std::max)(v.mini[i].r * k, 1.5f * s), v.mini[i].col | 0xFF000000u, 0);
+        for (int i = 0; i < v.nMini; ++i) if (v.mini[i].r <= 0) dl->AddCircleFilled(P(v.mini[i].x, v.mini[i].y), 3 * s, Col(60, 44, 30), 8);
+        for (int i = 0; i + 1 < v.nEdge || (v.edgeClosed && i < v.nEdge && v.nEdge > 2); ++i) { const int q = (i + 1) % v.nEdge; dl->AddLine(P(v.edge[i][0], v.edge[i][1]), P(v.edge[q][0], v.edge[q][1]), red, 2.5f * s); if (i + 1 >= v.nEdge) break; }
+        if (cam) { const ImVec2 c = P(v.camXY[0], v.camXY[1]); const float dx = v.camDir[0], dy = -v.camDir[1], r = 12 * s;
+            dl->AddTriangleFilled(ImVec2(c.x + dx * r, c.y + dy * r), ImVec2(c.x - dx * r * 0.6f - dy * r * 0.55f, c.y - dy * r * 0.6f + dx * r * 0.55f), ImVec2(c.x - dx * r * 0.6f + dy * r * 0.55f, c.y - dy * r * 0.6f - dx * r * 0.55f), text); }
+        dl->PopClipRect(); char t[32]; sprintf_s(t, "%.0f m across", span); TS(g_fUiS, a.x + 16 * s, b.y - 22 * s, text, t);
     };
     auto Screen = [&](float nx, float ny) { return ImVec2(W / 2 + nx * H / 2, H / 2 - ny * H / 2); };
 
@@ -57,7 +73,7 @@ void Draw(const EditorView& v) {
     }
 
     // ---- the world: what is in hand, placed pieces, the brush, marks
-    if (v.mode != fLibrary) {
+    if (v.mode != fLibrary && v.mode != fMaps) {
         for (int i = 0; i < v.nSil; ++i) { const float (*q)[2] = &v.silXY[i * 3]; dl->AddTriangleFilled(Screen(q[0][0], q[0][1]), Screen(q[1][0], q[1][1]), Screen(q[2][0], q[2][1]), v.silCol[i]); }
         for (int i = 0; i < v.nLines; ++i) dl->AddLine(Screen(v.lines[i][0][0], v.lines[i][0][1]), Screen(v.lines[i][1][0], v.lines[i][1][1]), v.lineCol[i], 2.0f * s);
         for (int i = 0; i + 1 < v.nRing; ++i) dl->AddLine(Screen(v.ring[i][0], v.ring[i][1]), Screen(v.ring[i + 1][0], v.ring[i + 1][1]), gold, 3.0f * s);
@@ -77,7 +93,7 @@ void Draw(const EditorView& v) {
     if (v.mode == fMenu) dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(W * 0.62f, H), Col(6, 9, 12, 190), Col(6, 9, 12, 0), Col(6, 9, 12, 0), Col(6, 9, 12, 190));
 
     // ---- the map and whether it is saved
-    if (v.mode != fLibrary) {
+    if (v.mode != fLibrary && v.mode != fMaps) {
         const char* st = v.saveState == 1 ? "Saving, you can go on building" : v.saveState == 3 ? "The save failed" : v.unsaved ? "Not saved" : "Saved";
         const ImU32 sc = v.saveState == 1 ? gold : v.saveState == 3 ? red : v.unsaved ? gold : green;
         char nm[64]; Fit(g_fUiB, v.mapName[0] ? v.mapName : v.app ? "Your map" : "Caribbean Sea", 420 * s, nm, sizeof nm);
@@ -93,7 +109,7 @@ void Draw(const EditorView& v) {
         if (v.hand != hEmpty) {
             const float ph = 92 * s, y1 = H - M, y0 = y1 - ph - 20 * s; char nm[64]; Fit(g_fCinM, v.handName, 330 * s, nm, sizeof nm);
             const float tw = (std::max)(TW(g_fCinM, nm), TW(g_fUi, v.handSub)); left = M + 10 * s + ph + 20 * s + tw + 26 * s;
-            Box(M, y0, left, y1, 14 * s); int budget = 1; Picture(ImVec2(M + 10 * s, y0 + 10 * s), ImVec2(M + 10 * s + ph, y0 + 10 * s + ph), v.handName, v.handKey, v.handId, v.handTab, v.handCol, budget);
+            Box(M, y0, left, y1, 14 * s); int budget = 1; Picture(ImVec2(M + 10 * s, y0 + 10 * s), ImVec2(M + 10 * s + ph, y0 + 10 * s + ph), v.handName, v.handKey, v.handId, v.handTab, v.handCol, v.handMat, budget);
             const float tx = M + ph + 30 * s; T(g_fCinM, tx, y0 + 38 * s, text, nm); T(g_fUi, tx, y0 + 76 * s, soft, v.handSub);
         }
         static const Hint kAlways[] = { { "RB", "Library" }, { "BACK", "Try it" }, { "START", "Menu" } };
@@ -128,21 +144,34 @@ void Draw(const EditorView& v) {
     if (v.mode == fAdjust) List(W - M - 470 * s, 180 * s, 470 * s, 54 * s);
     if (v.mode == fMenu) {
         List(M, 130 * s, 640 * s, 58 * s); HintRow(v.hints, v.nHints, M + 20 * s, foot, 0);
-        if (v.nMini || v.nEdge) {   // the own map from above: land, surfaces, pieces, the play area, the camera
-            const float mw = 460 * s; const ImVec2 a(W - M - mw, 130 * s), b(W - M, 130 * s + mw);
-            dl->AddRectFilled(a, b, Col(23, 64, 88, 235), 14 * s);
-            float x0 = v.camXY[0], x1 = x0, y0 = v.camXY[1], y1 = y0; auto grow = [&](float x, float y, float r) { x0 = (std::min)(x0, x - r); x1 = (std::max)(x1, x + r); y0 = (std::min)(y0, y - r); y1 = (std::max)(y1, y + r); };
-            for (int i = 0; i < v.nMini; ++i) grow(v.mini[i].x, v.mini[i].y, v.mini[i].r > 0 ? v.mini[i].r : 2);
-            for (int i = 0; i < v.nEdge; ++i) grow(v.edge[i][0], v.edge[i][1], 0);
-            const float span = (std::max)((std::max)(x1 - x0, y1 - y0) * 1.12f, 60.0f), k = mw / span; auto P = [&](float x, float y) { return ImVec2((a.x + b.x) / 2 + (x - (x0 + x1) / 2) * k, (a.y + b.y) / 2 - (y - (y0 + y1) / 2) * k); };
-            dl->PushClipRect(a, b, true);
-            for (int i = 0; i < v.nMini; ++i) if (v.mini[i].r > 0) dl->AddCircleFilled(P(v.mini[i].x, v.mini[i].y), (std::max)(v.mini[i].r * k, 1.5f * s), v.mini[i].col | 0xFF000000u, 16);
-            for (int i = 0; i < v.nMini; ++i) if (v.mini[i].r <= 0) dl->AddCircleFilled(P(v.mini[i].x, v.mini[i].y), 3 * s, Col(60, 44, 30), 8);
-            for (int i = 0; i + 1 < v.nEdge || (v.edgeClosed && i < v.nEdge && v.nEdge > 2); ++i) { const int q = (i + 1) % v.nEdge; dl->AddLine(P(v.edge[i][0], v.edge[i][1]), P(v.edge[q][0], v.edge[q][1]), red, 2.5f * s); if (i + 1 >= v.nEdge) break; }
-            const ImVec2 c = P(v.camXY[0], v.camXY[1]); const float dx = v.camDir[0], dy = -v.camDir[1], r = 12 * s;
-            dl->AddTriangleFilled(ImVec2(c.x + dx * r, c.y + dy * r), ImVec2(c.x - dx * r * 0.6f - dy * r * 0.55f, c.y - dy * r * 0.6f + dx * r * 0.55f), ImVec2(c.x - dx * r * 0.6f + dy * r * 0.55f, c.y - dy * r * 0.6f - dx * r * 0.55f), text);
-            dl->PopClipRect(); char t[32]; sprintf_s(t, "%.0f m across", span); TS(g_fUiS, a.x + 16 * s, b.y - 22 * s, text, t);
+        if (v.nMini || v.nEdge) { const float mw = 460 * s; MapPic(ImVec2(W - M - mw, 130 * s), mw, true); }
+    }
+
+    // ---- My maps: every map on the left, the one picked from above on the right
+    if (v.mode == fMaps) {
+        dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), Col(12, 17, 21, 244)); T(g_fCinXL, M, 78 * s, text, v.title);
+        const float pw = 640 * s, px = W - M - pw, top = 150 * s, lw = px - M - 60 * s, rh = 92 * s; const int vis = (std::max)(1, (int)((foot - 60 * s - top) / rh)); int first = v.rowAt - vis / 2; if (first > v.nRows - vis) first = v.nRows - vis; if (first < 0) first = 0;
+        static Ease1 at; const float sel = at.to((float)(v.rowAt - first), 6);
+        if (v.nRows) dl->AddRectFilled(ImVec2(M, top + sel * rh), ImVec2(M + lw, top + (sel + 1) * rh - 10 * s), goldDeep, 10 * s); else T(g_fUi, M, top + 30 * s, soft, v.note);
+        for (int i = first; i < v.nRows && i < first + vis; ++i) {
+            const RowView& r = v.rows[i]; const bool on = i == v.rowAt; const float y = top + (i - first) * rh, yc = y + rh / 2 - 5 * s; char t[96];
+            if (!on) dl->AddRectFilled(ImVec2(M, y), ImVec2(M + lw, y + rh - 10 * s), Col(32, 39, 44), 10 * s);
+            float x = M + 26 * s; if (r.set) { dl->AddCircleFilled(ImVec2(x + 5 * s, r.value[0] ? yc - 15 * s : yc), 6 * s, on ? dark : gold); x += 24 * s; }
+            Fit(g_fCinM, r.label, lw - 90 * s, t, sizeof t); T(g_fCinM, x, r.value[0] ? yc - 15 * s : yc, on ? dark : text, t);
+            if (r.value[0]) { Fit(g_fUiS, r.value, lw - 90 * s, t, sizeof t); T(g_fUiS, M + 26 * s, yc + 19 * s, on ? Col(40, 34, 20) : mute, t); }
+            if (r.more) { const float q = 8 * s, rx = M + lw - 26 * s; dl->AddTriangleFilled(ImVec2(rx - q, yc - q), ImVec2(rx, yc), ImVec2(rx - q, yc + q), on ? dark : mute); }
         }
+        if (first > 0 || first + vis < v.nRows) { const float h = vis * rh, a = (float)first / v.nRows, z = (float)(first + vis) / v.nRows; dl->AddRectFilled(ImVec2(M + lw + 14 * s, top + h * a), ImVec2(M + lw + 18 * s, top + h * z), goldDeep, 2 * s); }
+        if (v.mapsPic == 1) MapPic(ImVec2(px, top), pw, false);
+        else if (v.mapsPic == 2) {   // the Caribbean: a compass on the sea, not a chart that would claim to be one
+            const ImVec2 a(px, top), z(px + pw, top + pw), c(px + pw / 2, top + pw / 2); dl->AddRectFilled(a, z, Col(23, 64, 88), 14 * s);
+            for (float r : { 0.40f, 0.385f, 0.27f }) dl->AddCircle(c, pw * r, Col(243, 238, 226, 70), 96, 2 * s);
+            for (int i = 0; i < 16; ++i) { const float an = 6.2832f * i / 16, len = pw * (i % 4 == 0 ? 0.37f : i % 2 == 0 ? 0.25f : 0.16f), wd = 0.42f; const ImVec2 tip(c.x + sinf(an) * len, c.y - cosf(an) * len);
+                for (int sd = -1; sd <= 1; sd += 2) { const float q = an + sd * wd, in = pw * (i % 4 == 0 ? 0.065f : 0.05f); dl->AddTriangleFilled(c, tip, ImVec2(c.x + sinf(q) * in, c.y - cosf(q) * in), sd < 0 ? Col(227, 194, 122, i % 4 == 0 ? 255 : 150) : Col(140, 112, 62, i % 4 == 0 ? 255 : 150)); } }
+            T(g_fCinM, c.x - TW(g_fCinM, "N") / 2, c.y - pw * 0.435f, text, "N");
+        }
+        if (v.mapsPic && v.note[0]) dl->AddText(g_fUi, g_fUi->FontSize, ImVec2(px, top + pw + 20 * s), soft, v.note, nullptr, pw);
+        HintRow(v.hints, v.nHints, M + 20 * s, foot, 0);
     }
 
     // ---- the Library
@@ -167,7 +196,7 @@ void Draw(const EditorView& v) {
             const int j = i - v.winFirst; const float x = gx + (i % kLibCols) * (tw + gap), y = top + (i / kLibCols - sr) * (th + gap); if (y + th < top - gap || y > bottom) continue;
             const bool on = i == v.item; const ImVec2 a(x, y), b(x + tw, y + th);
             dl->AddRectFilled(a, b, on ? Col(58, 66, 70) : Col(32, 39, 44), 10 * s);
-            Picture(ImVec2(x + 10 * s, y + 10 * s), ImVec2(b.x - 10 * s, b.y - nameH), v.items[j], v.keys[j], v.ids[j], v.tabs[j], v.tileCol[j], budget);
+            Picture(ImVec2(x + 10 * s, y + 10 * s), ImVec2(b.x - 10 * s, b.y - nameH), v.items[j], v.keys[j], v.ids[j], v.tabs[j], v.tileCol[j], v.tileMat[j], budget);
             char ct[24] = ""; float cw = 0; if (v.looks[j] > 1) { sprintf_s(ct, "%d", v.looks[j]); cw = TW(g_fUiS, ct) + 18 * s; }
             char t[64]; Fit(on ? g_fUiB : g_fUiS, v.items[j], tw - 24 * s - cw, t, sizeof t); T(on ? g_fUiB : g_fUiS, x + 13 * s, b.y - nameH / 2, on ? text : soft, t);
             if (ct[0]) T(g_fUiS, b.x - 13 * s - TW(g_fUiS, ct), b.y - nameH / 2, gold, ct);
