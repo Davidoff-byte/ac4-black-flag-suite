@@ -32,13 +32,12 @@ void OverlayLookNames(const char* const* names, int n);   // the materials, by o
 void OverlayShot(const char* path);
 void OverlayCleanShot(const char* path);
 static CRITICAL_SECTION g_viewCs;
-static char g_log[MAX_PATH];
+#include "log.h"
 static void Log(const char* fmt, ...) {
-    FILE* f = nullptr; if (fopen_s(&f, g_log, "a") || !f) return;
-    SYSTEMTIME t; GetLocalTime(&t);
-    fprintf(f, "[%02d:%02d:%02d.%03d] ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
-    va_list a; va_start(a, fmt); vfprintf(f, fmt, a); va_end(a);
-    fputc('\n', f); fclose(f);
+    char b[2048]; va_list a; va_start(a, fmt); const int n = _vscprintf(fmt, a); va_end(a);
+    va_start(a, fmt);
+    if (n < (int)sizeof b) { vsnprintf(b, sizeof b, fmt, a); LogLine(b); } else { std::string t((size_t)n + 1, 0); vsnprintf(&t[0], t.size(), fmt, a); t.resize(n); LogLine(t.c_str()); }
+    va_end(a);
 }
 void OverlayLog(const char* fmt, ...) { char b[512]; va_list ap; va_start(ap, fmt); _vsnprintf_s(b, _TRUNCATE, fmt, ap); va_end(ap); Log("%s", b); }
 static bool BytesAre(uintptr_t a, const uint8_t* b, size_t n) { __try { return !memcmp((void*)a, b, n); } __except (1) { return false; } }
@@ -3565,7 +3564,7 @@ static void ReloadNow(int app = -1) {   // app: what the next start does (g_want
     bool up = false; for (int i = 0; i < 150 && !up; i++) { up = GetFileAttributesA(upf) != INVALID_FILE_ATTRIBUTES; if (!up && WaitForSingleObject(pi.hProcess, 100) == WAIT_OBJECT_0) break; }
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     if (!up) { Log("reload: helper did not come up"); Toast(true, "The game could not restart itself - close it and start it again"); return; }
-    FlushFiles(true); Log("reload: game ends now, helper restarts it"); Sleep(300);
+    FlushFiles(true); Log("reload: game ends now, helper restarts it"); LogFlush(); Sleep(300);
     TerminateProcess(GetCurrentProcess(), 0);
 }
 static void LoadResume() {
@@ -3681,7 +3680,7 @@ static int __stdcall CamShakeHook(float* pos, float* quat, float* fov) {
     __try { PlayEdgeTick(); } __except (1) {}
     FogPokes(); if (g_air >= 0 || g_airWas >= 0) { AirApply(); g_airWas = g_air; }
     if (g_fogMul > 0) FogApply();   // the map's fog, every frame (the game sets the multiplier back otherwise: UNVERIFIED, kept anyway)
-    if (fov) { static float last; if (*fov != last) { last = *fov; Log("render camera fov %.4f", *fov); } g_camFov = *fov; }
+    if (fov) g_camFov = *fov;
     if (g_cam.on) { __try { CamUpdate(pos, quat); } __except (1) {} __try { GroundTick(); } __except (1) { static int once; if (!once++) Log("ground: fault"); } __try { CheckTick(); } __except (1) { static int once; if (!once++) Log("check: fault"); } }
     else if (g_ed.ghost || g_ed.hudHidden || g_view.open) EditorClose();
     FlushFiles(false);
@@ -3807,13 +3806,17 @@ static DWORD WINAPI WatchThread(LPVOID) {
 }
 
 BOOL APIENTRY DllMain(HMODULE h, DWORD r, LPVOID) {
+    if (r == DLL_PROCESS_DETACH) {   // the other threads are gone by now, perhaps in the middle of a write: only if both locks are free
+        if (g_logQ && TryAcquireSRWLockExclusive(&g_logFileL)) { ReleaseSRWLockExclusive(&g_logFileL); if (TryAcquireSRWLockExclusive(&g_logL)) { ReleaseSRWLockExclusive(&g_logL); LogFlush(); } }
+        return TRUE;
+    }
     if (r != DLL_PROCESS_ATTACH) return TRUE;
     DisableThreadLibraryCalls(h);
     char dir[MAX_PATH]; GetModuleFileNameA(h, dir, MAX_PATH);
     if (char* s = strrchr(dir, '\\')) s[1] = 0;
     sprintf_s(g_log, "%sAC4MapCreator.log", dir);
     { WIN32_FILE_ATTRIBUTE_DATA a{}; if (GetFileAttributesExA(g_log, GetFileExInfoStandard, &a) && a.nFileSizeLow > 4u << 20) { char o[MAX_PATH]; sprintf_s(o, "%s.old", g_log); MoveFileExA(g_log, o, MOVEFILE_REPLACE_EXISTING); } }   // it only ever grew (18 MB in two days)
-    Log("---- AC4MapCreator loaded (%s %s)", __DATE__, __TIME__);
+    LogStart(); Log("---- AC4MapCreator loaded (%s %s)", __DATE__, __TIME__);
     char game[MAX_PATH]; GetModuleFileNameA(nullptr, game, MAX_PATH);
     if (char* s = strrchr(game, '\\')) s[1] = 0;
     sprintf_s(g_work, "%sMapCreator\\", game); CreateDirectoryA(g_work, nullptr);

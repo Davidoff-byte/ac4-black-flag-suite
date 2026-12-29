@@ -107,3 +107,10 @@ within 5 steps of it. METHOD pointer walk, 0x700 bytes each; the walk stops at 6
   the helper did not come up is not proven (the hidden test desktop goes away with its last program, which fits).
 - Edward came back at the start point (-5, -34.5) after a death, no longer at (179, 60) in the sea. [V live]
 - Five map changes without a restart (Pirate Cove, Small island, Caribbean Sea): 0 objects left each time, the ground at three points the same to 1 cm on each visit. [V live]
+
+## Stalls from the log (2026-12-29)
+
+`Log` opened, wrote and closed AC4MapCreator.log in the calling thread, and the camera hook wrote "render camera fov" nearly every frame: 87,519 of about
+88,000 lines in one log. The lighting work measured single writes of 30 to 90 ms on the hard disk. The line is gone, and `asi/log.h` hands every other line to
+a thread of its own (at most ten writes a second, 1 MB of waiting lines, flushed before the game ends itself). `asi/test/log_test.cpp`: 4 threads, 8,001 lines
+once and in order; with the file held by another program the slowest line cost the caller 0.049 ms. Not run in the game yet.
