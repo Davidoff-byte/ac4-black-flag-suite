@@ -100,4 +100,10 @@ within 5 steps of it. METHOD pointer walk, 0x700 bytes each; the walk stops at 6
 - Unsaved houses after a death: six pieces were missed 2 s after Edward was back and made again; rays hit both roofs (z 15.88 and 12.81). [V live]
 - A swap to a map with a time of day set while the game ran: its quest objects (2E20B3F000 and four more) stayed in memory, and after 25 s the game
   restarted. The game reads the quest file once, at its start, so new quests would not have come either. The builder now writes "at start: <number>"
-  into build.log and the plug-in swaps only between maps with the same number, otherwise it restarts at once (`SwapFits`). Not seen in the game yet.
+  into build.log and the plug-in swaps only between maps with the same number, otherwise it restarts at once (`SwapFits`).
+  In the game: same time of day, swap in 34 s after the build, 0 objects left; 18.5 h to 23 h, restart, back in the editor at 23 h. [V live]
+- The restart helper came up once in no time at all: the game had ended 0.3 s after starting it and reload.log was never written. The game now waits
+  until the helper has written that file (about 7 s in the next run) and stays open if it does not come up. Two restarts since, both fine. [V live]; why
+  the helper did not come up is not proven (the hidden test desktop goes away with its last program, which fits).
+- Edward came back at the start point (-5, -34.5) after a death, no longer at (179, 60) in the sea. [V live]
+- Five map changes without a restart (Pirate Cove, Small island, Caribbean Sea): 0 objects left each time, the ground at three points the same to 1 cm on each visit. [V live]

@@ -3557,10 +3557,14 @@ static void ReloadNow(int app = -1) {   // app: what the next start does (g_want
         "for ($i = 1; $i -le 4; $i++) { try { $s = New-Object Diagnostics.ProcessStartInfo '%s'; $s.WorkingDirectory = '%s'; $s.UseShellExecute = $false; $p = [Diagnostics.Process]::Start($s); ('start ' + $i + ': ' + $p.Id) | Out-File $l -Append; "
         "if ($p.WaitForExit(30000)) { ('  ended at once, code ' + $p.ExitCode) | Out-File $l -Append; Start-Sleep -Seconds 3 } else { 'running' | Out-File $l -Append; break } } catch { ('failed: ' + $_) | Out-File $l -Append; Start-Sleep -Seconds 3 } }\"", g_work, GetCurrentProcessId(), exe, dir);
     STARTUPINFOA si{ sizeof si }; si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE; PROCESS_INFORMATION pi{};
+    char upf[MAX_PATH]; sprintf_s(upf, "%sreload.log", g_work); DeleteFileA(upf);
     // Out of the game's job, if it has one (a job that ends with the game would end the helper too).
     if (!CreateProcessA(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB, nullptr, dir, &si, &pi) &&
         !CreateProcessA(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir, &si, &pi)) { Log("reload: helper did not start (%lu)", GetLastError()); Toast(true, "The game could not restart itself - close it and start it again"); return; }
+    // The game ends only when the helper says it is up: once (2026-12-29) it never came up after a game that had ended 0.3 s after starting it.
+    bool up = false; for (int i = 0; i < 150 && !up; i++) { up = GetFileAttributesA(upf) != INVALID_FILE_ATTRIBUTES; if (!up && WaitForSingleObject(pi.hProcess, 100) == WAIT_OBJECT_0) break; }
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    if (!up) { Log("reload: helper did not come up"); Toast(true, "The game could not restart itself - close it and start it again"); return; }
     FlushFiles(true); Log("reload: game ends now, helper restarts it"); Sleep(300);
     TerminateProcess(GetCurrentProcess(), 0);
 }
