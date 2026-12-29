@@ -40,8 +40,8 @@ static std::string MapState(const MapCard& c) {
     if (g_makeState == 1 && g_makeId == c.id) return "Being built, about a minute. You can play on";
     if (!c.built) return g_makeState == 3 && g_makeId == c.id ? "Could not be built. Press A to try again" : "Not built yet. Press A to build it";
     if (c.stuck && !g_onTheWay && !(c.loaded && HereOwn())) return "Did not open last time. Y: older versions";
-    const std::string s = !c.loaded ? (SwapCan() ? "Ready. Opens without a restart" : "Ready. The game restarts to open it") : HereOwn() ? "You are here" : "Ready. You go straight there";
-    return c.pending ? s + (SwapCan() ? ". Your last save comes in when you go there" : ". Your last save comes in with a restart") : s;
+    const std::string s = !c.loaded ? (SwapFits(c.id) ? "Ready. Opens without a restart" : "Ready. The game restarts to open it") : HereOwn() ? "You are here" : "Ready. You go straight there";
+    return c.pending ? s + (SwapFits(c.id) ? ". Your last save comes in when you go there" : ". Your last save comes in with a restart") : s;
 }
 static MapsRowRec& MapsAdd(int what, const std::string& id, const std::string& label, const std::string& sub = "", int n = 0) {
     MapsRowRec r{ what, id, n, {} }; strncpy_s(r.v.label, label.c_str(), _TRUNCATE); strncpy_s(r.v.value, sub.c_str(), _TRUNCATE); g_mpRows.push_back(r); return g_mpRows.back();
@@ -91,9 +91,9 @@ static void GoToMap(const std::string& id, bool edit) {
     if (g_makeState == 1 && g_makeId == id) { Toast(false, "It is still being built"); return; }
     if (!c->built) { char f[MAX_PATH]; sprintf_s(f, "%smaps\\%s\\kind.txt", g_work, id.c_str()); std::string k = ReadAll(f); if (c->pieces || c->changed) k.clear(); if (MakeMap(id, k)) Toast(false, "It is being built now. About a minute, and you can play on"); return; }
     if (g_saveState == 1) { Toast(true, "A save is still running. Wait until it is done"); return; }
-    if (c->loaded && !(c->pending && SwapCan() && !HereOwn())) { WantApp(edit ? 1 : 3); return; }
+    if (c->loaded && !(c->pending && SwapFits(id) && !HereOwn())) { WantApp(edit ? 1 : 3); return; }
     if (g_makeState == 1) { Toast(true, "Another map is still being built. Wait until it is done"); return; }
-    if (SwapCan()) { if (!SwapStart(id, edit, false)) { Toast(true, "This map could not be chosen (is the disk full?)"); return; } MapsClose(true); return; }
+    if (SwapFits(id, true)) { if (!SwapStart(id, edit, false)) { Toast(true, "This map could not be chosen (is the disk full?)"); return; } MapsClose(true); return; }
     if (!MapsSure((id + (edit ? "e" : "p")).c_str(), "The game restarts to open this map. Press the button again")) return;
     FlushFiles(true); if (!g_maps.want(id)) { Toast(true, "This map could not be chosen (is the disk full?)"); return; }
     ReloadNow(edit ? 4 : 3);

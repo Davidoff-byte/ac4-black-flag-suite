@@ -3573,7 +3573,7 @@ static bool g_onTheWay;   // Edward was sent to the own map and has not stood th
 #include "swap_game.inl"
 #include "maps_game.inl"
 static void ResumeTick(DWORD now) {
-    if (g_reloadAfter && g_saveState == 2 && g_plSaving < 0) { g_reloadAfter = false; void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!(g_app == 1 && w && OwnWorld(w) && SwapCan() && SwapStart(g_loaded, true, true))) ReloadNow(); return; }
+    if (g_reloadAfter && g_saveState == 2 && g_plSaving < 0) { g_reloadAfter = false; void* w = ((void*(__cdecl*)())0x54D4D0)(); if (!(g_app == 1 && w && OwnWorld(w) && SwapFits(g_loaded, true) && SwapStart(g_loaded, true, true))) { if (g_app == 1 && SwapCan()) { Log("swap: %s has other quests or another time of day than the game started with - the game restarts", g_loaded.c_str()); Notice("QUESTS AND TIME OF DAY COME WITH A RESTART: THE GAME RESTARTS NOW"); } ReloadNow(); } return; }
     if (g_reloadAfter && g_saveState == 3) { g_reloadAfter = false; Toast(true, "The save failed, so no reload"); }
     if (g_resumeCamOn && g_cam.on && g_cam.init) { g_resumeCamOn = false; memcpy(g_cam.pos, g_resumeCam, 12); g_cam.yaw = g_resumeCam[3]; g_cam.pitch = g_resumeCam[4]; Log("reload: camera back"); }
     if (g_resumeApp < 0) return;
@@ -3826,6 +3826,7 @@ BOOL APIENTRY DllMain(HMODULE h, DWORD r, LPVOID) {
     try {   // which own map this run has: the one asked for in My maps takes its place before the game reads the Mods folder
         g_maps.root = std::filesystem::path(g_work).parent_path(); g_maps.mod = std::filesystem::path(game) / "Mods" / "MapCreatorMap"; g_maps.log = [](const std::string& t) { Log("%s", t.c_str()); };
         const std::string in = g_maps.start(); if (!in.empty()) g_loaded = in; Log("maps: %s is in the game", in.empty() ? "none" : in.c_str());
+        g_startSig = StartSig(g_loaded);
     } catch (...) { Log("maps: the folder could not be read"); }
     { char c[MAX_PATH], e[MAX_PATH]; sprintf_s(c, "%smaps\\%s\\", g_work, g_loaded.c_str()); sprintf_s(e, "%smaps\\editor\\CaribbeanSea\\", g_work); InstallSavedMap(c, "MapCreatorMap"); InstallSavedMap(e, "MapEditorWorld"); }
     UseApp(1); LoadMapSettings(); LoadResume();

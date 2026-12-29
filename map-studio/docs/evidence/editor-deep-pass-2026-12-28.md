@@ -89,10 +89,15 @@ within 5 steps of it. METHOD pointer walk, 0x700 bytes each; the walk stops at 6
   after a fresh start. The solid has the base island's own id on every own map (74B8EBBF8), and `TerrObj` took a reference on it for the whole
   session. Now it only looks (`PeekObj`). Whether that is the whole cause: to be repeated in the game.
 - Unsaved pieces were gone after Edward died until the editor was opened. `BootLive` now also runs on an own map that was edited in this session.
-  In the game that came too early: the copies went in 3 s after the world named its new arrival point, Edward was back on his feet 6 to 13 s later and
-  the copies were not there. `LiveLost` now looks for them among the world's objects and makes missing ones again. Not seen in the game yet.
+  At first that came too early in the game: the copies went in 3 s after the world named its new arrival point, Edward was back on his feet 6 to 13 s later and
+  the copies were not there. `LiveLost` now looks for them among the world's objects and makes missing ones again.
 - After a death Edward came back in the sea at (179, 60, 0): every own map kept Cozumel's `COZ_spawn` (0x6B39315CE) in its world file. The builder
   now moves it to the start point. Found by the work on the vertical city; seen at that spot in the test copy too. The fix is not seen in the game yet.
 - 139 looks on Big island were a file of their own and also a record of the biggest place. In the city such palms and trees were plain grey, and right
   once they were only files that place lists (`looks_once`, taken over for every own map). Not seen on a small map yet.
-- Just placed Havana houses: `HoldLooks` takes a reference on the looks before the two files load. Not seen in the game yet.
+- Just placed Havana houses: `HoldLooks` takes a reference on the looks before the two files load. In the game: 305 of 305 there, and Havana tall
+  house 1 has its columns, doors, windows and roof right after placing. [V live]
+- Unsaved houses after a death: six pieces were missed 2 s after Edward was back and made again; rays hit both roofs (z 15.88 and 12.81). [V live]
+- A swap to a map with a time of day set while the game ran: its quest objects (2E20B3F000 and four more) stayed in memory, and after 25 s the game
+  restarted. The game reads the quest file once, at its start, so new quests would not have come either. The builder now writes "at start: <number>"
+  into build.log and the plug-in swaps only between maps with the same number, otherwise it restarts at once (`SwapFits`). Not seen in the game yet.

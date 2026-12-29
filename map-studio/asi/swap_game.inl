@@ -25,17 +25,18 @@ static void DropKept() {
     int n = 0; for (auto& k : g_kept) { __try { int* hc = k.first; if ((void*)(uintptr_t)hc[0] != k.second) continue; if ((InterlockedDecrement((volatile LONG*)&hc[2]) & 0xFFFFFF) == 0) ((void(__thiscall*)(void*, void*))0x00A0C160)((void*)0x04DD5FA0, hc); ++n; } __except (1) { Log("swap: a kept copy %p could not be let go", k.second); } }
     g_kept.clear(); if (n) Log("swap: %d live copies let go", n);
 }
+static std::string g_startSig;   // what the game read at its start: StartSig of the map it started with
 // Always in memory, whatever the map: what the map's start-up entry brings (measured at the start of the game, before any visit).
 static bool AlwaysThere(uint32_t hi, uint32_t lo) { const uint32_t k = lo & 0xFFFF; return hi == 0x2C ? k == 1 || k == 0xE001 || k == 0xE002 || k == 0xE012 || k == 0xE014 : hi == 0x2D && k >= 0xF003 && k <= 0xF005; }
 // How many of the own map's objects the game still holds: its object table 0x04DD5FA0 (+0x98 pages of 12 bytes, u16 count +0x9E;
 // a page 0x4000 cells of 20 bytes: +0 object, +8 flags (0x4000000 free), +0xC id; IDA sub_A0BBF0, sub_A08810). In game 2026-12-28 the new
 // map opened while the old one's were still being thrown away, and the loader got an old one under a new one's id (crash at 0094810A).
 static int OldObjects(char* first, size_t cap) {
-    int n = 0; if (cap) first[0] = 0;
+    int n = 0; if (cap) first[0] = 0; const bool quests = g_startSig != "none";   // those stay as long as the game runs (SwapFits: the next map has the same)
     __try {
         const uintptr_t m = 0x04DD5FA0; const uintptr_t pages = *(uint32_t*)(m + 0x98); const int k = *(uint16_t*)(m + 0x9E);
         for (int p = 0; pages && p < k; ++p) { const uint8_t* c = *(const uint8_t**)(pages + 12 * p); const uint32_t cnt = *(uint32_t*)(pages + 12 * p + 4);
-            for (uint32_t i = 0; c && i < cnt; ++i, c += 20) { const uint32_t hi = *(const uint32_t*)(c + 16); const uint32_t lo = *(const uint32_t*)(c + 12); if (hi < 0x2A || hi > 0x2F || lo >> 16 != 0x20B3 || AlwaysThere(hi, lo) || !*(const uint32_t*)c || (*(const uint32_t*)(c + 8) & 0x4000000)) continue;
+            for (uint32_t i = 0; c && i < cnt; ++i, c += 20) { const uint32_t hi = *(const uint32_t*)(c + 16); const uint32_t lo = *(const uint32_t*)(c + 12); if (hi < 0x2A || hi > 0x2F || lo >> 16 != 0x20B3 || AlwaysThere(hi, lo) || (quests && (hi == 0x2C || hi == 0x2E)) || !*(const uint32_t*)c || (*(const uint32_t*)(c + 8) & 0x4000000)) continue;
                 if (n < 6 && cap) { const size_t l = strlen(first); sprintf_s(first + l, cap - l, " %X%08X(%d)", hi, *(const uint32_t*)(c + 12), *(const uint32_t*)(c + 8) & 0xFFFFFF); }
                 ++n; } }
     } __except (1) { return -1; }
@@ -64,8 +65,23 @@ static int RetireOld() {
 }
 static int g_swap, g_swapLeft; static bool g_swapFreed; static DWORD g_swapLook, g_swapGone, g_swapStill; static std::string g_swapTo; static bool g_swapEdit, g_swapCam; static DWORD g_swapAt, g_swapQuiet;   // g_swap: 0 none, 1 first back to the game's own map, 2 on its way
 static bool g_swapOff;   // MapCreator\noswap.txt, or a swap that went wrong: the game restarts to change maps, as before
+// Quests, quest items and the time of day (a quest too) sit in files the game reads once, when it starts. Between maps that differ
+// there only a restart helps: the old ones would go on and the new ones never come. In game 2026-12-29: Big island with a time of
+// day set while the game ran, the five quest objects 2E... stayed, and after 25 s the game restarted. The builder writes a number
+// for them into build.log ("at start: <number>" or none); for an older build the edits say whether there are any.
+static std::string StartSig(const std::string& id) {
+    char f[MAX_PATH]; sprintf_s(f, "%smaps\\%s\\build.log", g_work, id.c_str()); std::string t = ReadAll(f); const size_t a = t.find("at start: ");
+    if (a != std::string::npos) { const size_t b = t.find_first_of("\r\n", a); return t.substr(a + 10, b == std::string::npos ? b : b - a - 10); }
+    sprintf_s(f, "%smaps\\%s\\edits.json", g_work, id.c_str()); t = ReadAll(f); if (t.empty()) return "unknown " + id;
+    for (const char* k : { "\"missions\":[{", "\"sky\":{\"", "\"quest\":{", "\"goals\":[{" }) if (t.find(k) != std::string::npos) return "unknown " + id;
+    return "none";
+}
 static bool SwapCan() { return !g_swapOff && ArchiveOf(MapStore::kForge) != nullptr; }
 static void SwapFail(const char* why) { Log("swap: %s - the game restarts instead", why); g_swap = 0; g_swapOff = true; ReloadNow(g_swapEdit ? 4 : 3); }
+static bool SwapFits(const std::string& id, bool now = false) {   // My maps asks every frame: a second old is good enough there
+    if (!SwapCan()) return false; struct Seen { DWORD at; bool fits; }; static std::unordered_map<std::string, Seen> seen; const DWORD t = GetTickCount();
+    auto it = seen.find(id); if (!now && it != seen.end() && t - it->second.at < 1000) return it->second.fits;
+    const std::string s = StartSig(id); const bool fits = s == g_startSig && s.compare(0, 7, "unknown"); seen[id] = { t, fits }; return fits; }
 static bool SwapFiles() {   // game thread, Edward elsewhere, nothing loading
     void* b = ArchiveOf(MapStore::kForge); if (!b) { SwapFail("the archive is not in the game's list"); return false; }
     LARGE_INTEGER q0, q1, f; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&q0);

@@ -44,7 +44,11 @@ pub struct Dictionary {
 
 /// The engine's class hash: plain CRC-32 of the class name.
 pub fn crc32(name: &str) -> u32 {
-    !name.bytes().fold(!0u32, |c, b| (0..8).fold(c ^ b as u32, |c, _| (c >> 1) ^ (0xEDB8_8320 & (c & 1).wrapping_neg())))
+    crc32_of(name.as_bytes())
+}
+
+pub fn crc32_of(bytes: &[u8]) -> u32 {
+    !bytes.iter().copied().fold(!0u32, |c, b| (0..8).fold(c ^ b as u32, |c, _| (c >> 1) ^ (0xEDB8_8320 & (c & 1).wrapping_neg())))
 }
 
 #[test]

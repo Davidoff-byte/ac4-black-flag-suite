@@ -1692,9 +1692,13 @@ pub fn build(forge: &Path, edits: &MapEdits, name: &str, out_root: &Path, dict: 
     lap!("own map");
     let path = out_root.join("Mods").join(name).join(format!("DataPC_{name}.forge"));
     let mut meta = None;
+    // The game reads quests, their items and the time of day (a quest too) once, when it starts. The editor compares this
+    // number to know whether another map can come in without a restart (asi/swap_game.inl).
+    let mut at_start = String::new();
     if !quests.is_empty() {
         let (files, p) = quest::pack(&crate::paths::game_dir(), tag16, name, &quests, &edits.goals)?;
         log.push(format!("{} quest items, {} goals", quests.len(), edits.goals.len()));
+        at_start += &files.iter().map(|f| format!("{:x} {} ", f.file_id, crate::hashes::crc32_of(&f.stored))).collect::<String>();
         out.extend(files);
         parts.extend(p);
     }
@@ -1706,6 +1710,7 @@ pub fn build(forge: &Path, edits: &MapEdits, name: &str, out_root: &Path, dict: 
         };
         let item = |uid: u16| quest::item_id(tag16, uid);
         out.push(mission::file(&crate::paths::game_dir(), tag16, &edits.missions, &|m, s| watched.get(&(m, s)).cloned().unwrap_or_default(), &item, edits.own.as_ref().is_some_and(|o| o.sky.haze.is_some()), &mut say)?);
+        at_start += &format!("{} {}", serde_json::to_string(&edits.missions).map_err(|e| e.to_string())?, crate::hashes::crc32_of(&out.last().unwrap().stored));
         log.push(format!("{} quests", edits.missions.len()));
     }
     if !texts.is_empty() {
@@ -1719,6 +1724,7 @@ pub fn build(forge: &Path, edits: &MapEdits, name: &str, out_root: &Path, dict: 
         out.push(pack);
         meta = Some(m);
     }
+    log.push(format!("at start: {}", if at_start.is_empty() { "none".into() } else { format!("{:08x}", crate::hashes::crc32(&at_start)) }));
     if edits.own.is_some() {
         log.push(format!("{} looks that are files of their own left the place that is always loaded, which lists them now", newmap::looks_once(&mut out)?));
     }

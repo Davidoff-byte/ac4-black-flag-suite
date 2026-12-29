@@ -230,7 +230,7 @@ Needs `AC4MapCreator.asi` in the game folder and the `MapCreator` folder (names.
 - "New map" offers a small island, open sea, or a big island. It is built while you play on.
 - Deleted maps go to "Deleted maps" at the end of the list, and A brings them back.
 - "Older versions" (under Y) lists what each save kept. A opens one as a map of its own, so the map itself is never replaced. A map whose loading never ends is marked after 90 seconds: close the game, and the next start puts another map in its place, so a save game on it opens too. It says so in the list.
-- One map of your own is loaded at a time. Another one opens without a restart: Edward goes by way of the Caribbean and the files change places there. If that fails the game restarts, as it did before (an empty file `MapCreator\noswap.txt` always restarts). Not seen in the game yet.
+- One map of your own is loaded at a time. Another one opens without a restart: Edward goes by way of the Caribbean and the files change places there. Maps with other quests, quest items or another set time of day need a restart, because the game reads those only when it starts. If that fails the game restarts, as it did before (an empty file `MapCreator\noswap.txt` always restarts). Not seen in the game yet.
 - **Maps from friends**: put the `.ac4map` file in `MapCreator\shared`; it opens as a new map and leaves yours alone. The file must come from this version or later.
 
 **The editor.** The bottom line of the screen names the buttons that do something now; no two are pressed together.
